@@ -394,7 +394,7 @@ namespace MangaMeeyaNext
         {
             double vw = ImageViewport.ActualWidth, vh = ImageViewport.ActualHeight;
             if (vw <= 0 || vh <= 0) { ZoomStatusText.Text = "倍率: --"; return; }
-            if (_spreadMode && !(_coverAlone && _currentIndex == 0) &&
+            if (_spreadMode && SpreadImagePanel.Visibility == Visibility.Visible &&
                 (LeftPageImage.Source is BitmapSource || RightPageImage.Source is BitmapSource))
             {
                 var l = LeftPageImage.Source as BitmapSource;
