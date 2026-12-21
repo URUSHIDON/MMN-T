@@ -38,6 +38,55 @@ namespace MangaMeeyaNext
             new() { CommandId = "OriginalSize", Gestures = "" }
         };
 
+        public static bool TryParseGesture(string text, out System.Windows.Input.KeyGesture? gesture)
+        {
+            gesture = null;
+            if (string.IsNullOrWhiteSpace(text)) return false;
+
+            try
+            {
+                string[] parts = text.Trim().Split('+', StringSplitOptions.TrimEntries);
+                if (parts.Length == 0) return false;
+
+                string keyName = parts[^1];
+                if (keyName == "0") keyName = "D0";
+                if (!Enum.TryParse<System.Windows.Input.Key>(keyName, true, out var key) ||
+                    key == System.Windows.Input.Key.None)
+                    return false;
+
+                var modifiers = System.Windows.Input.ModifierKeys.None;
+                foreach (string modifier in parts.Take(parts.Length - 1))
+                {
+                    switch (modifier.ToLowerInvariant())
+                    {
+                        case "ctrl":
+                        case "control":
+                            modifiers |= System.Windows.Input.ModifierKeys.Control;
+                            break;
+                        case "shift":
+                            modifiers |= System.Windows.Input.ModifierKeys.Shift;
+                            break;
+                        case "alt":
+                            modifiers |= System.Windows.Input.ModifierKeys.Alt;
+                            break;
+                        case "win":
+                        case "windows":
+                            modifiers |= System.Windows.Input.ModifierKeys.Windows;
+                            break;
+                        default:
+                            return false;
+                    }
+                }
+
+                gesture = new System.Windows.Input.KeyGesture(key, modifiers);
+                return true;
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
         public static KeyConfigSettings Load()
         {
             try

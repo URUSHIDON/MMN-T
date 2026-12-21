@@ -579,15 +579,7 @@ namespace MangaMeeyaNext
         private static bool TryParseGesture(string text, out KeyGesture? gesture)
         {
             gesture = null;
-            try
-            {
-                gesture = (KeyGesture?)new KeyGestureConverter().ConvertFromString(text.Trim());
-                return gesture != null;
-            }
-            catch
-            {
-                return false;
-            }
+            return KeyConfigSettings.TryParseGesture(text, out gesture);
         }
 
         private void ApplyPageSettings()

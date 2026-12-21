@@ -46,11 +46,7 @@ namespace MangaMeeyaNext
         {
             foreach (string item in text.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
             {
-                try
-                {
-                    if (new KeyGestureConverter().ConvertFromString(item) is not KeyGesture) return false;
-                }
-                catch { return false; }
+                if (!KeyConfigSettings.TryParseGesture(item, out _)) return false;
             }
             return true;
         }
