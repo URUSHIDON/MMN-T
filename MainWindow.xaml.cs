@@ -746,7 +746,7 @@ namespace MangaMeeyaNext
 
             string recognized = RecognizeGesture(_gesturePoints);
             GestureDirectionText.Text = _gestureSettings.ShowRecognizedDirections
-                ? (string.IsNullOrEmpty(recognized) ? "方向を認識中…" : recognized)
+                ? (string.IsNullOrEmpty(recognized) ? "方向を認識中…" : GestureSettings.FormatGesture(recognized))
                 : string.Empty;
             GestureDirectionPanel.Visibility = _gestureSettings.ShowRecognizedDirections
                 ? Visibility.Visible : Visibility.Collapsed;

@@ -39,6 +39,27 @@ namespace MangaMeeyaNext
             new() { CommandId = "OriginalSize", Gesture = "" }
         };
 
+        private static readonly Dictionary<string, string> DirectionArrows = new(StringComparer.OrdinalIgnoreCase)
+        {
+            ["U"] = "↑", ["UR"] = "↗", ["R"] = "→", ["DR"] = "↘",
+            ["D"] = "↓", ["DL"] = "↙", ["L"] = "←", ["UL"] = "↖"
+        };
+
+        public static string FormatGesture(string? gesture)
+        {
+            if (string.IsNullOrWhiteSpace(gesture)) return string.Empty;
+            return string.Join(" ", gesture.Split('>', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries)
+                .Select(direction => DirectionArrows.TryGetValue(direction, out string? arrow) ? arrow : direction));
+        }
+
+        public static string ParseGesture(string? displayText)
+        {
+            if (string.IsNullOrWhiteSpace(displayText)) return string.Empty;
+            var reverse = DirectionArrows.ToDictionary(x => x.Value, x => x.Key, StringComparer.Ordinal);
+            return string.Join(">", displayText.Split((char[]?)null, StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries)
+                .Select(token => reverse.TryGetValue(token, out string? direction) ? direction : token.ToUpperInvariant()));
+        }
+
         public static readonly string[] AllowedDirections = { "U", "UR", "R", "DR", "D", "DL", "L", "UL" };
 
         public static bool IsValidGesture(string? value)

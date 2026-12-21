@@ -54,7 +54,7 @@ namespace MangaMeeyaNext
                 var label = new TextBlock { Text = command.Name, VerticalAlignment = VerticalAlignment.Center };
                 var field = new TextBox
                 {
-                    Text = settings.Bindings.FirstOrDefault(x => x.CommandId == command.Id)?.Gesture ?? "",
+                    Text = GestureSettings.FormatGesture(settings.Bindings.FirstOrDefault(x => x.CommandId == command.Id)?.Gesture),
                     Height = 30,
                     Padding = new Thickness(6, 4, 6, 4),
                     VerticalContentAlignment = VerticalAlignment.Center,
@@ -106,7 +106,7 @@ namespace MangaMeeyaNext
             var assigned = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             foreach (var item in _fields)
             {
-                string gesture = item.Value.Text.Trim().ToUpperInvariant();
+                string gesture = GestureSettings.ParseGesture(item.Value.Text);
                 if (AllowDiagonalCheckBox.IsChecked != true && gesture.Split('>', StringSplitOptions.RemoveEmptyEntries).Any(x => x.Length == 2))
                 {
                     MessageBox.Show("斜め方向が含まれています。斜め認識をONにするか、4方向で登録し直してください。", "入力エラー", MessageBoxButton.OK, MessageBoxImage.Warning);
@@ -140,7 +140,7 @@ namespace MangaMeeyaNext
                 Bindings = Commands.Select(command => new GestureBindingSetting
                 {
                     CommandId = command.Id,
-                    Gesture = _fields[command.Id].Text.Trim().ToUpperInvariant()
+                    Gesture = GestureSettings.ParseGesture(_fields[command.Id].Text)
                 }).ToList()
             };
             result.Normalize();

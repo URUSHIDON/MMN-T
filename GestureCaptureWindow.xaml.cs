@@ -52,7 +52,7 @@ namespace MangaMeeyaNext
             string current = Recognize(_points);
             ResultText.Text = string.IsNullOrEmpty(current)
                 ? "認識結果：動きを記録中…"
-                : $"認識結果：{current}";
+                : $"認識結果：{GestureSettings.FormatGesture(current)}";
             e.Handled = true;
         }
 
@@ -71,7 +71,7 @@ namespace MangaMeeyaNext
             AcceptButton.IsEnabled = CapturedGesture != null;
             ResultText.Text = CapturedGesture == null
                 ? "認識結果：動きが短すぎるか、認識できません。もう一度試してください。"
-                : $"認識結果：{CapturedGesture}";
+                : $"認識結果：{GestureSettings.FormatGesture(CapturedGesture)}";
             e.Handled = true;
         }
 
