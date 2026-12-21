@@ -215,7 +215,7 @@ namespace MangaMeeyaNext
             {
                 CurrentImage.Source = LeftPageImage.Source = RightPageImage.Source = null;
                 CurrentImage.Visibility = LeftPageImage.Visibility = RightPageImage.Visibility = Visibility.Collapsed;
-                ImagePlaceholder.Text = $"画像を読み込めません\\n{Path.GetFileName(_imageFiles[_currentIndex])}\\n{ex.Message}";
+                ImagePlaceholder.Text = $"画像を読み込めません\n{Path.GetFileName(_imageFiles[_currentIndex])}\n{ex.Message}";
                 ImagePlaceholder.Visibility = Visibility.Visible;
                 FileStatusText.Text = Path.GetFileName(_imageFiles[_currentIndex]);
             }
@@ -234,7 +234,7 @@ namespace MangaMeeyaNext
             return bitmap;
         }
 
-        private enum ZoomMode        private enum ZoomMode
+        private enum ZoomMode
         {
             FitWindow,
             FitWidth,
@@ -301,7 +301,7 @@ namespace MangaMeeyaNext
             ShowCurrentImage();
         }
 
-        private void PreviousPageMenuItem_Click        private void PreviousPageMenuItem_Click(object sender, RoutedEventArgs e) =>
+        private void PreviousPageMenuItem_Click(object sender, RoutedEventArgs e) =>
             MovePage(-1);
 
         private void NextPageMenuItem_Click(object sender, RoutedEventArgs e) =>
@@ -361,7 +361,7 @@ namespace MangaMeeyaNext
         private void LeftToRightMenuItem_Click(object sender, RoutedEventArgs e) { _rightToLeft = false; ApplyPageSettings(); }
         private void CoverAloneMenuItem_Click(object sender, RoutedEventArgs e) { _coverAlone = CoverAloneMenuItem.IsChecked; ApplyPageSettings(); }
 
-        private void ToolbarButton_Click        private void ToolbarButton_Click(object sender, RoutedEventArgs e)
+        private void ToolbarButton_Click(object sender, RoutedEventArgs e)
         {
             if (sender is not Button button || button.Tag is not string commandId)
             {
