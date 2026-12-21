@@ -23,6 +23,12 @@ namespace MangaMeeyaNext
         private ZoomMode _zoomMode = ZoomMode.FitWindow;
         private List<string> _imageFiles = new();
         private int _currentIndex = -1;
+        private bool _isFullScreen;
+        private Rect _windowedBounds;
+        private WindowState _windowedState;
+        private WindowStyle _windowedStyle;
+        private ResizeMode _windowedResizeMode;
+        private bool _windowedTopmost;
 
         public MainWindow()
         {
@@ -317,6 +323,64 @@ namespace MangaMeeyaNext
             }
         }
 
+        private void FullScreenMenuItem_Click(object sender, RoutedEventArgs e)
+        {
+            SetFullScreen(FullScreenMenuItem.IsChecked);
+        }
+
+        private void ToggleFullScreen()
+        {
+            SetFullScreen(!_isFullScreen);
+        }
+
+        private void SetFullScreen(bool enabled)
+        {
+            if (_isFullScreen == enabled)
+            {
+                FullScreenMenuItem.IsChecked = enabled;
+                return;
+            }
+
+            if (enabled)
+            {
+                // 復帰時に元のウィンドウ位置・サイズ・状態を戻せるよう保存する。
+                _windowedBounds = WindowState == WindowState.Maximized
+                    ? RestoreBounds
+                    : new Rect(Left, Top, ActualWidth, ActualHeight);
+                _windowedState = WindowState;
+                _windowedStyle = WindowStyle;
+                _windowedResizeMode = ResizeMode;
+                _windowedTopmost = Topmost;
+
+                // タスクバーを含めてプライマリディスプレイ全体を使用する。
+                WindowState = WindowState.Normal;
+                WindowStyle = WindowStyle.None;
+                ResizeMode = ResizeMode.NoResize;
+                Topmost = true;
+                Left = 0;
+                Top = 0;
+                Width = SystemParameters.PrimaryScreenWidth;
+                Height = SystemParameters.PrimaryScreenHeight;
+            }
+            else
+            {
+                // 先に通常ウィンドウの枠・リサイズ設定へ戻してから保存位置を復元する。
+                WindowState = WindowState.Normal;
+                WindowStyle = _windowedStyle;
+                ResizeMode = _windowedResizeMode;
+                Topmost = _windowedTopmost;
+                Left = _windowedBounds.Left;
+                Top = _windowedBounds.Top;
+                Width = _windowedBounds.Width;
+                Height = _windowedBounds.Height;
+                WindowState = _windowedState;
+            }
+
+            _isFullScreen = enabled;
+            FullScreenMenuItem.IsChecked = enabled;
+            UpdateImageScale();
+        }
+
         private void MenuBarVisibilityMenuItem_Click(object sender, RoutedEventArgs e)
         {
             UpdateMenuBarVisibility();
@@ -428,6 +492,20 @@ namespace MangaMeeyaNext
         // メニューバーが非表示でもショートカットで復帰できる
         private void Window_PreviewKeyDown(object sender, KeyEventArgs e)
         {
+            if (Keyboard.Modifiers == ModifierKeys.None && e.Key == Key.F11)
+            {
+                ToggleFullScreen();
+                e.Handled = true;
+                return;
+            }
+
+            if (_isFullScreen && Keyboard.Modifiers == ModifierKeys.None && e.Key == Key.Escape)
+            {
+                SetFullScreen(false);
+                e.Handled = true;
+                return;
+            }
+
             if (Keyboard.Modifiers == ModifierKeys.None)
             {
                 if (e.Key == Key.Left)

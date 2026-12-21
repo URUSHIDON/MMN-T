@@ -37,7 +37,10 @@
                           IsChecked="True"
                           Click="ToolBarVisibilityMenuItem_Click"/>
                 <Separator/>
-                <MenuItem Header="全画面表示"/>
+                <MenuItem x:Name="FullScreenMenuItem"
+                          Header="全画面表示 (F11)"
+                          IsCheckable="True"
+                          Click="FullScreenMenuItem_Click"/>
             </MenuItem>
 
             <MenuItem Header="_拡大縮小">
