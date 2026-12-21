@@ -25,6 +25,12 @@ namespace MangaMeeyaNext
 
         private readonly AppSettings _settings;
         private KeyConfigSettings _keyConfig;
+        private GestureSettings _gestureSettings;
+        private bool _gestureInProgress;
+        private bool _gestureMoved;
+        private MouseButton _gestureButton;
+        private Point _gestureStartPoint;
+        private readonly List<Point> _gesturePoints = new();
         private ZoomMode _zoomMode = ZoomMode.FitWindow;
         private double _customZoom = 1.0;
         private List<string> _imageFiles = new();
@@ -45,6 +51,7 @@ namespace MangaMeeyaNext
             // 保存済み設定を読み込む
             _settings = AppSettings.Load();
             _keyConfig = KeyConfigSettings.Load();
+            _gestureSettings = GestureSettings.Load();
             _settings.Toolbar ??= new ToolbarSettings();
             _settings.Toolbar.Normalize();
             _spreadMode = _settings.SpreadMode;
@@ -559,29 +566,195 @@ namespace MangaMeeyaNext
             e.Handled = true;
         }
 
-        private void ImageViewport_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+        private void ImageViewport_PreviewMouseDown(object sender, MouseButtonEventArgs e)
         {
-            ExecuteMouseButtonAction(_keyConfig.LeftButtonAction, e);
-        }
+            if (_imageFiles.Count == 0) return;
 
-        private void ImageViewport_MouseRightButtonDown(object sender, MouseButtonEventArgs e)
-        {
-            ExecuteMouseButtonAction(_keyConfig.RightButtonAction, e);
-        }
+            if (e.ChangedButton == MouseButton.Left)
+            {
+                ExecuteMouseButtonAction(_keyConfig.LeftButtonAction, e);
+                return;
+            }
 
-        private void ImageViewport_MouseDown(object sender, MouseButtonEventArgs e)
-        {
-            if (e.ChangedButton == MouseButton.Middle)
+            MouseButton configuredTrigger = _gestureSettings.TriggerButton == "Middle"
+                ? MouseButton.Middle : MouseButton.Right;
+            if (_gestureSettings.Enabled && e.ChangedButton == configuredTrigger)
+            {
+                _gestureInProgress = true;
+                _gestureMoved = false;
+                _gestureButton = configuredTrigger;
+                _gestureStartPoint = e.GetPosition(ImageViewport);
+                _gesturePoints.Clear();
+                _gesturePoints.Add(_gestureStartPoint);
+                ImageViewport.CaptureMouse();
+                UpdateGestureOverlay();
+                e.Handled = true;
+            }
+            else if (e.ChangedButton == MouseButton.Right)
+            {
+                ExecuteMouseButtonAction(_keyConfig.RightButtonAction, e);
+            }
+            else if (e.ChangedButton == MouseButton.Middle)
+            {
                 ExecuteMouseButtonAction(_keyConfig.MiddleButtonAction, e);
+            }
+        }
+
+        private void ImageViewport_PreviewMouseMove(object sender, MouseEventArgs e)
+        {
+            if (!_gestureInProgress) return;
+            Point point = e.GetPosition(ImageViewport);
+            if (_gesturePoints.Count == 0 || (point - _gesturePoints[^1]).Length >= 2.5)
+                _gesturePoints.Add(point);
+
+            if ((point - _gestureStartPoint).Length >= _gestureSettings.MinimumDistance)
+                _gestureMoved = true;
+
+            UpdateGestureOverlay();
+            e.Handled = true;
+        }
+
+        private void ImageViewport_PreviewMouseUp(object sender, MouseButtonEventArgs e)
+        {
+            if (!_gestureInProgress || e.ChangedButton != _gestureButton) return;
+
+            Point point = e.GetPosition(ImageViewport);
+            if (_gesturePoints.Count == 0 || (point - _gesturePoints[^1]).Length >= 1)
+                _gesturePoints.Add(point);
+
+            bool recognized = _gestureMoved &&
+                (point - _gestureStartPoint).Length >= _gestureSettings.MinimumDistance;
+            string gesture = recognized ? RecognizeGesture(_gesturePoints) : string.Empty;
+
+            _gestureInProgress = false;
+            if (ImageViewport.IsMouseCaptured) ImageViewport.ReleaseMouseCapture();
+            GestureOverlay.Visibility = Visibility.Collapsed;
+            GestureTrail.Points.Clear();
+
+            if (!string.IsNullOrEmpty(gesture))
+            {
+                string? command = _gestureSettings.Bindings
+                    .FirstOrDefault(x => string.Equals(x.Gesture, gesture, StringComparison.OrdinalIgnoreCase))
+                    ?.CommandId;
+                if (!string.IsNullOrWhiteSpace(command))
+                    ExecuteCommand(command);
+                else
+                {
+                    ShowGestureFeedback(gesture, false);
+                    GestureOverlay.Visibility = Visibility.Collapsed;
+                }
+            }
+            else
+            {
+                string clickCommand = _gestureButton == MouseButton.Middle
+                    ? _keyConfig.MiddleButtonAction : _keyConfig.RightButtonAction;
+                ExecuteCommand(clickCommand);
+            }
+            e.Handled = true;
         }
 
         private void ExecuteMouseButtonAction(string? command, MouseButtonEventArgs e)
         {
             if (_imageFiles.Count == 0 || string.IsNullOrWhiteSpace(command) || command == "None")
                 return;
-
             ExecuteCommand(command);
             e.Handled = true;
+        }
+
+        private string RecognizeGesture(IReadOnlyList<Point> points)
+        {
+            if (points.Count < 2) return string.Empty;
+            double epsilon = 18.0 - (_gestureSettings.Strictness / 100.0 * 16.0);
+            List<Point> simplified = SimplifyGesturePath(points, epsilon);
+            var directions = new List<string>();
+            for (int i = 1; i < simplified.Count; i++)
+            {
+                Vector delta = simplified[i] - simplified[i - 1];
+                if (delta.Length < _gestureSettings.MinimumDistance * 0.25) continue;
+                string direction = DirectionFromVector(delta);
+                if (directions.Count == 0 || directions[^1] != direction)
+                    directions.Add(direction);
+            }
+            return string.Join(">", directions);
+        }
+
+        private static List<Point> SimplifyGesturePath(IReadOnlyList<Point> points, double epsilon)
+        {
+            if (points.Count <= 2) return points.ToList();
+            var keep = new bool[points.Count];
+            keep[0] = keep[^1] = true;
+            SimplifyGestureSegment(points, 0, points.Count - 1, epsilon, keep);
+            return points.Where((point, index) => keep[index]).ToList();
+        }
+
+        private static void SimplifyGestureSegment(IReadOnlyList<Point> points, int first, int last, double epsilon, bool[] keep)
+        {
+            if (last <= first + 1) return;
+            Vector line = points[last] - points[first];
+            double lengthSquared = line.LengthSquared;
+            double maxDistance = -1;
+            int selected = -1;
+            for (int i = first + 1; i < last; i++)
+            {
+                double distance;
+                if (lengthSquared <= double.Epsilon)
+                    distance = (points[i] - points[first]).Length;
+                else
+                {
+                    Vector offset = points[i] - points[first];
+                    double t = Math.Clamp((offset.X * line.X + offset.Y * line.Y) / lengthSquared, 0, 1);
+                    distance = (points[i] - (points[first] + t * line)).Length;
+                }
+                if (distance > maxDistance) { maxDistance = distance; selected = i; }
+            }
+            if (maxDistance > epsilon && selected > first)
+            {
+                keep[selected] = true;
+                SimplifyGestureSegment(points, first, selected, epsilon, keep);
+                SimplifyGestureSegment(points, selected, last, epsilon, keep);
+            }
+        }
+
+        private static string DirectionFromVector(Vector delta)
+        {
+            double degrees = Math.Atan2(delta.Y, delta.X) * 180.0 / Math.PI;
+            int sector = (int)Math.Round(degrees / 45.0);
+            return (((sector % 8) + 8) % 8) switch
+            {
+                0 => "R",
+                1 => "DR",
+                2 => "D",
+                3 => "DL",
+                4 => "L",
+                5 => "UL",
+                6 => "U",
+                _ => "UR"
+            };
+        }
+
+        private void UpdateGestureOverlay()
+        {
+            if (!_gestureInProgress) return;
+            GestureOverlay.Visibility = Visibility.Visible;
+            GestureTrail.Points = _gestureSettings.ShowTrail
+                ? new PointCollection(_gesturePoints)
+                : new PointCollection();
+
+            string recognized = RecognizeGesture(_gesturePoints);
+            GestureDirectionText.Text = _gestureSettings.ShowRecognizedDirections
+                ? (string.IsNullOrEmpty(recognized) ? "方向を認識中…" : recognized)
+                : string.Empty;
+            GestureDirectionPanel.Visibility = _gestureSettings.ShowRecognizedDirections
+                ? Visibility.Visible : Visibility.Collapsed;
+        }
+
+        private void ShowGestureFeedback(string gesture, bool matched)
+        {
+            // 未割り当てジェスチャーも画面に認識結果を短時間表示する。
+            GestureDirectionText.Text = matched ? gesture : $"未割り当て：{gesture}";
+            GestureDirectionPanel.Visibility = Visibility.Visible;
+            GestureOverlay.Visibility = Visibility.Visible;
+            GestureTrail.Points.Clear();
         }
 
         private void ExecuteCommand(string? command)
@@ -756,6 +929,13 @@ namespace MangaMeeyaNext
             }
         }
 
+        private void GestureConfigMenuItem_Click(object sender, RoutedEventArgs e)
+        {
+            var dialog = new GestureConfigWindow(_gestureSettings) { Owner = this };
+            if (dialog.ShowDialog() == true && dialog.ResultSettings != null)
+                _gestureSettings = dialog.ResultSettings;
+        }
+
         private void KeyConfigMenuItem_Click(object sender, RoutedEventArgs e)
         {
             var dialog = new KeyConfigWindow(_keyConfig) { Owner = this };
@@ -918,6 +1098,7 @@ namespace MangaMeeyaNext
             {
                 _settings.Save();
                 _keyConfig.Save();
+                _gestureSettings.Save();
             }
             catch (Exception ex)
             {

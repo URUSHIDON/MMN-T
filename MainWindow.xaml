@@ -80,6 +80,8 @@
                           Click="CustomizeToolBarMenuItem_Click"/>
                 <MenuItem Header="キー・マウス操作設定..."
                           Click="KeyConfigMenuItem_Click"/>
+                <MenuItem Header="マウスジェスチャー設定..."
+                          Click="GestureConfigMenuItem_Click"/>
             </MenuItem>
             <MenuItem Header="_ヘルプ"/>
         </Menu>
@@ -99,7 +101,7 @@
         </Border>
 
         <!-- 画像表示領域 -->
-        <Border x:Name="ImageViewport" Grid.Row="2" Background="#242424" ClipToBounds="True" SizeChanged="ImageViewport_SizeChanged" MouseWheel="ImageViewport_MouseWheel" MouseLeftButtonDown="ImageViewport_MouseLeftButtonDown" MouseRightButtonDown="ImageViewport_MouseRightButtonDown" MouseDown="ImageViewport_MouseDown">
+        <Border x:Name="ImageViewport" Grid.Row="2" Background="#242424" ClipToBounds="True" SizeChanged="ImageViewport_SizeChanged" MouseWheel="ImageViewport_MouseWheel" PreviewMouseDown="ImageViewport_PreviewMouseDown" PreviewMouseMove="ImageViewport_PreviewMouseMove" PreviewMouseUp="ImageViewport_PreviewMouseUp">
             <Grid>
                 <Image x:Name="CurrentImage"
                        Stretch="Uniform"
@@ -123,6 +125,12 @@
                            Visibility="Visible"
                            SnapsToDevicePixels="True"/>
                 </StackPanel>
+                <Canvas x:Name="GestureOverlay" IsHitTestVisible="False" Visibility="Collapsed">
+                    <Polyline x:Name="GestureTrail" Stroke="#FF6CCBFF" StrokeThickness="3" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"/>
+                    <Border x:Name="GestureDirectionPanel" Canvas.Left="12" Canvas.Top="12" Background="#CC111111" CornerRadius="5" Padding="9,5">
+                        <TextBlock x:Name="GestureDirectionText" Foreground="White" FontSize="16" FontWeight="SemiBold"/>
+                    </Border>
+                </Canvas>
                 <TextBlock x:Name="ImagePlaceholder"
                            Text="画像ファイルまたはフォルダを開いてください"
                            Foreground="#888888"
