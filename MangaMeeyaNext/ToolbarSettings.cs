@@ -64,7 +64,11 @@ namespace MangaMeeyaNext
 
         public void Normalize()
         {
-            Buttons ??= CreateDefaultButtons();
+            if (Buttons == null || Buttons.Count == 0)
+            {
+                Buttons = CreateDefaultButtons();
+            }
+
             Buttons = Buttons
                 .Where(button => button != null && !string.IsNullOrWhiteSpace(button.CommandId))
                 .GroupBy(button => button.CommandId)
