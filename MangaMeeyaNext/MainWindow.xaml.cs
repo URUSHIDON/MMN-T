@@ -7,6 +7,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media.Imaging;
+using System.Windows.Media;
 
 namespace MangaMeeyaNext
 {
@@ -19,12 +20,16 @@ namespace MangaMeeyaNext
             };
 
         private readonly AppSettings _settings;
+        private readonly ScaleTransform _imageScale = new(1, 1);
+        private ZoomMode _zoomMode = ZoomMode.FitWindow;
         private List<string> _imageFiles = new();
         private int _currentIndex = -1;
 
         public MainWindow()
         {
             InitializeComponent();
+            CurrentImage.RenderTransform = _imageScale;
+            CurrentImage.RenderTransformOrigin = new Point(0.5, 0.5);
 
             // 保存済み設定を読み込む
             _settings = AppSettings.Load();
@@ -136,6 +141,7 @@ namespace MangaMeeyaNext
 
                 CurrentImage.Source = bitmap;
                 CurrentImage.Visibility = Visibility.Visible;
+                UpdateImageScale();
                 ImagePlaceholder.Visibility = Visibility.Collapsed;
                 FileStatusText.Text = Path.GetFileName(filePath);
             }
@@ -151,6 +157,68 @@ namespace MangaMeeyaNext
 
             UpdatePageStatus();
             RefreshToolBar();
+        }
+
+        private enum ZoomMode
+        {
+            FitWindow,
+            FitWidth,
+            FitHeight,
+            OriginalSize
+        }
+
+        private void FitWindowMenuItem_Click(object sender, RoutedEventArgs e) =>
+            SetZoomMode(ZoomMode.FitWindow);
+
+        private void FitWidthMenuItem_Click(object sender, RoutedEventArgs e) =>
+            SetZoomMode(ZoomMode.FitWidth);
+
+        private void FitHeightMenuItem_Click(object sender, RoutedEventArgs e) =>
+            SetZoomMode(ZoomMode.FitHeight);
+
+        private void OriginalSizeMenuItem_Click(object sender, RoutedEventArgs e) =>
+            SetZoomMode(ZoomMode.OriginalSize);
+
+        private void SetZoomMode(ZoomMode mode)
+        {
+            _zoomMode = mode;
+            UpdateImageScale();
+        }
+
+        private void ImageViewport_SizeChanged(object sender, SizeChangedEventArgs e)
+        {
+            UpdateImageScale();
+        }
+
+        private void UpdateImageScale()
+        {
+            if (CurrentImage.Source is not BitmapSource bitmap ||
+                bitmap.Width <= 0 || bitmap.Height <= 0)
+            {
+                ZoomStatusText.Text = "倍率: --";
+                return;
+            }
+
+            double scaleX = ImageViewport.ActualWidth / bitmap.Width;
+            double scaleY = ImageViewport.ActualHeight / bitmap.Height;
+
+            double scale = _zoomMode switch
+            {
+                ZoomMode.FitWindow => Math.Min(scaleX, scaleY),
+                ZoomMode.FitWidth => scaleX,
+                ZoomMode.FitHeight => scaleY,
+                ZoomMode.OriginalSize => 1.0,
+                _ => 1.0
+            };
+
+            if (double.IsNaN(scale) || double.IsInfinity(scale) || scale <= 0)
+            {
+                scale = 1.0;
+            }
+
+            _imageScale.ScaleX = scale;
+            _imageScale.ScaleY = scale;
+            ZoomStatusText.Text = $"倍率: {scale:P0}";
         }
 
         private void MovePage(int offset)
