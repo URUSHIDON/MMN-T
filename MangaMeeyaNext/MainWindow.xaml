@@ -1,4 +1,4 @@
-﻿<Window x:Class="MangaMeeyaNext.MainWindow"
+<Window x:Class="MangaMeeyaNext.MainWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="MangaMeeya Next"
@@ -21,10 +21,10 @@
         <!-- メニューバー -->
         <Menu x:Name="MainMenu" Grid.Row="0">
             <MenuItem Header="_ファイル">
-                <MenuItem Header="ファイルを開く"/>
-                <MenuItem Header="フォルダを開く"/>
+                <MenuItem Header="ファイルを開く..." Click="OpenFileMenuItem_Click"/>
+                <MenuItem Header="フォルダを開く..." Click="OpenFolderMenuItem_Click"/>
                 <Separator/>
-                <MenuItem Header="終了"/>
+                <MenuItem Header="終了" Click="ExitMenuItem_Click"/>
             </MenuItem>
 
             <MenuItem Header="_表示">
@@ -50,10 +50,10 @@
             </MenuItem>
 
             <MenuItem Header="_移動">
-                <MenuItem Header="前のページ"/>
-                <MenuItem Header="次のページ"/>
-                <MenuItem Header="最初のページ"/>
-                <MenuItem Header="最後のページ"/>
+                <MenuItem Header="前のページ" Click="PreviousPageMenuItem_Click"/>
+                <MenuItem Header="次のページ" Click="NextPageMenuItem_Click"/>
+                <MenuItem Header="最初のページ" Click="FirstPageMenuItem_Click"/>
+                <MenuItem Header="最後のページ" Click="LastPageMenuItem_Click"/>
             </MenuItem>
 
             <MenuItem Header="_ブックリスト"/>
@@ -79,18 +79,30 @@
         </Border>
 
         <!-- 画像表示領域 -->
-        <Border Grid.Row="2" Background="#242424">
-            <TextBlock Text="画像表示領域"
-                       Foreground="#888888"
-                       FontSize="22"
-                       HorizontalAlignment="Center"
-                       VerticalAlignment="Center"/>
+        <Border Grid.Row="2" Background="#242424" ClipToBounds="True">
+            <Grid>
+                <Image x:Name="CurrentImage"
+                       Stretch="Uniform"
+                       Visibility="Collapsed"
+                       SnapsToDevicePixels="True"/>
+                <TextBlock x:Name="ImagePlaceholder"
+                           Text="画像ファイルまたはフォルダを開いてください"
+                           Foreground="#888888"
+                           FontSize="20"
+                           TextAlignment="Center"
+                           HorizontalAlignment="Center"
+                           VerticalAlignment="Center"/>
+            </Grid>
         </Border>
 
         <!-- 下部操作エリア -->
         <StatusBar Grid.Row="3">
             <StatusBarItem>
-                <TextBlock Text="ページ: -- / --"/>
+                <TextBlock x:Name="PageStatusText" Text="ページ: -- / --"/>
+            </StatusBarItem>
+            <Separator/>
+            <StatusBarItem>
+                <TextBlock x:Name="FileStatusText" Text="ファイル: --"/>
             </StatusBarItem>
             <Separator/>
             <StatusBarItem>

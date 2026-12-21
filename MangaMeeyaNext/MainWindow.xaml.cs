@@ -1,15 +1,26 @@
-﻿
+using Microsoft.Win32;
 using System;
+using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
+using System.Windows.Media.Imaging;
 
 namespace MangaMeeyaNext
 {
     public partial class MainWindow : Window
     {
+        private static readonly HashSet<string> SupportedImageExtensions =
+            new(StringComparer.OrdinalIgnoreCase)
+            {
+                ".jpg", ".jpeg", ".png", ".bmp", ".gif", ".tif", ".tiff"
+            };
+
         private readonly AppSettings _settings;
+        private List<string> _imageFiles = new();
+        private int _currentIndex = -1;
 
         public MainWindow()
         {
@@ -27,6 +38,192 @@ namespace MangaMeeyaNext
             UpdateMenuBarVisibility();
             UpdateToolBarVisibility();
             RefreshToolBar();
+            UpdatePageStatus();
+        }
+
+        private void OpenFileMenuItem_Click(object sender, RoutedEventArgs e)
+        {
+            var dialog = new OpenFileDialog
+            {
+                Title = "画像ファイルを開く",
+                Filter = "対応画像ファイル|*.jpg;*.jpeg;*.png;*.bmp;*.gif;*.tif;*.tiff|すべてのファイル|*.*",
+                CheckFileExists = true,
+                Multiselect = false
+            };
+
+            if (dialog.ShowDialog(this) == true)
+            {
+                LoadImagesFromFolder(Path.GetDirectoryName(dialog.FileName)!, dialog.FileName);
+            }
+        }
+
+        private void OpenFolderMenuItem_Click(object sender, RoutedEventArgs e)
+        {
+            var dialog = new OpenFolderDialog
+            {
+                Title = "画像フォルダを開く",
+                Multiselect = false
+            };
+
+            if (dialog.ShowDialog(this) == true)
+            {
+                LoadImagesFromFolder(dialog.FolderName, null);
+            }
+        }
+
+        private void LoadImagesFromFolder(string folderPath, string? selectedFile)
+        {
+            try
+            {
+                var files = Directory.EnumerateFiles(folderPath)
+                    .Where(file => SupportedImageExtensions.Contains(Path.GetExtension(file)))
+                    .OrderBy(file => Path.GetFileName(file), NaturalFileNameComparer.Instance)
+                    .ToList();
+
+                if (files.Count == 0)
+                {
+                    _imageFiles.Clear();
+                    _currentIndex = -1;
+                    CurrentImage.Source = null;
+                    CurrentImage.Visibility = Visibility.Collapsed;
+                    ImagePlaceholder.Text = "このフォルダに対応画像ファイルがありません";
+                    ImagePlaceholder.Visibility = Visibility.Visible;
+                    UpdatePageStatus();
+                    return;
+                }
+
+                _imageFiles = files;
+                _currentIndex = selectedFile == null
+                    ? 0
+                    : _imageFiles.FindIndex(file =>
+                        string.Equals(file, selectedFile, StringComparison.OrdinalIgnoreCase));
+
+                if (_currentIndex < 0)
+                {
+                    _currentIndex = 0;
+                }
+
+                ShowCurrentImage();
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(
+                    $"フォルダを読み込めませんでした。\n\n{ex.Message}",
+                    "読み込みエラー",
+                    MessageBoxButton.OK,
+                    MessageBoxImage.Warning);
+            }
+        }
+
+        private void ShowCurrentImage()
+        {
+            if (_currentIndex < 0 || _currentIndex >= _imageFiles.Count)
+            {
+                return;
+            }
+
+            string filePath = _imageFiles[_currentIndex];
+
+            try
+            {
+                // OnLoadでファイルをメモリへ読み込み、ファイルロックを残さない
+                var bitmap = new BitmapImage();
+                bitmap.BeginInit();
+                bitmap.CacheOption = BitmapCacheOption.OnLoad;
+                bitmap.UriSource = new Uri(filePath, UriKind.Absolute);
+                bitmap.EndInit();
+                bitmap.Freeze();
+
+                CurrentImage.Source = bitmap;
+                CurrentImage.Visibility = Visibility.Visible;
+                ImagePlaceholder.Visibility = Visibility.Collapsed;
+                FileStatusText.Text = Path.GetFileName(filePath);
+            }
+            catch (Exception ex)
+            {
+                CurrentImage.Source = null;
+                CurrentImage.Visibility = Visibility.Collapsed;
+                ImagePlaceholder.Text =
+                    $"画像を読み込めません\n{Path.GetFileName(filePath)}\n{ex.Message}";
+                ImagePlaceholder.Visibility = Visibility.Visible;
+                FileStatusText.Text = Path.GetFileName(filePath);
+            }
+
+            UpdatePageStatus();
+            RefreshToolBar();
+        }
+
+        private void MovePage(int offset)
+        {
+            if (_imageFiles.Count == 0)
+            {
+                return;
+            }
+
+            int nextIndex = _currentIndex + offset;
+            if (nextIndex < 0 || nextIndex >= _imageFiles.Count)
+            {
+                return;
+            }
+
+            _currentIndex = nextIndex;
+            ShowCurrentImage();
+        }
+
+        private void PreviousPageMenuItem_Click(object sender, RoutedEventArgs e) =>
+            MovePage(-1);
+
+        private void NextPageMenuItem_Click(object sender, RoutedEventArgs e) =>
+            MovePage(1);
+
+        private void FirstPageMenuItem_Click(object sender, RoutedEventArgs e)
+        {
+            if (_imageFiles.Count > 0)
+            {
+                _currentIndex = 0;
+                ShowCurrentImage();
+            }
+        }
+
+        private void LastPageMenuItem_Click(object sender, RoutedEventArgs e)
+        {
+            if (_imageFiles.Count > 0)
+            {
+                _currentIndex = _imageFiles.Count - 1;
+                ShowCurrentImage();
+            }
+        }
+
+        private void UpdatePageStatus()
+        {
+            PageStatusText.Text = _currentIndex >= 0 && _imageFiles.Count > 0
+                ? $"ページ: {_currentIndex + 1} / {_imageFiles.Count}"
+                : "ページ: -- / --";
+
+            if (_currentIndex < 0)
+            {
+                FileStatusText.Text = "ファイル: --";
+            }
+
+            RefreshToolBar();
+        }
+
+        private void ToolbarButton_Click(object sender, RoutedEventArgs e)
+        {
+            if (sender is not Button button || button.Tag is not string commandId)
+            {
+                return;
+            }
+
+            switch (commandId)
+            {
+                case "PreviousPage":
+                    MovePage(-1);
+                    break;
+                case "NextPage":
+                    MovePage(1);
+                    break;
+            }
         }
 
         private void MenuBarVisibilityMenuItem_Click(object sender, RoutedEventArgs e)
@@ -81,14 +278,22 @@ namespace MangaMeeyaNext
                     continue;
                 }
 
+                bool isPageNavigation =
+                    setting.CommandId is "PreviousPage" or "NextPage";
+
                 var button = new Button
                 {
+                    Tag = setting.CommandId,
                     ToolTip = definition.DisplayName,
-                    IsEnabled = false,
+                    IsEnabled = isPageNavigation && _imageFiles.Count > 0 &&
+                        (setting.CommandId == "PreviousPage"
+                            ? _currentIndex > 0
+                            : _currentIndex < _imageFiles.Count - 1),
                     Padding = new Thickness(6, 2, 6, 2),
                     Margin = new Thickness(1, 0, 1, 0),
                     MinWidth = 28
                 };
+                button.Click += ToolbarButton_Click;
 
                 switch (_settings.Toolbar.DisplayMode)
                 {
@@ -126,9 +331,29 @@ namespace MangaMeeyaNext
             }
         }
 
+        private void ExitMenuItem_Click(object sender, RoutedEventArgs e) =>
+            Close();
+
         // メニューバーが非表示でもショートカットで復帰できる
         private void Window_PreviewKeyDown(object sender, KeyEventArgs e)
         {
+            if (Keyboard.Modifiers == ModifierKeys.None)
+            {
+                if (e.Key == Key.Left)
+                {
+                    MovePage(-1);
+                    e.Handled = true;
+                    return;
+                }
+
+                if (e.Key == Key.Right)
+                {
+                    MovePage(1);
+                    e.Handled = true;
+                    return;
+                }
+            }
+
             if (Keyboard.Modifiers != (ModifierKeys.Control | ModifierKeys.Shift))
             {
                 return;
@@ -165,6 +390,60 @@ namespace MangaMeeyaNext
                     "設定保存エラー",
                     MessageBoxButton.OK,
                     MessageBoxImage.Warning);
+            }
+        }
+
+        private sealed class NaturalFileNameComparer : IComparer<string>
+        {
+            public static NaturalFileNameComparer Instance { get; } = new();
+
+            public int Compare(string? x, string? y)
+            {
+                if (ReferenceEquals(x, y)) return 0;
+                if (x == null) return -1;
+                if (y == null) return 1;
+
+                int i = 0;
+                int j = 0;
+
+                while (i < x.Length && j < y.Length)
+                {
+                    if (char.IsDigit(x[i]) && char.IsDigit(y[j]))
+                    {
+                        int startX = i;
+                        int startY = j;
+
+                        while (i < x.Length && x[i] == '0') i++;
+                        while (j < y.Length && y[j] == '0') j++;
+
+                        int digitsX = i;
+                        int digitsY = j;
+                        while (i < x.Length && char.IsDigit(x[i])) i++;
+                        while (j < y.Length && char.IsDigit(y[j])) j++;
+
+                        int lengthX = i - digitsX;
+                        int lengthY = j - digitsY;
+                        if (lengthX != lengthY) return lengthX.CompareTo(lengthY);
+
+                        int numberCompare = string.Compare(
+                            x, digitsX, y, digitsY, lengthX, StringComparison.Ordinal);
+                        if (numberCompare != 0) return numberCompare;
+
+                        int totalX = i - startX;
+                        int totalY = j - startY;
+                        if (totalX != totalY) return totalX.CompareTo(totalY);
+                    }
+                    else
+                    {
+                        int charCompare = char.ToUpperInvariant(x[i])
+                            .CompareTo(char.ToUpperInvariant(y[j]));
+                        if (charCompare != 0) return charCompare;
+                        i++;
+                        j++;
+                    }
+                }
+
+                return (x.Length - i).CompareTo(y.Length - j);
             }
         }
     }
