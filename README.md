@@ -1,3 +1,6 @@
-# MangaMeeyaNext
-MangaMeeyaNext
-README.md
+# MangaMeeya Next
+
+元の操作感は変えない。内部構造と使い勝手は現代化する。
+
+Windows向け漫画・画像ビューアの開発プロジェクトです。
+現在は仕様整理と技術検証の準備段階です。
