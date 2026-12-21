@@ -11,6 +11,8 @@ namespace MangaMeeyaNext
 
         public bool ToolBarVisible { get; set; } = true;
 
+        public ToolbarSettings Toolbar { get; set; } = new ToolbarSettings();
+
         private static string SettingsDirectory =>
             Path.Combine(
                 Environment.GetFolderPath(
@@ -31,8 +33,15 @@ namespace MangaMeeyaNext
 
                 string json = File.ReadAllText(SettingsFile);
 
-                return JsonSerializer.Deserialize<AppSettings>(json)
-                       ?? new AppSettings();
+                AppSettings settings =
+                    JsonSerializer.Deserialize<AppSettings>(json)
+                    ?? new AppSettings();
+
+                // 古い設定ファイルや不正な項目があっても既定値で補完する
+                settings.Toolbar ??= new ToolbarSettings();
+                settings.Toolbar.Normalize();
+
+                return settings;
             }
             catch
             {
