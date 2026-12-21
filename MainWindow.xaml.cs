@@ -607,6 +607,18 @@ namespace MangaMeeyaNext
                 case "NextPage":
                     MovePage(1);
                     break;
+                case "ZoomIn":
+                    ZoomBy(1.1);
+                    break;
+                case "ZoomOut":
+                    ZoomBy(1.0 / 1.1);
+                    break;
+                case "FitWidth":
+                    SetZoomMode(ZoomMode.FitWidth);
+                    break;
+                case "FitWindow":
+                    SetZoomMode(ZoomMode.FitWindow);
+                    break;
             }
         }
 
@@ -722,15 +734,17 @@ namespace MangaMeeyaNext
 
                 bool isPageNavigation =
                     setting.CommandId is "PreviousPage" or "NextPage";
+                bool isZoomCommand =
+                    setting.CommandId is "ZoomIn" or "ZoomOut" or "FitWidth" or "FitWindow";
 
                 var button = new Button
                 {
                     Tag = setting.CommandId,
                     ToolTip = definition.DisplayName,
-                    IsEnabled = isPageNavigation && _imageFiles.Count > 0 &&
+                    IsEnabled = isZoomCommand || (isPageNavigation && _imageFiles.Count > 0 &&
                         (setting.CommandId == "PreviousPage"
                             ? _currentIndex > 0
-                            : _currentIndex < _imageFiles.Count - 1),
+                            : _currentIndex < _imageFiles.Count - 1)),
                     Padding = new Thickness(6, 2, 6, 2),
                     Margin = new Thickness(1, 0, 1, 0),
                     MinWidth = 28
