@@ -44,6 +44,16 @@
                           Header="全画面表示 (F11)"
                           IsCheckable="True"
                           Click="FullScreenMenuItem_Click"/>
+                <Separator/>
+                <MenuItem Header="ページ表示">
+                    <MenuItem x:Name="SinglePageMenuItem" Header="単ページ" IsCheckable="True" Click="SinglePageMenuItem_Click"/>
+                    <MenuItem x:Name="SpreadPageMenuItem" Header="見開き" IsCheckable="True" Click="SpreadPageMenuItem_Click"/>
+                </MenuItem>
+                <MenuItem Header="綴じ方向">
+                    <MenuItem x:Name="RightToLeftMenuItem" Header="右綴じ" IsCheckable="True" Click="RightToLeftMenuItem_Click"/>
+                    <MenuItem x:Name="LeftToRightMenuItem" Header="左綴じ" IsCheckable="True" Click="LeftToRightMenuItem_Click"/>
+                </MenuItem>
+                <MenuItem x:Name="CoverAloneMenuItem" Header="表紙を単独表示" IsCheckable="True" Click="CoverAloneMenuItem_Click"/>
             </MenuItem>
 
             <MenuItem Header="_拡大縮小">
@@ -85,12 +95,15 @@
         <!-- 画像表示領域 -->
         <Border x:Name="ImageViewport" Grid.Row="2" Background="#242424" ClipToBounds="True" SizeChanged="ImageViewport_SizeChanged">
             <Grid>
-                <Image x:Name="CurrentImage"
+                <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition/></Grid.ColumnDefinitions>
+                <Image x:Name="CurrentImage" Grid.ColumnSpan="2"
                        Stretch="Uniform"
                        HorizontalAlignment="Center"
                        VerticalAlignment="Center"
                        Visibility="Collapsed"
                        SnapsToDevicePixels="True"/>
+                <Image x:Name="LeftPageImage" Grid.Column="0" Stretch="Uniform" HorizontalAlignment="Center" VerticalAlignment="Center" Visibility="Collapsed" SnapsToDevicePixels="True"/>
+                <Image x:Name="RightPageImage" Grid.Column="1" Stretch="Uniform" HorizontalAlignment="Center" VerticalAlignment="Center" Visibility="Collapsed" SnapsToDevicePixels="True"/>
                 <TextBlock x:Name="ImagePlaceholder"
                            Text="画像ファイルまたはフォルダを開いてください"
                            Foreground="#888888"

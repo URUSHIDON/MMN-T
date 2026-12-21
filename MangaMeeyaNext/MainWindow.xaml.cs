@@ -29,6 +29,9 @@ namespace MangaMeeyaNext
         private WindowStyle _windowedStyle;
         private ResizeMode _windowedResizeMode;
         private bool _windowedTopmost;
+        private bool _spreadMode;
+        private bool _rightToLeft = true;
+        private bool _coverAlone = true;
 
         public MainWindow()
         {
@@ -37,10 +40,18 @@ namespace MangaMeeyaNext
             _settings = AppSettings.Load();
             _settings.Toolbar ??= new ToolbarSettings();
             _settings.Toolbar.Normalize();
+            _spreadMode = _settings.SpreadMode;
+            _rightToLeft = _settings.RightToLeft;
+            _coverAlone = _settings.CoverAlone;
 
             // 表示状態を復元
             MenuBarVisibilityMenuItem.IsChecked = _settings.MenuBarVisible;
             ToolBarVisibilityMenuItem.IsChecked = _settings.ToolBarVisible;
+            SinglePageMenuItem.IsChecked = !_spreadMode;
+            SpreadPageMenuItem.IsChecked = _spreadMode;
+            RightToLeftMenuItem.IsChecked = _rightToLeft;
+            LeftToRightMenuItem.IsChecked = !_rightToLeft;
+            CoverAloneMenuItem.IsChecked = _coverAlone;
 
             UpdateMenuBarVisibility();
             UpdateToolBarVisibility();
@@ -172,44 +183,58 @@ namespace MangaMeeyaNext
 
         private void ShowCurrentImage()
         {
-            if (_currentIndex < 0 || _currentIndex >= _imageFiles.Count)
-            {
-                return;
-            }
-
-            string filePath = _imageFiles[_currentIndex];
-
+            if (_currentIndex < 0 || _currentIndex >= _imageFiles.Count) return;
             try
             {
-                // OnLoadでファイルをメモリへ読み込み、ファイルロックを残さない
-                var bitmap = new BitmapImage();
-                bitmap.BeginInit();
-                bitmap.CacheOption = BitmapCacheOption.OnLoad;
-                bitmap.UriSource = new Uri(filePath, UriKind.Absolute);
-                bitmap.EndInit();
-                bitmap.Freeze();
-
-                CurrentImage.Source = bitmap;
-                CurrentImage.Visibility = Visibility.Visible;
-                UpdateImageScale();
+                BitmapSource first = LoadBitmap(_imageFiles[_currentIndex]);
+                bool cover = _spreadMode && _coverAlone && _currentIndex == 0;
+                if (!_spreadMode || cover)
+                {
+                    CurrentImage.Source = first;
+                    CurrentImage.Visibility = Visibility.Visible;
+                    LeftPageImage.Visibility = RightPageImage.Visibility = Visibility.Collapsed;
+                    FileStatusText.Text = Path.GetFileName(_imageFiles[_currentIndex]);
+                }
+                else
+                {
+                    BitmapSource? second = _currentIndex + 1 < _imageFiles.Count
+                        ? LoadBitmap(_imageFiles[_currentIndex + 1]) : null;
+                    CurrentImage.Visibility = Visibility.Collapsed;
+                    LeftPageImage.Source = _rightToLeft ? second : first;
+                    RightPageImage.Source = _rightToLeft ? first : second;
+                    LeftPageImage.Visibility = Visibility.Visible;
+                    RightPageImage.Visibility = Visibility.Visible;
+                    FileStatusText.Text = second == null
+                        ? Path.GetFileName(_imageFiles[_currentIndex])
+                        : $"{Path.GetFileName(_imageFiles[_currentIndex])} / {Path.GetFileName(_imageFiles[_currentIndex + 1])}";
+                }
                 ImagePlaceholder.Visibility = Visibility.Collapsed;
-                FileStatusText.Text = Path.GetFileName(filePath);
+                UpdateImageScale();
             }
             catch (Exception ex)
             {
-                CurrentImage.Source = null;
-                CurrentImage.Visibility = Visibility.Collapsed;
-                ImagePlaceholder.Text =
-                    $"画像を読み込めません\n{Path.GetFileName(filePath)}\n{ex.Message}";
+                CurrentImage.Source = LeftPageImage.Source = RightPageImage.Source = null;
+                CurrentImage.Visibility = LeftPageImage.Visibility = RightPageImage.Visibility = Visibility.Collapsed;
+                ImagePlaceholder.Text = $"画像を読み込めません\\n{Path.GetFileName(_imageFiles[_currentIndex])}\\n{ex.Message}";
                 ImagePlaceholder.Visibility = Visibility.Visible;
-                FileStatusText.Text = Path.GetFileName(filePath);
+                FileStatusText.Text = Path.GetFileName(_imageFiles[_currentIndex]);
             }
-
             UpdatePageStatus();
             RefreshToolBar();
         }
 
-        private enum ZoomMode
+        private static BitmapSource LoadBitmap(string path)
+        {
+            var bitmap = new BitmapImage();
+            bitmap.BeginInit();
+            bitmap.CacheOption = BitmapCacheOption.OnLoad;
+            bitmap.UriSource = new Uri(path, UriKind.Absolute);
+            bitmap.EndInit();
+            bitmap.Freeze();
+            return bitmap;
+        }
+
+        private enum ZoomMode        private enum ZoomMode
         {
             FitWindow,
             FitWidth,
@@ -242,80 +267,41 @@ namespace MangaMeeyaNext
 
         private void UpdateImageScale()
         {
-            if (CurrentImage.Source is not BitmapSource bitmap ||
-                bitmap.Width <= 0 || bitmap.Height <= 0)
+            double vw = ImageViewport.ActualWidth, vh = ImageViewport.ActualHeight;
+            if (vw <= 0 || vh <= 0) { ZoomStatusText.Text = "倍率: --"; return; }
+            if (_spreadMode && !(_coverAlone && _currentIndex == 0) &&
+                (LeftPageImage.Source is BitmapSource || RightPageImage.Source is BitmapSource))
             {
-                ZoomStatusText.Text = "倍率: --";
+                var l = LeftPageImage.Source as BitmapSource;
+                var r = RightPageImage.Source as BitmapSource;
+                double w = (l?.Width ?? 0) + (r?.Width ?? 0);
+                double h = Math.Max(l?.Height ?? 0, r?.Height ?? 0);
+                if (w <= 0 || h <= 0) return;
+                double sx = vw / w, sy = vh / h;
+                double z = _zoomMode switch { ZoomMode.FitWindow => Math.Min(sx, sy), ZoomMode.FitWidth => sx, ZoomMode.FitHeight => sy, ZoomMode.OriginalSize => 1, _ => 1 };
+                if (l != null) { LeftPageImage.Width = l.Width*z; LeftPageImage.Height = l.Height*z; }
+                if (r != null) { RightPageImage.Width = r.Width*z; RightPageImage.Height = r.Height*z; }
+                ZoomStatusText.Text = $"倍率: {z:P0}";
                 return;
             }
-
-            double viewportWidth = ImageViewport.ActualWidth;
-            double viewportHeight = ImageViewport.ActualHeight;
-
-            // 表示領域のレイアウトが確定していない間は、SizeChanged後の再計算に任せる。
-            if (viewportWidth <= 0 || viewportHeight <= 0)
-            {
-                ZoomStatusText.Text = "倍率: --";
-                return;
-            }
-
-            // BitmapSource.Width / Height と WPF の ActualWidth / ActualHeight は
-            // どちらもDIP単位。ディスプレイ全体ではなく、メニュー等を除いた
-            // ImageViewportの実寸を基準に倍率を算出する。
-            double scaleX = viewportWidth / bitmap.Width;
-            double scaleY = viewportHeight / bitmap.Height;
-
-            // ウィンドウに合わせる場合は、画像全体が表示領域内に収まる小さい方を採用。
-            double scale = _zoomMode switch
-            {
-                ZoomMode.FitWindow => Math.Min(scaleX, scaleY),
-                ZoomMode.FitWidth => scaleX,
-                ZoomMode.FitHeight => scaleY,
-                ZoomMode.OriginalSize => 1.0,
-                _ => 1.0
-            };
-
-            if (double.IsNaN(scale) || double.IsInfinity(scale) || scale <= 0)
-            {
-                scale = 1.0;
-            }
-
-            // Width / Heightでレイアウト寸法を指定するため、Stretchも有効にして
-            // BitmapSourceの画素を指定サイズへ実際に描画させる。
-            CurrentImage.Width = bitmap.Width * scale;
-            CurrentImage.Height = bitmap.Height * scale;
+            if (CurrentImage.Source is not BitmapSource bmp || bmp.Width <= 0 || bmp.Height <= 0) { ZoomStatusText.Text = "倍率: --"; return; }
+            double x = vw / bmp.Width, y = vh / bmp.Height;
+            double scale = _zoomMode switch { ZoomMode.FitWindow => Math.Min(x,y), ZoomMode.FitWidth => x, ZoomMode.FitHeight => y, ZoomMode.OriginalSize => 1, _ => 1 };
+            CurrentImage.Width = bmp.Width*scale; CurrentImage.Height = bmp.Height*scale;
             ZoomStatusText.Text = $"倍率: {scale:P0}";
-
-            // 問題の切り分け用。倍率表示にマウスを乗せると、計算に使った寸法と
-            // 画像コントロールの実寸を確認できる（画面表示は増やさない）。
-            ZoomStatusText.ToolTip =
-                $"表示領域: {viewportWidth:F1} × {viewportHeight:F1} DIP\n" +
-                $"画像: {bitmap.PixelWidth} × {bitmap.PixelHeight} px\n" +
-                $"画像DIP寸法: {bitmap.Width:F1} × {bitmap.Height:F1}\n" +
-                $"画像DPI: {bitmap.DpiX:F1} × {bitmap.DpiY:F1}\n" +
-                $"算出倍率: {scale:P4}\n" +
-                $"設定サイズ: {CurrentImage.Width:F1} × {CurrentImage.Height:F1} DIP\n" +
-                $"実レイアウト: {CurrentImage.ActualWidth:F1} × {CurrentImage.ActualHeight:F1} DIP";
         }
 
         private void MovePage(int offset)
         {
-            if (_imageFiles.Count == 0)
-            {
-                return;
-            }
-
-            int nextIndex = _currentIndex + offset;
-            if (nextIndex < 0 || nextIndex >= _imageFiles.Count)
-            {
-                return;
-            }
-
-            _currentIndex = nextIndex;
+            if (_imageFiles.Count == 0) return;
+            int step = !_spreadMode ? 1 : (_coverAlone && _currentIndex == 0 ? 1 : 2);
+            int next = _currentIndex + Math.Sign(offset) * step;
+            if (next < 0 || next >= _imageFiles.Count) return;
+            _currentIndex = next;
             ShowCurrentImage();
         }
 
-        private void PreviousPageMenuItem_Click(object sender, RoutedEventArgs e) =>
+        private void PreviousPageMenuItem_Click        private void PreviousPageMenuItem_Click(object sender, RoutedEventArgs e) =>
             MovePage(-1);
 
         private void NextPageMenuItem_Click(object sender, RoutedEventArgs e) =>
@@ -332,28 +318,50 @@ namespace MangaMeeyaNext
 
         private void LastPageMenuItem_Click(object sender, RoutedEventArgs e)
         {
-            if (_imageFiles.Count > 0)
-            {
-                _currentIndex = _imageFiles.Count - 1;
-                ShowCurrentImage();
-            }
+            if (_imageFiles.Count == 0) return;
+            _currentIndex = !_spreadMode ? _imageFiles.Count - 1 :
+                (_coverAlone && _imageFiles.Count > 1
+                    ? 1 + ((_imageFiles.Count - 2) / 2) * 2
+                    : ((_imageFiles.Count - 1) / 2) * 2);
+            ShowCurrentImage();
         }
 
         private void UpdatePageStatus()
         {
-            PageStatusText.Text = _currentIndex >= 0 && _imageFiles.Count > 0
-                ? $"ページ: {_currentIndex + 1} / {_imageFiles.Count}"
-                : "ページ: -- / --";
-
-            if (_currentIndex < 0)
+            if (_currentIndex >= 0 && _imageFiles.Count > 0)
             {
-                FileStatusText.Text = "ファイル: --";
+                int end = _spreadMode && !(_coverAlone && _currentIndex == 0)
+                    ? Math.Min(_currentIndex + 1, _imageFiles.Count - 1) : _currentIndex;
+                PageStatusText.Text = end == _currentIndex
+                    ? $"ページ: {_currentIndex+1} / {_imageFiles.Count}"
+                    : $"ページ: {_currentIndex+1}-{end+1} / {_imageFiles.Count}";
             }
-
+            else { PageStatusText.Text = "ページ: -- / --"; FileStatusText.Text = "ファイル: --"; }
             RefreshToolBar();
         }
 
-        private void ToolbarButton_Click(object sender, RoutedEventArgs e)
+        private void ApplyPageSettings()
+        {
+            SinglePageMenuItem.IsChecked = !_spreadMode;
+            SpreadPageMenuItem.IsChecked = _spreadMode;
+            RightToLeftMenuItem.IsChecked = _rightToLeft;
+            LeftToRightMenuItem.IsChecked = !_rightToLeft;
+            CoverAloneMenuItem.IsChecked = _coverAlone;
+            _settings.SpreadMode = _spreadMode; _settings.RightToLeft = _rightToLeft; _settings.CoverAlone = _coverAlone;
+            if (_currentIndex >= 0)
+            {
+                if (_spreadMode && _coverAlone && _currentIndex > 0) _currentIndex = 1 + ((_currentIndex-1)/2)*2;
+                else if (_spreadMode && !_coverAlone) _currentIndex = (_currentIndex/2)*2;
+                ShowCurrentImage();
+            }
+        }
+        private void SinglePageMenuItem_Click(object sender, RoutedEventArgs e) { _spreadMode = false; ApplyPageSettings(); }
+        private void SpreadPageMenuItem_Click(object sender, RoutedEventArgs e) { _spreadMode = true; ApplyPageSettings(); }
+        private void RightToLeftMenuItem_Click(object sender, RoutedEventArgs e) { _rightToLeft = true; ApplyPageSettings(); }
+        private void LeftToRightMenuItem_Click(object sender, RoutedEventArgs e) { _rightToLeft = false; ApplyPageSettings(); }
+        private void CoverAloneMenuItem_Click(object sender, RoutedEventArgs e) { _coverAlone = CoverAloneMenuItem.IsChecked; ApplyPageSettings(); }
+
+        private void ToolbarButton_Click        private void ToolbarButton_Click(object sender, RoutedEventArgs e)
         {
             if (sender is not Button button || button.Tag is not string commandId)
             {
@@ -595,6 +603,9 @@ namespace MangaMeeyaNext
         {
             _settings.MenuBarVisible = MenuBarVisibilityMenuItem.IsChecked;
             _settings.ToolBarVisible = ToolBarVisibilityMenuItem.IsChecked;
+            _settings.SpreadMode = _spreadMode;
+            _settings.RightToLeft = _rightToLeft;
+            _settings.CoverAlone = _coverAlone;
 
             try
             {

@@ -12,6 +12,9 @@ namespace MangaMeeyaNext
         public bool ToolBarVisible { get; set; } = true;
 
         public ToolbarSettings Toolbar { get; set; } = new ToolbarSettings();
+        public bool SpreadMode { get; set; } = false;
+        public bool RightToLeft { get; set; } = true;
+        public bool CoverAlone { get; set; } = true;
 
         private static string SettingsDirectory =>
             Path.Combine(
