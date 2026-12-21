@@ -41,6 +41,7 @@ namespace MangaMeeyaNext
             StrictnessSlider.Value = settings.Strictness;
             ShowTrailCheckBox.IsChecked = settings.ShowTrail;
             ShowDirectionsCheckBox.IsChecked = settings.ShowRecognizedDirections;
+            AllowDiagonalCheckBox.IsChecked = settings.AllowDiagonal;
 
             foreach (var command in Commands)
             {
@@ -91,7 +92,7 @@ namespace MangaMeeyaNext
 
         private void RegisterGesture(string commandId, TextBox field)
         {
-            var dialog = new GestureCaptureWindow(SensitivitySlider.Value, StrictnessSlider.Value)
+            var dialog = new GestureCaptureWindow(SensitivitySlider.Value, StrictnessSlider.Value, AllowDiagonalCheckBox.IsChecked == true)
             {
                 Owner = this,
                 Title = $"ジェスチャー登録：{Commands.First(x => x.Id == commandId).Name}"
@@ -106,6 +107,11 @@ namespace MangaMeeyaNext
             foreach (var item in _fields)
             {
                 string gesture = item.Value.Text.Trim().ToUpperInvariant();
+                if (AllowDiagonalCheckBox.IsChecked != true && gesture.Split('>', StringSplitOptions.RemoveEmptyEntries).Any(x => x.Length == 2))
+                {
+                    MessageBox.Show("斜め方向が含まれています。斜め認識をONにするか、4方向で登録し直してください。", "入力エラー", MessageBoxButton.OK, MessageBoxImage.Warning);
+                    return;
+                }
                 if (!GestureSettings.IsValidGesture(gesture))
                 {
                     MessageBox.Show("ジェスチャーの認識結果が正しくありません。登録し直してください。",
@@ -130,6 +136,7 @@ namespace MangaMeeyaNext
                 Strictness = StrictnessSlider.Value,
                 ShowTrail = ShowTrailCheckBox.IsChecked == true,
                 ShowRecognizedDirections = ShowDirectionsCheckBox.IsChecked == true,
+                AllowDiagonal = AllowDiagonalCheckBox.IsChecked == true,
                 Bindings = Commands.Select(command => new GestureBindingSetting
                 {
                     CommandId = command.Id,

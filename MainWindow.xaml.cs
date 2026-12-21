@@ -675,7 +675,7 @@ namespace MangaMeeyaNext
             {
                 Vector delta = simplified[i] - simplified[i - 1];
                 if (delta.Length < _gestureSettings.MinimumDistance * 0.25) continue;
-                string direction = DirectionFromVector(delta);
+                string direction = DirectionFromVector(delta, _gestureSettings.AllowDiagonal);
                 if (directions.Count == 0 || directions[^1] != direction)
                     directions.Add(direction);
             }
@@ -719,10 +719,10 @@ namespace MangaMeeyaNext
             }
         }
 
-        private static string DirectionFromVector(Vector delta)
+        private static string DirectionFromVector(Vector delta, bool allowDiagonal)
         {
             double degrees = Math.Atan2(delta.Y, delta.X) * 180.0 / Math.PI;
-            int sector = (int)Math.Round(degrees / 45.0);
+            int sector = (int)Math.Round(degrees / (allowDiagonal ? 45.0 : 90.0)) * (allowDiagonal ? 1 : 2);
             return (((sector % 8) + 8) % 8) switch
             {
                 0 => "R",

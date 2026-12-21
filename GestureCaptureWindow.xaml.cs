@@ -12,15 +12,17 @@ namespace MangaMeeyaNext
     {
         private readonly double _minimumDistance;
         private readonly double _strictness;
+        private readonly bool _allowDiagonal;
         private readonly List<Point> _points = new();
         private bool _capturing;
         public string? CapturedGesture { get; private set; }
 
-        public GestureCaptureWindow(double minimumDistance, double strictness)
+        public GestureCaptureWindow(double minimumDistance, double strictness, bool allowDiagonal)
         {
             InitializeComponent();
             _minimumDistance = minimumDistance;
             _strictness = strictness;
+            _allowDiagonal = allowDiagonal;
         }
 
         private void CaptureArea_MouseDown(object sender, MouseButtonEventArgs e)
@@ -98,7 +100,7 @@ namespace MangaMeeyaNext
             {
                 Vector delta = simplified[i] - simplified[i - 1];
                 if (delta.Length < _minimumDistance * 0.25) continue;
-                string direction = DirectionFromVector(delta);
+                string direction = DirectionFromVector(delta, _allowDiagonal);
                 if (directions.Count == 0 || directions[^1] != direction)
                     directions.Add(direction);
             }
@@ -150,10 +152,10 @@ namespace MangaMeeyaNext
             }
         }
 
-        private static string DirectionFromVector(Vector delta)
+        private static string DirectionFromVector(Vector delta, bool allowDiagonal)
         {
             double degrees = Math.Atan2(delta.Y, delta.X) * 180.0 / Math.PI;
-            int sector = (int)Math.Round(degrees / 45.0);
+            int sector = (int)Math.Round(degrees / (allowDiagonal ? 45.0 : 90.0)) * (allowDiagonal ? 1 : 2);
             return (((sector % 8) + 8) % 8) switch
             {
                 0 => "R", 1 => "DR", 2 => "D", 3 => "DL",

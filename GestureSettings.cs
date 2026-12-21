@@ -14,12 +14,13 @@ namespace MangaMeeyaNext
 
     public sealed class GestureSettings
     {
-        public bool Enabled { get; set; } = true;
+        public bool Enabled { get; set; } = false;
         public string TriggerButton { get; set; } = "Right";
         public double MinimumDistance { get; set; } = 35;
         public double Strictness { get; set; } = 65;
         public bool ShowTrail { get; set; } = true;
         public bool ShowRecognizedDirections { get; set; } = true;
+        public bool AllowDiagonal { get; set; } = false;
         public List<GestureBindingSetting> Bindings { get; set; } = CreateDefaultBindings();
 
         private static string ConfigDirectory =>
@@ -28,14 +29,14 @@ namespace MangaMeeyaNext
 
         public static List<GestureBindingSetting> CreateDefaultBindings() => new()
         {
-            new() { CommandId = "NextPage", Gesture = "L" },
-            new() { CommandId = "PreviousPage", Gesture = "R" },
-            new() { CommandId = "FirstPage", Gesture = "UL" },
-            new() { CommandId = "LastPage", Gesture = "UR" },
-            new() { CommandId = "ZoomIn", Gesture = "U" },
-            new() { CommandId = "ZoomOut", Gesture = "D" },
-            new() { CommandId = "FitWindow", Gesture = "DL" },
-            new() { CommandId = "OriginalSize", Gesture = "DR" }
+            new() { CommandId = "NextPage", Gesture = "" },
+            new() { CommandId = "PreviousPage", Gesture = "" },
+            new() { CommandId = "FirstPage", Gesture = "" },
+            new() { CommandId = "LastPage", Gesture = "" },
+            new() { CommandId = "ZoomIn", Gesture = "" },
+            new() { CommandId = "ZoomOut", Gesture = "" },
+            new() { CommandId = "FitWindow", Gesture = "" },
+            new() { CommandId = "OriginalSize", Gesture = "" }
         };
 
         public static readonly string[] AllowedDirections = { "U", "UR", "R", "DR", "D", "DL", "L", "UL" };
@@ -53,6 +54,19 @@ namespace MangaMeeyaNext
             MinimumDistance = Math.Clamp(MinimumDistance, 15, 120);
             Strictness = Math.Clamp(Strictness, 0, 100);
             Bindings ??= CreateDefaultBindings();
+            var oldDefaults = new Dictionary<string, string>
+            {
+                ["NextPage"] = "L", ["PreviousPage"] = "R", ["FirstPage"] = "UL",
+                ["LastPage"] = "UR", ["ZoomIn"] = "U", ["ZoomOut"] = "D",
+                ["FitWindow"] = "DL", ["OriginalSize"] = "DR"
+            };
+            if (Enabled && Bindings.Count == oldDefaults.Count &&
+                Bindings.All(x => oldDefaults.TryGetValue(x.CommandId, out var value) &&
+                    string.Equals(x.Gesture, value, StringComparison.OrdinalIgnoreCase)))
+            {
+                Enabled = false;
+                Bindings = CreateDefaultBindings();
+            }
             var defaults = CreateDefaultBindings();
             foreach (var item in defaults)
             {
@@ -65,7 +79,7 @@ namespace MangaMeeyaNext
                 return new GestureBindingSetting
                 {
                     CommandId = d.CommandId,
-                    Gesture = existing?.Gesture ?? d.Gesture
+                    Gesture = existing?.Gesture ?? string.Empty
                 };
             }).ToList();
             foreach (var binding in Bindings)
