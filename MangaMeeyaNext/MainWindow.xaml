@@ -6,7 +6,8 @@
         Height="800"
         MinWidth="800"
         MinHeight="500"
-        WindowStartupLocation="CenterScreen">
+        WindowStartupLocation="CenterScreen"
+        PreviewKeyDown="Window_PreviewKeyDown">
 
     <Grid>
         <Grid.RowDefinitions>
@@ -17,7 +18,7 @@
         </Grid.RowDefinitions>
 
         <!-- メニューバー -->
-        <Menu Grid.Row="0">
+        <Menu x:Name="MainMenu" Grid.Row="0">
             <MenuItem Header="_ファイル">
                 <MenuItem Header="ファイルを開く"/>
                 <MenuItem Header="フォルダを開く"/>
@@ -26,8 +27,19 @@
             </MenuItem>
 
             <MenuItem Header="_表示">
-                <MenuItem Header="メニューバー"/>
-                <MenuItem Header="ツールバー"/>
+                <MenuItem x:Name="MenuBarVisibilityMenuItem"
+                          Header="メニューバーを表示"
+                          IsCheckable="True"
+                          IsChecked="True"
+                          Click="MenuBarVisibilityMenuItem_Click"/>
+
+                <MenuItem x:Name="ToolBarVisibilityMenuItem"
+                          Header="ツールバーを表示"
+                          IsCheckable="True"
+                          IsChecked="True"
+                          Click="ToolBarVisibilityMenuItem_Click"/>
+
+                <Separator/>
                 <MenuItem Header="全画面表示"/>
             </MenuItem>
 
@@ -51,7 +63,8 @@
         </Menu>
 
         <!-- ツールバー -->
-        <Border Grid.Row="1"
+        <Border x:Name="MainToolBarContainer"
+                Grid.Row="1"
                 BorderBrush="#CCCCCC"
                 BorderThickness="0,0,0,1"
                 Padding="3">
