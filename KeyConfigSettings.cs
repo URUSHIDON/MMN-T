@@ -19,6 +19,9 @@ namespace MangaMeeyaNext
         public string WheelDownAction { get; set; } = "NextPage";
         public string CtrlWheelUpAction { get; set; } = "ZoomIn";
         public string CtrlWheelDownAction { get; set; } = "ZoomOut";
+        public string LeftButtonAction { get; set; } = "None";
+        public string RightButtonAction { get; set; } = "None";
+        public string MiddleButtonAction { get; set; } = "None";
 
         private static string ConfigDirectory =>
             Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "MangaMeeyaNext");
@@ -127,6 +130,9 @@ namespace MangaMeeyaNext
             if (!allowed.Contains(WheelDownAction)) WheelDownAction = "NextPage";
             if (!allowed.Contains(CtrlWheelUpAction)) CtrlWheelUpAction = "ZoomIn";
             if (!allowed.Contains(CtrlWheelDownAction)) CtrlWheelDownAction = "ZoomOut";
+            if (!allowed.Contains(LeftButtonAction)) LeftButtonAction = "None";
+            if (!allowed.Contains(RightButtonAction)) RightButtonAction = "None";
+            if (!allowed.Contains(MiddleButtonAction)) MiddleButtonAction = "None";
         }
 
         public void Save()

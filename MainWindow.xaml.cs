@@ -559,6 +559,31 @@ namespace MangaMeeyaNext
             e.Handled = true;
         }
 
+        private void ImageViewport_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+        {
+            ExecuteMouseButtonAction(_keyConfig.LeftButtonAction, e);
+        }
+
+        private void ImageViewport_MouseRightButtonDown(object sender, MouseButtonEventArgs e)
+        {
+            ExecuteMouseButtonAction(_keyConfig.RightButtonAction, e);
+        }
+
+        private void ImageViewport_MouseDown(object sender, MouseButtonEventArgs e)
+        {
+            if (e.ChangedButton == MouseButton.Middle)
+                ExecuteMouseButtonAction(_keyConfig.MiddleButtonAction, e);
+        }
+
+        private void ExecuteMouseButtonAction(string? command, MouseButtonEventArgs e)
+        {
+            if (_imageFiles.Count == 0 || string.IsNullOrWhiteSpace(command) || command == "None")
+                return;
+
+            ExecuteCommand(command);
+            e.Handled = true;
+        }
+
         private void ExecuteCommand(string? command)
         {
             switch (command)

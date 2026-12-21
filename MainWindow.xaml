@@ -99,7 +99,7 @@
         </Border>
 
         <!-- 画像表示領域 -->
-        <Border x:Name="ImageViewport" Grid.Row="2" Background="#242424" ClipToBounds="True" SizeChanged="ImageViewport_SizeChanged" MouseWheel="ImageViewport_MouseWheel">
+        <Border x:Name="ImageViewport" Grid.Row="2" Background="#242424" ClipToBounds="True" SizeChanged="ImageViewport_SizeChanged" MouseWheel="ImageViewport_MouseWheel" MouseLeftButtonDown="ImageViewport_MouseLeftButtonDown" MouseRightButtonDown="ImageViewport_MouseRightButtonDown" MouseDown="ImageViewport_MouseDown">
             <Grid>
                 <Image x:Name="CurrentImage"
                        Stretch="Uniform"

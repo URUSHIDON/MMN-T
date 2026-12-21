@@ -30,21 +30,48 @@ namespace MangaMeeyaNext
 
         public KeyConfigSettings? ResultSettings { get; private set; }
 
+        private sealed class ActionOption
+        {
+            public string Id { get; init; } = "None";
+            public string Name { get; init; } = "何もしない";
+        }
+
+        private static readonly ActionOption[] ActionOptions =
+        {
+            new() { Id = "None", Name = "何もしない" },
+            new() { Id = "PreviousPage", Name = "前のページ" },
+            new() { Id = "NextPage", Name = "次のページ" },
+            new() { Id = "FirstPage", Name = "最初のページ" },
+            new() { Id = "LastPage", Name = "最後のページ" },
+            new() { Id = "ZoomIn", Name = "拡大" },
+            new() { Id = "ZoomOut", Name = "縮小" },
+            new() { Id = "FitWindow", Name = "ウィンドウに合わせる" },
+            new() { Id = "FitWidth", Name = "幅に合わせる" },
+            new() { Id = "FitHeight", Name = "高さに合わせる" },
+            new() { Id = "OriginalSize", Name = "原寸表示" }
+        };
+
+        private static void ConfigureActionCombo(ComboBox combo, string selectedId)
+        {
+            combo.ItemsSource = ActionOptions;
+            combo.DisplayMemberPath = nameof(ActionOption.Name);
+            combo.SelectedValuePath = nameof(ActionOption.Id);
+            combo.SelectedValue = selectedId;
+        }
+
         public KeyConfigWindow(KeyConfigSettings settings)
         {
             InitializeComponent();
             _settings = settings;
             BuildKeyboardBindingRows();
 
-            string[] actions = { "None", "PreviousPage", "NextPage", "FirstPage", "LastPage", "ZoomIn", "ZoomOut", "FitWindow", "FitWidth", "FitHeight", "OriginalSize" };
-            WheelUpCombo.ItemsSource = actions;
-            WheelDownCombo.ItemsSource = actions;
-            CtrlWheelUpCombo.ItemsSource = actions;
-            CtrlWheelDownCombo.ItemsSource = actions;
-            WheelUpCombo.SelectedItem = settings.WheelUpAction;
-            WheelDownCombo.SelectedItem = settings.WheelDownAction;
-            CtrlWheelUpCombo.SelectedItem = settings.CtrlWheelUpAction;
-            CtrlWheelDownCombo.SelectedItem = settings.CtrlWheelDownAction;
+            ConfigureActionCombo(WheelUpCombo, settings.WheelUpAction);
+            ConfigureActionCombo(WheelDownCombo, settings.WheelDownAction);
+            ConfigureActionCombo(CtrlWheelUpCombo, settings.CtrlWheelUpAction);
+            ConfigureActionCombo(CtrlWheelDownCombo, settings.CtrlWheelDownAction);
+            ConfigureActionCombo(LeftButtonCombo, settings.LeftButtonAction);
+            ConfigureActionCombo(RightButtonCombo, settings.RightButtonAction);
+            ConfigureActionCombo(MiddleButtonCombo, settings.MiddleButtonAction);
         }
 
         private void BuildKeyboardBindingRows()
@@ -200,10 +227,13 @@ namespace MangaMeeyaNext
                         ? ""
                         : string.Join(";", _capturedKeys[command.Id])
                 }).ToList(),
-                WheelUpAction = WheelUpCombo.SelectedItem?.ToString() ?? "PreviousPage",
-                WheelDownAction = WheelDownCombo.SelectedItem?.ToString() ?? "NextPage",
-                CtrlWheelUpAction = CtrlWheelUpCombo.SelectedItem?.ToString() ?? "ZoomIn",
-                CtrlWheelDownAction = CtrlWheelDownCombo.SelectedItem?.ToString() ?? "ZoomOut"
+                WheelUpAction = WheelUpCombo.SelectedValue?.ToString() ?? "PreviousPage",
+                WheelDownAction = WheelDownCombo.SelectedValue?.ToString() ?? "NextPage",
+                CtrlWheelUpAction = CtrlWheelUpCombo.SelectedValue?.ToString() ?? "ZoomIn",
+                CtrlWheelDownAction = CtrlWheelDownCombo.SelectedValue?.ToString() ?? "ZoomOut",
+                LeftButtonAction = LeftButtonCombo.SelectedValue?.ToString() ?? "None",
+                RightButtonAction = RightButtonCombo.SelectedValue?.ToString() ?? "None",
+                MiddleButtonAction = MiddleButtonCombo.SelectedValue?.ToString() ?? "None"
             };
 
             result.Normalize();
