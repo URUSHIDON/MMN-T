@@ -80,7 +80,7 @@
         <Border x:Name="ImageViewport" Grid.Row="2" Background="#242424" ClipToBounds="True" SizeChanged="ImageViewport_SizeChanged">
             <Grid>
                 <Image x:Name="CurrentImage"
-                       Stretch="None"
+                       Stretch="Uniform"
                        HorizontalAlignment="Center"
                        VerticalAlignment="Center"
                        Visibility="Collapsed"

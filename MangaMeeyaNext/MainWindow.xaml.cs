@@ -195,12 +195,23 @@ namespace MangaMeeyaNext
                 return;
             }
 
-            double scaleX = ImageViewport.ActualWidth / bitmap.Width;
-            double scaleY = ImageViewport.ActualHeight / bitmap.Height;
+            double viewportWidth = ImageViewport.ActualWidth;
+            double viewportHeight = ImageViewport.ActualHeight;
 
-            // 幅・高さモードは指定方向を表示領域にぴったり合わせる。
-            // 反対方向にはみ出した部分は ImageViewport の ClipToBounds で隠す。
-            // ウィンドウモードは縦横のうち小さい倍率を選び、画像全体を表示する。
+            // 表示領域のレイアウトが確定していない間は、SizeChanged後の再計算に任せる。
+            if (viewportWidth <= 0 || viewportHeight <= 0)
+            {
+                ZoomStatusText.Text = "倍率: --";
+                return;
+            }
+
+            // BitmapSource.Width / Height と WPF の ActualWidth / ActualHeight は
+            // どちらもDIP単位。ディスプレイ全体ではなく、メニュー等を除いた
+            // ImageViewportの実寸を基準に倍率を算出する。
+            double scaleX = viewportWidth / bitmap.Width;
+            double scaleY = viewportHeight / bitmap.Height;
+
+            // ウィンドウに合わせる場合は、画像全体が表示領域内に収まる小さい方を採用。
             double scale = _zoomMode switch
             {
                 ZoomMode.FitWindow => Math.Min(scaleX, scaleY),
@@ -215,12 +226,22 @@ namespace MangaMeeyaNext
                 scale = 1.0;
             }
 
-            // RenderTransform はレイアウト上のサイズを変えないため使用しない。
-            // Image 自体のレイアウトサイズを倍率に合わせ、中央配置とクリッピングを
-            // WPF の通常のレイアウト処理に任せる。
+            // Width / Heightでレイアウト寸法を指定するため、Stretchも有効にして
+            // BitmapSourceの画素を指定サイズへ実際に描画させる。
             CurrentImage.Width = bitmap.Width * scale;
             CurrentImage.Height = bitmap.Height * scale;
             ZoomStatusText.Text = $"倍率: {scale:P0}";
+
+            // 問題の切り分け用。倍率表示にマウスを乗せると、計算に使った寸法と
+            // 画像コントロールの実寸を確認できる（画面表示は増やさない）。
+            ZoomStatusText.ToolTip =
+                $"表示領域: {viewportWidth:F1} × {viewportHeight:F1} DIP\n" +
+                $"画像: {bitmap.PixelWidth} × {bitmap.PixelHeight} px\n" +
+                $"画像DIP寸法: {bitmap.Width:F1} × {bitmap.Height:F1}\n" +
+                $"画像DPI: {bitmap.DpiX:F1} × {bitmap.DpiY:F1}\n" +
+                $"算出倍率: {scale:P4}\n" +
+                $"設定サイズ: {CurrentImage.Width:F1} × {CurrentImage.Height:F1} DIP\n" +
+                $"実レイアウト: {CurrentImage.ActualWidth:F1} × {CurrentImage.ActualHeight:F1} DIP";
         }
 
         private void MovePage(int offset)
