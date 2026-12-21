@@ -151,7 +151,11 @@ namespace MangaMeeyaNext
                     _imageFiles.Clear();
                     _currentIndex = -1;
                     CurrentImage.Source = null;
+                    LeftPageImage.Source = null;
+                    RightPageImage.Source = null;
                     CurrentImage.Visibility = Visibility.Collapsed;
+                    LeftPageImage.Visibility = Visibility.Collapsed;
+                    RightPageImage.Visibility = Visibility.Collapsed;
                     ImagePlaceholder.Text = "このフォルダに対応画像ファイルがありません";
                     ImagePlaceholder.Visibility = Visibility.Visible;
                     UpdatePageStatus();
