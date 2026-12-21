@@ -607,7 +607,7 @@ namespace MangaMeeyaNext
             if (_gesturePoints.Count == 0 || (point - _gesturePoints[^1]).Length >= 2.5)
                 _gesturePoints.Add(point);
 
-            if ((point - _gestureStartPoint).Length >= _gestureSettings.MinimumDistance)
+            if (GetGesturePathLength(_gesturePoints) >= _gestureSettings.MinimumDistance)
                 _gestureMoved = true;
 
             UpdateGestureOverlay();
@@ -623,7 +623,7 @@ namespace MangaMeeyaNext
                 _gesturePoints.Add(point);
 
             bool recognized = _gestureMoved &&
-                (point - _gestureStartPoint).Length >= _gestureSettings.MinimumDistance;
+                GetGesturePathLength(_gesturePoints) >= _gestureSettings.MinimumDistance;
             string gesture = recognized ? RecognizeGesture(_gesturePoints) : string.Empty;
 
             _gestureInProgress = false;
@@ -638,11 +638,7 @@ namespace MangaMeeyaNext
                     ?.CommandId;
                 if (!string.IsNullOrWhiteSpace(command))
                     ExecuteCommand(command);
-                else
-                {
-                    ShowGestureFeedback(gesture, false);
-                    GestureOverlay.Visibility = Visibility.Collapsed;
-                }
+                // 未割り当ての方向列は操作せず、安全に無視する。
             }
             else
             {
@@ -659,6 +655,14 @@ namespace MangaMeeyaNext
                 return;
             ExecuteCommand(command);
             e.Handled = true;
+        }
+
+        private static double GetGesturePathLength(IReadOnlyList<Point> points)
+        {
+            double length = 0;
+            for (int i = 1; i < points.Count; i++)
+                length += (points[i] - points[i - 1]).Length;
+            return length;
         }
 
         private string RecognizeGesture(IReadOnlyList<Point> points)
@@ -746,15 +750,6 @@ namespace MangaMeeyaNext
                 : string.Empty;
             GestureDirectionPanel.Visibility = _gestureSettings.ShowRecognizedDirections
                 ? Visibility.Visible : Visibility.Collapsed;
-        }
-
-        private void ShowGestureFeedback(string gesture, bool matched)
-        {
-            // 未割り当てジェスチャーも画面に認識結果を短時間表示する。
-            GestureDirectionText.Text = matched ? gesture : $"未割り当て：{gesture}";
-            GestureDirectionPanel.Visibility = Visibility.Visible;
-            GestureOverlay.Visibility = Visibility.Visible;
-            GestureTrail.Points.Clear();
         }
 
         private void ExecuteCommand(string? command)
