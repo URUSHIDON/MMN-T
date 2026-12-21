@@ -1,9 +1,9 @@
 <Window x:Class="MangaMeeyaNext.GestureConfigWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="マウスジェスチャー設定" Width="620" Height="690"
+        Title="マウスジェスチャー設定" Width="660" Height="700"
         WindowStartupLocation="CenterOwner" ResizeMode="CanResize"
-        MinWidth="540" MinHeight="580">
+        MinWidth="580" MinHeight="600">
     <Grid Margin="16">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto"/>
@@ -12,7 +12,7 @@
         </Grid.RowDefinitions>
         <StackPanel Grid.Row="0" Margin="0,0,0,12">
             <TextBlock Text="マウスジェスチャー" FontSize="18" FontWeight="SemiBold"/>
-            <TextBlock Text="指定したマウスボタンを押しながら動かし、離すとジェスチャーを判定します。方向は上下左右と斜めの8方向です。複数方向は「L&gt;D」のように &gt; でつなぎます。"
+            <TextBlock Text="指定したマウスボタンを押しながら動かし、離すとジェスチャーを判定します。登録時はキーコンフィグと同じように、実際にマウスを動かして設定できます。"
                        Foreground="Gray" TextWrapping="Wrap" Margin="0,4,0,0"/>
             <CheckBox x:Name="EnabledCheckBox" Content="マウスジェスチャーを有効にする" Margin="0,8,0,0"/>
         </StackPanel>
@@ -36,8 +36,8 @@
                 <CheckBox x:Name="ShowTrailCheckBox" Content="操作中のマウス軌跡を表示する" Margin="0,5,0,0"/>
                 <CheckBox x:Name="ShowDirectionsCheckBox" Content="認識した方向を画面に表示する" Margin="0,5,0,0"/>
                 <Separator Margin="0,14"/>
-                <TextBlock Text="ジェスチャー割り当て" FontSize="18" FontWeight="SemiBold" Margin="0,0,0,8"/>
-                <TextBlock Text="U：上 / D：下 / L：左 / R：右。斜めは UL・UR・DL・DR。空欄にすると未割り当てになります。"
+                <TextBlock Text="ジェスチャー割り当て" FontSize="18" FontWeight="SemiBold" Margin="0,0,0,4"/>
+                <TextBlock Text="「動きを登録」を押し、表示された枠内で左ボタンを押しながら実際の動きを描いてください。認識結果を確認してから登録できます。"
                            Foreground="Gray" TextWrapping="Wrap" Margin="0,0,0,8"/>
                 <StackPanel x:Name="BindingsPanel"/>
             </StackPanel>

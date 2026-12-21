@@ -44,9 +44,11 @@ namespace MangaMeeyaNext
 
             foreach (var command in Commands)
             {
-                var row = new Grid { Margin = new Thickness(0, 3, 0, 3) };
+                var row = new Grid { Margin = new Thickness(0, 4, 0, 4) };
                 row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(170) });
                 row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
                 var label = new TextBlock { Text = command.Name, VerticalAlignment = VerticalAlignment.Center };
                 var field = new TextBox
                 {
@@ -54,28 +56,69 @@ namespace MangaMeeyaNext
                     Height = 30,
                     Padding = new Thickness(6, 4, 6, 4),
                     VerticalContentAlignment = VerticalAlignment.Center,
-                    ToolTip = "例：L、UR、L>D"
+                    IsReadOnly = true,
+                    Focusable = false,
+                    Margin = new Thickness(0, 0, 6, 0),
+                    ToolTip = "実際に動かして登録します"
                 };
+                var registerButton = new Button
+                {
+                    Content = "動きを登録",
+                    MinWidth = 88,
+                    Padding = new Thickness(6, 3, 6, 3),
+                    Margin = new Thickness(0, 0, 4, 0)
+                };
+                registerButton.Click += (sender, e) => RegisterGesture(command.Id, field);
+                var clearButton = new Button
+                {
+                    Content = "消去",
+                    MinWidth = 48,
+                    Padding = new Thickness(5, 3, 5, 3)
+                };
+                clearButton.Click += (sender, e) => field.Text = "";
                 Grid.SetColumn(field, 1);
+                Grid.SetColumn(registerButton, 2);
+                Grid.SetColumn(clearButton, 3);
                 row.Children.Add(label);
                 row.Children.Add(field);
+                row.Children.Add(registerButton);
+                row.Children.Add(clearButton);
                 BindingsPanel.Children.Add(row);
                 _fields[command.Id] = field;
             }
         }
 
+        private void RegisterGesture(string commandId, TextBox field)
+        {
+            var dialog = new GestureCaptureWindow(SensitivitySlider.Value, StrictnessSlider.Value)
+            {
+                Owner = this,
+                Title = $"ジェスチャー登録：{Commands.First(x => x.Id == commandId).Name}"
+            };
+            if (dialog.ShowDialog() == true && !string.IsNullOrWhiteSpace(dialog.CapturedGesture))
+                field.Text = dialog.CapturedGesture;
+        }
+
         private void SaveButton_Click(object sender, RoutedEventArgs e)
         {
+            var assigned = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             foreach (var item in _fields)
             {
-                if (!GestureSettings.IsValidGesture(item.Value.Text))
+                string gesture = item.Value.Text.Trim().ToUpperInvariant();
+                if (!GestureSettings.IsValidGesture(gesture))
                 {
-                    MessageBox.Show(
-                        $"「{Commands.First(x => x.Id == item.Key).Name}」の方向指定を確認してください。例：L、UR、L>D",
+                    MessageBox.Show("ジェスチャーの認識結果が正しくありません。登録し直してください。",
                         "入力エラー", MessageBoxButton.OK, MessageBoxImage.Warning);
-                    item.Value.Focus();
                     return;
                 }
+                if (gesture.Length > 0 && assigned.TryGetValue(gesture, out string? otherCommand))
+                {
+                    MessageBox.Show(
+                        $"同じ動き「{gesture}」が「{Commands.First(x => x.Id == otherCommand).Name}」にも割り当てられています。\n別の動きを登録するか、片方を消去してください。",
+                        "重複した割り当て", MessageBoxButton.OK, MessageBoxImage.Warning);
+                    return;
+                }
+                if (gesture.Length > 0) assigned[gesture] = item.Key;
             }
 
             var result = new GestureSettings
