@@ -24,6 +24,7 @@ namespace MangaMeeyaNext
             new(StringComparer.OrdinalIgnoreCase);
 
         private readonly AppSettings _settings;
+        private KeyConfigSettings _keyConfig;
         private ZoomMode _zoomMode = ZoomMode.FitWindow;
         private double _customZoom = 1.0;
         private List<string> _imageFiles = new();
@@ -43,6 +44,7 @@ namespace MangaMeeyaNext
             InitializeComponent();
             // 保存済み設定を読み込む
             _settings = AppSettings.Load();
+            _keyConfig = KeyConfigSettings.Load();
             _settings.Toolbar ??= new ToolbarSettings();
             _settings.Toolbar.Normalize();
             _spreadMode = _settings.SpreadMode;
@@ -62,7 +64,6 @@ namespace MangaMeeyaNext
             UpdateToolBarVisibility();
             RefreshToolBar();
             UpdatePageStatus();
-            PageSeekSlider.ValueChanged += PageSeekSlider_ValueChanged;
         }
 
         private void Window_DragOver(object sender, DragEventArgs e)
@@ -548,11 +549,45 @@ namespace MangaMeeyaNext
         private void ImageViewport_MouseWheel(object sender, MouseWheelEventArgs e)
         {
             if (_imageFiles.Count == 0) return;
-            if ((Keyboard.Modifiers & ModifierKeys.Control) != 0)
-                ZoomBy(e.Delta > 0 ? 1.1 : 1.0 / 1.1);
-            else
-                MovePage(e.Delta > 0 ? -1 : 1);
+
+            bool control = (Keyboard.Modifiers & ModifierKeys.Control) != 0;
+            string command = control
+                ? (e.Delta > 0 ? _keyConfig.CtrlWheelUpAction : _keyConfig.CtrlWheelDownAction)
+                : (e.Delta > 0 ? _keyConfig.WheelUpAction : _keyConfig.WheelDownAction);
+
+            ExecuteCommand(command);
             e.Handled = true;
+        }
+
+        private void ExecuteCommand(string? command)
+        {
+            switch (command)
+            {
+                case "PreviousPage": MovePage(-1); break;
+                case "NextPage": MovePage(1); break;
+                case "FirstPage": FirstPageMenuItem_Click(this, new RoutedEventArgs()); break;
+                case "LastPage": LastPageMenuItem_Click(this, new RoutedEventArgs()); break;
+                case "ZoomIn": ZoomBy(1.1); break;
+                case "ZoomOut": ZoomBy(1.0 / 1.1); break;
+                case "FitWindow": SetZoomMode(ZoomMode.FitWindow); break;
+                case "FitWidth": SetZoomMode(ZoomMode.FitWidth); break;
+                case "FitHeight": SetZoomMode(ZoomMode.FitHeight); break;
+                case "OriginalSize": SetZoomMode(ZoomMode.OriginalSize); break;
+            }
+        }
+
+        private static bool TryParseGesture(string text, out KeyGesture? gesture)
+        {
+            gesture = null;
+            try
+            {
+                gesture = (KeyGesture?)new KeyGestureConverter().ConvertFromString(text.Trim());
+                return gesture != null;
+            }
+            catch
+            {
+                return false;
+            }
         }
 
         private void ApplyPageSettings()
@@ -704,6 +739,15 @@ namespace MangaMeeyaNext
             }
         }
 
+        private void KeyConfigMenuItem_Click(object sender, RoutedEventArgs e)
+        {
+            var dialog = new KeyConfigWindow(_keyConfig) { Owner = this };
+            if (dialog.ShowDialog() == true && dialog.ResultSettings != null)
+            {
+                _keyConfig = dialog.ResultSettings;
+            }
+        }
+
         private void UpdateMenuBarVisibility()
         {
             MainMenu.Visibility = MenuBarVisibilityMenuItem.IsChecked
@@ -790,61 +834,57 @@ namespace MangaMeeyaNext
         private void ExitMenuItem_Click(object sender, RoutedEventArgs e) =>
             Close();
 
-        // メニューバーが非表示でもショートカットで復帰できる
+        // 固定のウィンドウ操作キーを処理した後、ユーザー設定のキー割り当てを適用する。
         private void Window_PreviewKeyDown(object sender, KeyEventArgs e)
         {
-            if (Keyboard.Modifiers == ModifierKeys.None && e.Key == Key.F11)
+            Key pressedKey = e.Key == Key.System ? e.SystemKey : e.Key;
+            ModifierKeys modifiers = Keyboard.Modifiers;
+
+            if (modifiers == ModifierKeys.None && pressedKey == Key.F11)
             {
                 ToggleFullScreen();
                 e.Handled = true;
                 return;
             }
 
-            if (_isFullScreen && Keyboard.Modifiers == ModifierKeys.None && e.Key == Key.Escape)
+            if (_isFullScreen && modifiers == ModifierKeys.None && pressedKey == Key.Escape)
             {
                 SetFullScreen(false);
                 e.Handled = true;
                 return;
             }
 
-            if (Keyboard.Modifiers == ModifierKeys.None)
+            if (modifiers == (ModifierKeys.Control | ModifierKeys.Shift))
             {
-                if (e.Key == Key.PageUp || e.Key == Key.Left)
+                if (pressedKey == Key.M)
                 {
-                    MovePage(-1);
+                    MenuBarVisibilityMenuItem.IsChecked = !MenuBarVisibilityMenuItem.IsChecked;
+                    UpdateMenuBarVisibility();
                     e.Handled = true;
                     return;
                 }
-
-                if (e.Key == Key.PageDown || e.Key == Key.Right)
+                if (pressedKey == Key.T)
                 {
-                    MovePage(1);
+                    ToolBarVisibilityMenuItem.IsChecked = !ToolBarVisibilityMenuItem.IsChecked;
+                    UpdateToolBarVisibility();
                     e.Handled = true;
                     return;
                 }
-                if (e.Key == Key.Home) { FirstPageMenuItem_Click(this, new RoutedEventArgs()); e.Handled = true; return; }
-                if (e.Key == Key.End) { LastPageMenuItem_Click(this, new RoutedEventArgs()); e.Handled = true; return; }
-                if (e.Key == Key.Add || e.Key == Key.OemPlus) { ZoomBy(1.1); e.Handled = true; return; }
-                if (e.Key == Key.Subtract || e.Key == Key.OemMinus) { ZoomBy(1.0 / 1.1); e.Handled = true; return; }
-                if (e.Key == Key.D0 || e.Key == Key.NumPad0) { SetZoomMode(ZoomMode.FitWindow); e.Handled = true; return; }
             }
 
-            if (Keyboard.Modifiers != (ModifierKeys.Control | ModifierKeys.Shift))
+            foreach (var binding in _keyConfig.KeyboardBindings)
             {
-                return;
-            }
-
-            if (e.Key == Key.M)
-            {
-                MenuBarVisibilityMenuItem.IsChecked = !MenuBarVisibilityMenuItem.IsChecked;
-                UpdateMenuBarVisibility();
-                e.Handled = true;
-            }
-            else if (e.Key == Key.T)
-            {
-                ToolBarVisibilityMenuItem.IsChecked = !ToolBarVisibilityMenuItem.IsChecked;
-                UpdateToolBarVisibility();
-                e.Handled = true;
+                if (string.IsNullOrWhiteSpace(binding.Gestures)) continue;
+                foreach (string gestureText in binding.Gestures.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+                {
+                    if (TryParseGesture(gestureText, out KeyGesture? gesture) &&
+                        gesture!.Key == pressedKey && gesture.Modifiers == modifiers)
+                    {
+                        ExecuteCommand(binding.CommandId);
+                        e.Handled = true;
+                        return;
+                    }
+                }
             }
         }
 
@@ -860,6 +900,7 @@ namespace MangaMeeyaNext
             try
             {
                 _settings.Save();
+                _keyConfig.Save();
             }
             catch (Exception ex)
             {

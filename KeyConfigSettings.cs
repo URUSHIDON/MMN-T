@@ -1,0 +1,89 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Text.Json;
+
+namespace MangaMeeyaNext
+{
+    public sealed class KeyBindingSetting
+    {
+        public string CommandId { get; set; } = string.Empty;
+        public string Gestures { get; set; } = string.Empty;
+    }
+
+    public sealed class KeyConfigSettings
+    {
+        public List<KeyBindingSetting> KeyboardBindings { get; set; } = CreateDefaultBindings();
+        public string WheelUpAction { get; set; } = "PreviousPage";
+        public string WheelDownAction { get; set; } = "NextPage";
+        public string CtrlWheelUpAction { get; set; } = "ZoomIn";
+        public string CtrlWheelDownAction { get; set; } = "ZoomOut";
+
+        private static string ConfigDirectory =>
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "MangaMeeyaNext");
+        private static string ConfigFile => Path.Combine(ConfigDirectory, "keyconfig.json");
+
+        public static List<KeyBindingSetting> CreateDefaultBindings() => new()
+        {
+            new() { CommandId = "PreviousPage", Gestures = "PageUp;Left" },
+            new() { CommandId = "NextPage", Gestures = "PageDown;Right" },
+            new() { CommandId = "FirstPage", Gestures = "Home" },
+            new() { CommandId = "LastPage", Gestures = "End" },
+            new() { CommandId = "ZoomIn", Gestures = "Add;OemPlus;Shift+OemPlus" },
+            new() { CommandId = "ZoomOut", Gestures = "Subtract;OemMinus" },
+            new() { CommandId = "FitWindow", Gestures = "D0;NumPad0" },
+            new() { CommandId = "FitWidth", Gestures = "" },
+            new() { CommandId = "FitHeight", Gestures = "" },
+            new() { CommandId = "OriginalSize", Gestures = "" }
+        };
+
+        public static KeyConfigSettings Load()
+        {
+            try
+            {
+                if (!File.Exists(ConfigFile)) return new KeyConfigSettings();
+                var loaded = JsonSerializer.Deserialize<KeyConfigSettings>(File.ReadAllText(ConfigFile))
+                    ?? new KeyConfigSettings();
+                loaded.Normalize();
+                return loaded;
+            }
+            catch
+            {
+                return new KeyConfigSettings();
+            }
+        }
+
+        public void Normalize()
+        {
+            KeyboardBindings ??= CreateDefaultBindings();
+            var defaults = CreateDefaultBindings();
+            foreach (var item in defaults)
+            {
+                if (!KeyboardBindings.Any(x => x.CommandId == item.CommandId))
+                    KeyboardBindings.Add(item);
+            }
+            KeyboardBindings = defaults.Select(d =>
+            {
+                var existing = KeyboardBindings.FirstOrDefault(x => x.CommandId == d.CommandId);
+                return new KeyBindingSetting { CommandId = d.CommandId, Gestures = existing?.Gestures ?? d.Gestures };
+            }).ToList();
+
+            var allowed = new HashSet<string>(new[]
+            {
+                "None", "PreviousPage", "NextPage", "FirstPage", "LastPage",
+                "ZoomIn", "ZoomOut", "FitWindow", "FitWidth", "FitHeight", "OriginalSize"
+            });
+            if (!allowed.Contains(WheelUpAction)) WheelUpAction = "PreviousPage";
+            if (!allowed.Contains(WheelDownAction)) WheelDownAction = "NextPage";
+            if (!allowed.Contains(CtrlWheelUpAction)) CtrlWheelUpAction = "ZoomIn";
+            if (!allowed.Contains(CtrlWheelDownAction)) CtrlWheelDownAction = "ZoomOut";
+        }
+
+        public void Save()
+        {
+            Directory.CreateDirectory(ConfigDirectory);
+            File.WriteAllText(ConfigFile, JsonSerializer.Serialize(this, new JsonSerializerOptions { WriteIndented = true }));
+        }
+    }
+}

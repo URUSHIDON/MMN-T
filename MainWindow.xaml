@@ -78,6 +78,8 @@
             <MenuItem Header="_ツール">
                 <MenuItem Header="ツールバーのカスタマイズ..."
                           Click="CustomizeToolBarMenuItem_Click"/>
+                <MenuItem Header="キー・マウス操作設定..."
+                          Click="KeyConfigMenuItem_Click"/>
             </MenuItem>
             <MenuItem Header="_ヘルプ"/>
         </Menu>
