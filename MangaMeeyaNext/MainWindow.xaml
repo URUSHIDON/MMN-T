@@ -33,13 +33,11 @@
                           IsCheckable="True"
                           IsChecked="True"
                           Click="MenuBarVisibilityMenuItem_Click"/>
-
                 <MenuItem x:Name="ToolBarVisibilityMenuItem"
                           Header="ツールバーを表示"
                           IsCheckable="True"
                           IsChecked="True"
                           Click="ToolBarVisibilityMenuItem_Click"/>
-
                 <Separator/>
                 <MenuItem Header="全画面表示"/>
             </MenuItem>
@@ -59,7 +57,10 @@
             </MenuItem>
 
             <MenuItem Header="_ブックリスト"/>
-            <MenuItem Header="_ツール"/>
+            <MenuItem Header="_ツール">
+                <MenuItem Header="ツールバーのカスタマイズ..."
+                          Click="CustomizeToolBarMenuItem_Click"/>
+            </MenuItem>
             <MenuItem Header="_ヘルプ"/>
         </Menu>
 
@@ -69,28 +70,16 @@
                 BorderBrush="#CCCCCC"
                 BorderThickness="0,0,0,1"
                 Padding="3">
-
             <ToolBarTray>
-                <ToolBar Band="0"
+                <ToolBar x:Name="MainToolBar"
+                         Band="0"
                          BandIndex="0"
-                         ToolBarTray.IsLocked="True">
-
-                    <Button Content="◀" ToolTip="前のページ"/>
-                    <Button Content="▶" ToolTip="次のページ"/>
-                    <Separator/>
-                    <Button Content="＋" ToolTip="拡大"/>
-                    <Button Content="－" ToolTip="縮小"/>
-                    <Separator/>
-                    <Button Content="↔" ToolTip="幅に合わせる"/>
-                    <Button Content="□" ToolTip="ウィンドウに合わせる"/>
-                </ToolBar>
+                         ToolBarTray.IsLocked="True"/>
             </ToolBarTray>
         </Border>
 
         <!-- 画像表示領域 -->
-        <Border Grid.Row="2"
-                Background="#242424">
-
+        <Border Grid.Row="2" Background="#242424">
             <TextBlock Text="画像表示領域"
                        Foreground="#888888"
                        FontSize="22"
@@ -103,19 +92,14 @@
             <StatusBarItem>
                 <TextBlock Text="ページ: -- / --"/>
             </StatusBarItem>
-
             <Separator/>
-
             <StatusBarItem>
                 <TextBlock Text="倍率: --"/>
             </StatusBarItem>
-
             <Separator/>
-
             <StatusBarItem>
                 <TextBlock Text="先読み: 待機中"/>
             </StatusBarItem>
         </StatusBar>
-
     </Grid>
 </Window>
