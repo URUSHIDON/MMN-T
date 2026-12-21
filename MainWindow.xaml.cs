@@ -19,11 +19,8 @@ namespace MangaMeeyaNext
                 ".jpg", ".jpeg", ".png", ".bmp", ".gif", ".tif", ".tiff"
             };
 
-        // 誤判定を抑えるため、横長であることに加えて最低解像度も要求する。
-        private const double CombinedSpreadAspectRatioThreshold = 1.50;
-        private const int CombinedSpreadMinimumWidth = 1800;
-        private const int CombinedSpreadMinimumHeight = 1200;
-        private readonly Dictionary<string, bool> _combinedSpreadCache =
+        // 漫画の見開き表示では、横幅が縦幅を超える画像を単ページとして扱う。
+        private readonly Dictionary<string, bool> _landscapeImageCache =
             new(StringComparer.OrdinalIgnoreCase);
 
         private readonly AppSettings _settings;
@@ -171,7 +168,7 @@ namespace MangaMeeyaNext
                 }
 
                 _imageFiles = files;
-                _combinedSpreadCache.Clear();
+                _landscapeImageCache.Clear();
                 _currentIndex = selectedFile == null
                     ? 0
                     : _imageFiles.FindIndex(file =>
@@ -201,25 +198,25 @@ namespace MangaMeeyaNext
             {
                 BitmapSource first = LoadBitmap(_imageFiles[_currentIndex]);
                 bool cover = _spreadMode && _coverAlone && _currentIndex == 0;
-                bool combinedSpread = _spreadMode && !cover &&
-                    IsCombinedSpreadImage(_currentIndex);
+                bool landscapeImage = _spreadMode && !cover &&
+                    IsLandscapeImage(_currentIndex);
 
-                // 結合見開き画像は、見開きモード中でも1ページとして中央に表示する。
-                // 次の画像が結合見開きの場合も、通常ページと組み合わせず単独表示にする。
-                bool nextIsCombinedSpread = _spreadMode && !cover &&
-                    !combinedSpread && _currentIndex + 1 < _imageFiles.Count &&
-                    IsCombinedSpreadImage(_currentIndex + 1);
+                // 横長画像は、見開きモード中でも1ページとして中央に表示する。
+                // 次の画像が横長の場合も、通常ページと組み合わせず単独表示にする。
+                bool nextIsLandscape = _spreadMode && !cover &&
+                    !landscapeImage && _currentIndex + 1 < _imageFiles.Count &&
+                    IsLandscapeImage(_currentIndex + 1);
 
-                if (!_spreadMode || cover || combinedSpread || nextIsCombinedSpread)
+                if (!_spreadMode || cover || landscapeImage || nextIsLandscape)
                 {
                     CurrentImage.Source = first;
                     CurrentImage.Visibility = Visibility.Visible;
                     LeftPageImage.Visibility = RightPageImage.Visibility = Visibility.Collapsed;
                     SpreadImagePanel.Visibility = Visibility.Collapsed;
                     FileStatusText.Text = Path.GetFileName(_imageFiles[_currentIndex]);
-                    if (combinedSpread)
+                    if (landscapeImage)
                     {
-                        FileStatusText.Text += "（結合見開き画像・単ページ表示）";
+                        FileStatusText.Text += "（横長画像・単ページ表示）";
                     }
                 }
                 else
@@ -264,15 +261,16 @@ namespace MangaMeeyaNext
         }
 
         /// <summary>
-        /// 画像のヘッダー情報から、見開き2ページが1枚に結合された画像かを保守的に判定する。
+        /// 画像のヘッダー情報から横幅が縦幅を超える画像かを判定する。
+        /// 横長画像は見開きモードでも単ページ表示する。
         /// 判定結果はフォルダー単位でキャッシュし、ページ移動時の再解析を避ける。
         /// </summary>
-        private bool IsCombinedSpreadImage(int index)
+        private bool IsLandscapeImage(int index)
         {
             if (index < 0 || index >= _imageFiles.Count) return false;
 
             string path = _imageFiles[index];
-            if (_combinedSpreadCache.TryGetValue(path, out bool cached))
+            if (_landscapeImageCache.TryGetValue(path, out bool cached))
             {
                 return cached;
             }
@@ -290,37 +288,32 @@ namespace MangaMeeyaNext
                     BitmapFrame frame = decoder.Frames[0];
                     int width = frame.PixelWidth;
                     int height = frame.PixelHeight;
-                    double aspectRatio = height > 0 ? (double)width / height : 0;
-
-                    isCombined =
-                        width >= CombinedSpreadMinimumWidth &&
-                        height >= CombinedSpreadMinimumHeight &&
-                        aspectRatio >= CombinedSpreadAspectRatioThreshold;
+                    isCombined = width > height;
                 }
             }
             catch
             {
-                // 判定できない画像は通常ページとして扱い、誤判定を避ける。
+                // 画像情報を取得できない場合は通常ページとして扱う。
             }
 
-            _combinedSpreadCache[path] = isCombined;
+            _landscapeImageCache[path] = isCombined;
             return isCombined;
         }
 
         /// <summary>
         /// 現在位置から始まる表示単位の最終インデックスを返す。
-        /// 結合見開き画像、および結合見開き画像の直前ページは単独表示にする。
+        /// 横長画像、および横長画像の直前ページは単独表示にする。
         /// </summary>
         private int GetDisplayEndIndex(int startIndex)
         {
             if (startIndex < 0 || startIndex >= _imageFiles.Count) return startIndex;
             if (!_spreadMode) return startIndex;
             if (_coverAlone && startIndex == 0) return startIndex;
-            if (IsCombinedSpreadImage(startIndex)) return startIndex;
+            if (IsLandscapeImage(startIndex)) return startIndex;
 
             int nextIndex = startIndex + 1;
             if (nextIndex >= _imageFiles.Count) return startIndex;
-            if (IsCombinedSpreadImage(nextIndex)) return startIndex;
+            if (IsLandscapeImage(nextIndex)) return startIndex;
 
             return nextIndex;
         }
