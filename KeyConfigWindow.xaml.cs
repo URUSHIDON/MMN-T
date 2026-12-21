@@ -13,6 +13,7 @@ namespace MangaMeeyaNext
         private readonly KeyConfigSettings _settings;
         private readonly Dictionary<string, TextBox[]> _keyFields = new();
         private readonly Dictionary<string, string[]> _capturedKeys = new();
+        private readonly Dictionary<string, int> _lastFocusedSlot = new();
 
         private static readonly (string Id, string Name)[] Commands =
         {
@@ -58,6 +59,7 @@ namespace MangaMeeyaNext
                 var slots = new string[3];
                 Array.Copy(values, slots, values.Length);
                 _capturedKeys[command.Id] = slots;
+                _lastFocusedSlot[command.Id] = 0;
 
                 var row = new Grid { Margin = new Thickness(0, 3, 0, 3) };
                 row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(145) });
@@ -92,6 +94,7 @@ namespace MangaMeeyaNext
                     field.PreviewKeyDown += (sender, e) => CaptureKey(command.Id, slot, field, e);
                     field.GotKeyboardFocus += (sender, e) =>
                     {
+                        _lastFocusedSlot[command.Id] = slot;
                         field.BorderBrush = SystemColors.HighlightBrush;
                         field.BorderThickness = new Thickness(2);
                     };
@@ -114,19 +117,10 @@ namespace MangaMeeyaNext
                 Grid.SetColumn(clearButton, 4);
                 clearButton.Click += (sender, e) =>
                 {
-                    _capturedKeys[command.Id][Array.IndexOf(fields, fields.FirstOrDefault(f => f.IsKeyboardFocusWithin) ?? fields[0])] = "";
-                    // フォーカス中の欄がなければ、直前にフォーカスした欄を消去する。
-                    int focused = Array.FindIndex(fields, f => f.IsKeyboardFocusWithin);
-                    if (focused >= 0)
-                    {
-                        _capturedKeys[command.Id][focused] = "";
-                        fields[focused].Text = "未設定";
-                    }
-                    else
-                    {
-                        _capturedKeys[command.Id][0] = "";
-                        fields[0].Text = "未設定";
-                    }
+                    // ボタンを押すと欄からフォーカスが外れるため、最後に選択した欄を消去する。
+                    int selected = _lastFocusedSlot[command.Id];
+                    _capturedKeys[command.Id][selected] = "";
+                    fields[selected].Text = "未設定";
                 };
                 row.Children.Add(clearButton);
 
@@ -172,18 +166,23 @@ namespace MangaMeeyaNext
             if (!KeyConfigSettings.TryParseGesture(gestureText, out var gesture) || gesture == null)
                 return gestureText;
 
-            string key = gesture.Key switch
-            {
-                >= Key.D0 and <= Key.D9 => ((int)gesture.Key - (int)Key.D0).ToString(),
-                >= Key.NumPad0 and <= Key.NumPad9 => "テンキー " + ((int)gesture.Key - (int)Key.NumPad0),
-                Key.Add => "テンキー ＋",
-                Key.Subtract => "テンキー －",
-                Key.OemPlus => "＋",
-                Key.OemMinus => "－",
-                Key.PageUp => "PageUp",
-                Key.PageDown => "PageDown",
-                _ => gesture.Key.ToString()
-            };
+            int keyCode = (int)gesture.Key;
+            string key;
+            if (keyCode >= (int)Key.D0 && keyCode <= (int)Key.D9)
+                key = (keyCode - (int)Key.D0).ToString();
+            else if (keyCode >= (int)Key.NumPad0 && keyCode <= (int)Key.NumPad9)
+                key = "テンキー " + (keyCode - (int)Key.NumPad0);
+            else
+                key = gesture.Key switch
+                {
+                    Key.Add => "テンキー ＋",
+                    Key.Subtract => "テンキー －",
+                    Key.OemPlus => "＋",
+                    Key.OemMinus => "－",
+                    Key.PageUp => "PageUp",
+                    Key.PageDown => "PageDown",
+                    _ => gesture.Key.ToString()
+                };
 
             string prefix = "";
             if ((gesture.Modifiers & ModifierKeys.Control) != 0) prefix += "Ctrl+";
