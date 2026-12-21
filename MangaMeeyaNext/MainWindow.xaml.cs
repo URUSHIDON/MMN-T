@@ -20,7 +20,6 @@ namespace MangaMeeyaNext
             };
 
         private readonly AppSettings _settings;
-        private readonly ScaleTransform _imageScale = new(1, 1);
         private ZoomMode _zoomMode = ZoomMode.FitWindow;
         private List<string> _imageFiles = new();
         private int _currentIndex = -1;
@@ -28,9 +27,6 @@ namespace MangaMeeyaNext
         public MainWindow()
         {
             InitializeComponent();
-            CurrentImage.RenderTransform = _imageScale;
-            CurrentImage.RenderTransformOrigin = new Point(0.5, 0.5);
-
             // 保存済み設定を読み込む
             _settings = AppSettings.Load();
             _settings.Toolbar ??= new ToolbarSettings();
@@ -219,8 +215,11 @@ namespace MangaMeeyaNext
                 scale = 1.0;
             }
 
-            _imageScale.ScaleX = scale;
-            _imageScale.ScaleY = scale;
+            // RenderTransform はレイアウト上のサイズを変えないため使用しない。
+            // Image 自体のレイアウトサイズを倍率に合わせ、中央配置とクリッピングを
+            // WPF の通常のレイアウト処理に任せる。
+            CurrentImage.Width = bitmap.Width * scale;
+            CurrentImage.Height = bitmap.Height * scale;
             ZoomStatusText.Text = $"倍率: {scale:P0}";
         }
 
