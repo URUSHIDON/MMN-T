@@ -202,6 +202,9 @@ namespace MangaMeeyaNext
             double scaleX = ImageViewport.ActualWidth / bitmap.Width;
             double scaleY = ImageViewport.ActualHeight / bitmap.Height;
 
+            // 幅・高さモードは指定方向を表示領域にぴったり合わせる。
+            // 反対方向にはみ出した部分は ImageViewport の ClipToBounds で隠す。
+            // ウィンドウモードは縦横のうち小さい倍率を選び、画像全体を表示する。
             double scale = _zoomMode switch
             {
                 ZoomMode.FitWindow => Math.Min(scaleX, scaleY),
