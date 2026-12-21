@@ -95,15 +95,28 @@
         <!-- 画像表示領域 -->
         <Border x:Name="ImageViewport" Grid.Row="2" Background="#242424" ClipToBounds="True" SizeChanged="ImageViewport_SizeChanged">
             <Grid>
-                <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition/></Grid.ColumnDefinitions>
-                <Image x:Name="CurrentImage" Grid.ColumnSpan="2"
+                <Image x:Name="CurrentImage"
                        Stretch="Uniform"
                        HorizontalAlignment="Center"
                        VerticalAlignment="Center"
                        Visibility="Collapsed"
                        SnapsToDevicePixels="True"/>
-                <Image x:Name="LeftPageImage" Grid.Column="0" Stretch="Uniform" HorizontalAlignment="Center" VerticalAlignment="Center" Visibility="Collapsed" SnapsToDevicePixels="True"/>
-                <Image x:Name="RightPageImage" Grid.Column="1" Stretch="Uniform" HorizontalAlignment="Center" VerticalAlignment="Center" Visibility="Collapsed" SnapsToDevicePixels="True"/>
+                <StackPanel x:Name="SpreadImagePanel"
+                            Orientation="Horizontal"
+                            HorizontalAlignment="Center"
+                            VerticalAlignment="Center"
+                            Visibility="Collapsed">
+                    <Image x:Name="LeftPageImage"
+                           Stretch="Uniform"
+                           VerticalAlignment="Center"
+                           Visibility="Visible"
+                           SnapsToDevicePixels="True"/>
+                    <Image x:Name="RightPageImage"
+                           Stretch="Uniform"
+                           VerticalAlignment="Center"
+                           Visibility="Visible"
+                           SnapsToDevicePixels="True"/>
+                </StackPanel>
                 <TextBlock x:Name="ImagePlaceholder"
                            Text="画像ファイルまたはフォルダを開いてください"
                            Foreground="#888888"

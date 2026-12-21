@@ -196,7 +196,8 @@ namespace MangaMeeyaNext
                 {
                     CurrentImage.Source = first;
                     CurrentImage.Visibility = Visibility.Visible;
-                    LeftPageImage.Visibility = RightPageImage.Visibility = Visibility.Collapsed;
+                    LeftPageImage.Visibility = RightPageImage.Visibility = Visibility.Visible;
+                    SpreadImagePanel.Visibility = Visibility.Collapsed;
                     FileStatusText.Text = Path.GetFileName(_imageFiles[_currentIndex]);
                 }
                 else
@@ -208,6 +209,7 @@ namespace MangaMeeyaNext
                     RightPageImage.Source = _rightToLeft ? first : second;
                     LeftPageImage.Visibility = Visibility.Visible;
                     RightPageImage.Visibility = Visibility.Visible;
+                    SpreadImagePanel.Visibility = Visibility.Visible;
                     FileStatusText.Text = second == null
                         ? Path.GetFileName(_imageFiles[_currentIndex])
                         : $"{Path.GetFileName(_imageFiles[_currentIndex])} / {Path.GetFileName(_imageFiles[_currentIndex + 1])}";
@@ -219,6 +221,7 @@ namespace MangaMeeyaNext
             {
                 CurrentImage.Source = LeftPageImage.Source = RightPageImage.Source = null;
                 CurrentImage.Visibility = LeftPageImage.Visibility = RightPageImage.Visibility = Visibility.Collapsed;
+                SpreadImagePanel.Visibility = Visibility.Collapsed;
                 ImagePlaceholder.Text = $"画像を読み込めません\n{Path.GetFileName(_imageFiles[_currentIndex])}\n{ex.Message}";
                 ImagePlaceholder.Visibility = Visibility.Visible;
                 FileStatusText.Text = Path.GetFileName(_imageFiles[_currentIndex]);
@@ -283,8 +286,13 @@ namespace MangaMeeyaNext
                 if (w <= 0 || h <= 0) return;
                 double sx = vw / w, sy = vh / h;
                 double z = _zoomMode switch { ZoomMode.FitWindow => Math.Min(sx, sy), ZoomMode.FitWidth => sx, ZoomMode.FitHeight => sy, ZoomMode.OriginalSize => 1, _ => 1 };
-                if (l != null) { LeftPageImage.Width = l.Width*z; LeftPageImage.Height = l.Height*z; }
-                if (r != null) { RightPageImage.Width = r.Width*z; RightPageImage.Height = r.Height*z; }
+                // 片側が空白の最終見開きでも左右のページ枠を維持し、見開き全体を中央配置する。
+                double pageWidth = (l?.Width ?? r!.Width) * z;
+                double pageHeight = (l?.Height ?? r!.Height) * z;
+                LeftPageImage.Width = pageWidth;
+                RightPageImage.Width = pageWidth;
+                LeftPageImage.Height = l != null ? l.Height*z : pageHeight;
+                RightPageImage.Height = r != null ? r.Height*z : pageHeight;
                 ZoomStatusText.Text = $"倍率: {z:P0}";
                 return;
             }
