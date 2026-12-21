@@ -57,6 +57,9 @@
             </MenuItem>
 
             <MenuItem Header="_拡大縮小">
+                <MenuItem Header="拡大" Click="ZoomInMenuItem_Click"/>
+                <MenuItem Header="縮小" Click="ZoomOutMenuItem_Click"/>
+                <Separator/>
                 <MenuItem Header="ウィンドウに合わせる" Click="FitWindowMenuItem_Click"/>
                 <MenuItem Header="幅に合わせる" Click="FitWidthMenuItem_Click"/>
                 <MenuItem Header="高さに合わせる" Click="FitHeightMenuItem_Click"/>
@@ -64,6 +67,7 @@
             </MenuItem>
 
             <MenuItem Header="_移動">
+                <MenuItem Header="ページ番号を指定..." Click="GoToPageMenuItem_Click"/>
                 <MenuItem Header="前のページ" Click="PreviousPageMenuItem_Click"/>
                 <MenuItem Header="次のページ" Click="NextPageMenuItem_Click"/>
                 <MenuItem Header="最初のページ" Click="FirstPageMenuItem_Click"/>
@@ -93,7 +97,7 @@
         </Border>
 
         <!-- 画像表示領域 -->
-        <Border x:Name="ImageViewport" Grid.Row="2" Background="#242424" ClipToBounds="True" SizeChanged="ImageViewport_SizeChanged">
+        <Border x:Name="ImageViewport" Grid.Row="2" Background="#242424" ClipToBounds="True" SizeChanged="ImageViewport_SizeChanged" MouseWheel="ImageViewport_MouseWheel">
             <Grid>
                 <Image x:Name="CurrentImage"
                        Stretch="Uniform"
@@ -129,6 +133,10 @@
 
         <!-- 下部操作エリア -->
         <StatusBar Grid.Row="3">
+            <StatusBarItem MinWidth="180">
+                <Slider x:Name="PageSeekSlider" Minimum="1" Maximum="1" Value="1" Width="170" IsEnabled="False" ToolTip="ページ位置"/>
+            </StatusBarItem>
+            <Separator/>
             <StatusBarItem>
                 <TextBlock x:Name="PageStatusText" Text="ページ: -- / --"/>
             </StatusBarItem>

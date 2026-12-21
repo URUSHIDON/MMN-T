@@ -25,6 +25,7 @@ namespace MangaMeeyaNext
 
         private readonly AppSettings _settings;
         private ZoomMode _zoomMode = ZoomMode.FitWindow;
+        private double _customZoom = 1.0;
         private List<string> _imageFiles = new();
         private int _currentIndex = -1;
         private bool _isFullScreen;
@@ -61,6 +62,7 @@ namespace MangaMeeyaNext
             UpdateToolBarVisibility();
             RefreshToolBar();
             UpdatePageStatus();
+            PageSeekSlider.ValueChanged += PageSeekSlider_ValueChanged;
         }
 
         private void Window_DragOver(object sender, DragEventArgs e)
@@ -357,7 +359,8 @@ namespace MangaMeeyaNext
             FitWindow,
             FitWidth,
             FitHeight,
-            OriginalSize
+            OriginalSize,
+            Custom
         }
 
         private void FitWindowMenuItem_Click(object sender, RoutedEventArgs e) =>
@@ -396,7 +399,7 @@ namespace MangaMeeyaNext
                 double h = Math.Max(l?.Height ?? 0, r?.Height ?? 0);
                 if (w <= 0 || h <= 0) return;
                 double sx = vw / w, sy = vh / h;
-                double z = _zoomMode switch { ZoomMode.FitWindow => Math.Min(sx, sy), ZoomMode.FitWidth => sx, ZoomMode.FitHeight => sy, ZoomMode.OriginalSize => 1, _ => 1 };
+                double z = _zoomMode switch { ZoomMode.FitWindow => Math.Min(sx, sy), ZoomMode.FitWidth => sx, ZoomMode.FitHeight => sy, ZoomMode.OriginalSize => 1, ZoomMode.Custom => _customZoom, _ => 1 };
                 // 片側が空白の最終見開きでも左右のページ枠を維持し、見開き全体を中央配置する。
                 double pageWidth = (l?.Width ?? r!.Width) * z;
                 double pageHeight = (l?.Height ?? r!.Height) * z;
@@ -409,7 +412,7 @@ namespace MangaMeeyaNext
             }
             if (CurrentImage.Source is not BitmapSource bmp || bmp.Width <= 0 || bmp.Height <= 0) { ZoomStatusText.Text = "倍率: --"; return; }
             double x = vw / bmp.Width, y = vh / bmp.Height;
-            double scale = _zoomMode switch { ZoomMode.FitWindow => Math.Min(x,y), ZoomMode.FitWidth => x, ZoomMode.FitHeight => y, ZoomMode.OriginalSize => 1, _ => 1 };
+            double scale = _zoomMode switch { ZoomMode.FitWindow => Math.Min(x,y), ZoomMode.FitWidth => x, ZoomMode.FitHeight => y, ZoomMode.OriginalSize => 1, ZoomMode.Custom => _customZoom, _ => 1 };
             CurrentImage.Width = bmp.Width*scale; CurrentImage.Height = bmp.Height*scale;
             ZoomStatusText.Text = $"倍率: {scale:P0}";
         }
@@ -459,7 +462,97 @@ namespace MangaMeeyaNext
                     : $"ページ: {_currentIndex+1}-{end+1} / {_imageFiles.Count}";
             }
             else { PageStatusText.Text = "ページ: -- / --"; FileStatusText.Text = "ファイル: --"; }
+            if (PageSeekSlider != null)
+            {
+                PageSeekSlider.ValueChanged -= PageSeekSlider_ValueChanged;
+                PageSeekSlider.Minimum = 1;
+                PageSeekSlider.Maximum = Math.Max(1, _imageFiles.Count);
+                PageSeekSlider.Value = _currentIndex >= 0 ? _currentIndex + 1 : 1;
+                PageSeekSlider.IsEnabled = _imageFiles.Count > 0;
+                PageSeekSlider.ValueChanged += PageSeekSlider_ValueChanged;
+            }
             RefreshToolBar();
+        }
+
+        private void PageSeekSlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+        {
+            if (_imageFiles.Count == 0) return;
+            int target = Math.Clamp((int)Math.Round(e.NewValue) - 1, 0, _imageFiles.Count - 1);
+            if (_spreadMode)
+            {
+                int index = 0;
+                while (index < target)
+                {
+                    int end = GetDisplayEndIndex(index);
+                    int next = Math.Max(index + 1, end + 1);
+                    if (target < next) { target = index; break; }
+                    index = next;
+                }
+            }
+            if (target != _currentIndex)
+            {
+                _currentIndex = target;
+                ShowCurrentImage();
+            }
+        }
+
+        private void GoToPageMenuItem_Click(object sender, RoutedEventArgs e)
+        {
+            if (_imageFiles.Count == 0) return;
+            var dialog = new GoToPageWindow(_currentIndex + 1, _imageFiles.Count) { Owner = this };
+            if (dialog.ShowDialog() == true)
+            {
+                _currentIndex = dialog.SelectedPage - 1;
+                if (_spreadMode)
+                {
+                    int index = 0;
+                    while (index < _currentIndex)
+                    {
+                        int end = GetDisplayEndIndex(index);
+                        int next = Math.Max(index + 1, end + 1);
+                        if (_currentIndex < next) { _currentIndex = index; break; }
+                        index = next;
+                    }
+                }
+                ShowCurrentImage();
+            }
+        }
+
+        private void ZoomBy(double factor)
+        {
+            if (factor <= 0) return;
+            double current = GetCurrentScale();
+            if (double.IsNaN(current) || current <= 0) current = 1;
+            double next = Math.Clamp(current * factor, 0.05, 8.0);
+            _zoomMode = ZoomMode.Custom;
+            _customZoom = next;
+            UpdateImageScale();
+        }
+
+        private double GetCurrentScale()
+        {
+            if (CurrentImage.Source is BitmapSource bmp && bmp.Width > 0)
+                return CurrentImage.Width > 0 ? CurrentImage.Width / bmp.Width : 1;
+            if (SpreadImagePanel.Visibility == Visibility.Visible)
+            {
+                var source = LeftPageImage.Source as BitmapSource ?? RightPageImage.Source as BitmapSource;
+                if (source != null && source.Width > 0)
+                    return LeftPageImage.Width / source.Width;
+            }
+            return 1;
+        }
+
+        private void ZoomInMenuItem_Click(object sender, RoutedEventArgs e) => ZoomBy(1.1);
+        private void ZoomOutMenuItem_Click(object sender, RoutedEventArgs e) => ZoomBy(1.0 / 1.1);
+
+        private void ImageViewport_MouseWheel(object sender, MouseWheelEventArgs e)
+        {
+            if (_imageFiles.Count == 0) return;
+            if ((Keyboard.Modifiers & ModifierKeys.Control) != 0)
+                ZoomBy(e.Delta > 0 ? 1.1 : 1.0 / 1.1);
+            else
+                MovePage(e.Delta > 0 ? -1 : 1);
+            e.Handled = true;
         }
 
         private void ApplyPageSettings()
@@ -702,19 +795,24 @@ namespace MangaMeeyaNext
 
             if (Keyboard.Modifiers == ModifierKeys.None)
             {
-                if (e.Key == Key.Left)
+                if (e.Key == Key.PageUp || e.Key == Key.Left)
                 {
                     MovePage(-1);
                     e.Handled = true;
                     return;
                 }
 
-                if (e.Key == Key.Right)
+                if (e.Key == Key.PageDown || e.Key == Key.Right)
                 {
                     MovePage(1);
                     e.Handled = true;
                     return;
                 }
+                if (e.Key == Key.Home) { FirstPageMenuItem_Click(this, new RoutedEventArgs()); e.Handled = true; return; }
+                if (e.Key == Key.End) { LastPageMenuItem_Click(this, new RoutedEventArgs()); e.Handled = true; return; }
+                if (e.Key == Key.Add || e.Key == Key.OemPlus) { ZoomBy(1.1); e.Handled = true; return; }
+                if (e.Key == Key.Subtract || e.Key == Key.OemMinus) { ZoomBy(1.0 / 1.1); e.Handled = true; return; }
+                if (e.Key == Key.D0 || e.Key == Key.NumPad0) { SetZoomMode(ZoomMode.FitWindow); e.Handled = true; return; }
             }
 
             if (Keyboard.Modifiers != (ModifierKeys.Control | ModifierKeys.Shift))
