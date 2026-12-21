@@ -11,7 +11,6 @@ namespace MangaMeeyaNext
     public partial class KeyConfigWindow : Window
     {
         private readonly KeyConfigSettings _settings;
-        private readonly Dictionary<string, TextBox[]> _keyFields = new();
         private readonly Dictionary<string, string[]> _capturedKeys = new();
         private readonly Dictionary<string, int> _lastFocusedSlot = new();
 
@@ -54,7 +53,7 @@ namespace MangaMeeyaNext
             {
                 string stored = _settings.KeyboardBindings
                     .FirstOrDefault(x => x.CommandId == command.Id)?.Gestures ?? "";
-                var values = stored.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                var values = stored.Split(';', StringSplitOptions.TrimEntries)
                     .Take(3).ToArray();
                 var slots = new string[3];
                 Array.Copy(values, slots, values.Length);
@@ -124,7 +123,6 @@ namespace MangaMeeyaNext
                 };
                 row.Children.Add(clearButton);
 
-                _keyFields[command.Id] = fields;
                 KeyboardBindingsPanel.Children.Add(row);
             }
         }
@@ -157,7 +155,6 @@ namespace MangaMeeyaNext
 
             _capturedKeys[commandId][slot] = canonical;
             field.Text = FormatForDisplay(canonical);
-            Keyboard.Focus(field);
         }
 
         private static string FormatForDisplay(string? gestureText)
@@ -199,7 +196,9 @@ namespace MangaMeeyaNext
                 KeyboardBindings = Commands.Select(command => new KeyBindingSetting
                 {
                     CommandId = command.Id,
-                    Gestures = string.Join(";", _capturedKeys[command.Id].Where(x => !string.IsNullOrWhiteSpace(x)))
+                    Gestures = _capturedKeys[command.Id].All(string.IsNullOrWhiteSpace)
+                        ? ""
+                        : string.Join(";", _capturedKeys[command.Id])
                 }).ToList(),
                 WheelUpAction = WheelUpCombo.SelectedItem?.ToString() ?? "PreviousPage",
                 WheelDownAction = WheelDownCombo.SelectedItem?.ToString() ?? "NextPage",
