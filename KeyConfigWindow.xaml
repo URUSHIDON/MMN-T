@@ -1,9 +1,9 @@
 <Window x:Class="MangaMeeyaNext.KeyConfigWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="キー・マウス操作設定" Width="560" Height="650"
+        Title="キー・マウス操作設定" Width="680" Height="700"
         WindowStartupLocation="CenterOwner" ResizeMode="CanResize"
-        MinWidth="500" MinHeight="560">
+        MinWidth="600" MinHeight="580">
     <Grid Margin="16">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto"/>
@@ -12,27 +12,32 @@
         </Grid.RowDefinitions>
         <StackPanel Grid.Row="0" Margin="0,0,0,12">
             <TextBlock Text="キーボード操作" FontSize="18" FontWeight="SemiBold"/>
-            <TextBlock Text="複数の割り当ては ;（セミコロン）で区切ります。例：PageUp;Left" Foreground="Gray" Margin="0,4,0,0"/>
+            <TextBlock Text="各操作に最大3つのキーを割り当てられます。入力欄をクリックしてから、割り当てたいキーを押してください。Ctrl・Shift・Altとの組み合わせにも対応します。"
+                       Foreground="Gray" TextWrapping="Wrap" Margin="0,4,0,0"/>
         </StackPanel>
         <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto">
             <StackPanel>
-                <Grid Margin="0,4"><Grid.ColumnDefinitions><ColumnDefinition Width="150"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions><TextBlock Text="前のページ" VerticalAlignment="Center"/><TextBox x:Name="PreviousPageText" Grid.Column="1" Padding="5"/></Grid>
-                <Grid Margin="0,4"><Grid.ColumnDefinitions><ColumnDefinition Width="150"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions><TextBlock Text="次のページ" VerticalAlignment="Center"/><TextBox x:Name="NextPageText" Grid.Column="1" Padding="5"/></Grid>
-                <Grid Margin="0,4"><Grid.ColumnDefinitions><ColumnDefinition Width="150"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions><TextBlock Text="最初のページ" VerticalAlignment="Center"/><TextBox x:Name="FirstPageText" Grid.Column="1" Padding="5"/></Grid>
-                <Grid Margin="0,4"><Grid.ColumnDefinitions><ColumnDefinition Width="150"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions><TextBlock Text="最後のページ" VerticalAlignment="Center"/><TextBox x:Name="LastPageText" Grid.Column="1" Padding="5"/></Grid>
-                <Grid Margin="0,4"><Grid.ColumnDefinitions><ColumnDefinition Width="150"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions><TextBlock Text="拡大" VerticalAlignment="Center"/><TextBox x:Name="ZoomInText" Grid.Column="1" Padding="5"/></Grid>
-                <Grid Margin="0,4"><Grid.ColumnDefinitions><ColumnDefinition Width="150"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions><TextBlock Text="縮小" VerticalAlignment="Center"/><TextBox x:Name="ZoomOutText" Grid.Column="1" Padding="5"/></Grid>
-                <Grid Margin="0,4"><Grid.ColumnDefinitions><ColumnDefinition Width="150"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions><TextBlock Text="ウィンドウに合わせる" VerticalAlignment="Center"/><TextBox x:Name="FitWindowText" Grid.Column="1" Padding="5"/></Grid>
-                <Grid Margin="0,4"><Grid.ColumnDefinitions><ColumnDefinition Width="150"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions><TextBlock Text="幅に合わせる" VerticalAlignment="Center"/><TextBox x:Name="FitWidthText" Grid.Column="1" Padding="5"/></Grid>
-                <Grid Margin="0,4"><Grid.ColumnDefinitions><ColumnDefinition Width="150"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions><TextBlock Text="高さに合わせる" VerticalAlignment="Center"/><TextBox x:Name="FitHeightText" Grid.Column="1" Padding="5"/></Grid>
-                <Grid Margin="0,4"><Grid.ColumnDefinitions><ColumnDefinition Width="150"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions><TextBlock Text="原寸表示" VerticalAlignment="Center"/><TextBox x:Name="OriginalSizeText" Grid.Column="1" Padding="5"/></Grid>
+                <Grid Margin="0,0,0,5">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="145"/>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="48"/>
+                    </Grid.ColumnDefinitions>
+                    <TextBlock Grid.Column="1" Text="割り当て 1" Foreground="Gray" HorizontalAlignment="Center"/>
+                    <TextBlock Grid.Column="2" Text="割り当て 2" Foreground="Gray" HorizontalAlignment="Center"/>
+                    <TextBlock Grid.Column="3" Text="割り当て 3" Foreground="Gray" HorizontalAlignment="Center"/>
+                </Grid>
+                <StackPanel x:Name="KeyboardBindingsPanel"/>
                 <Separator Margin="0,14"/>
                 <TextBlock Text="マウスホイール操作" FontSize="18" FontWeight="SemiBold" Margin="0,0,0,8"/>
                 <Grid Margin="0,4"><Grid.ColumnDefinitions><ColumnDefinition Width="150"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions><TextBlock Text="通常・上回転" VerticalAlignment="Center"/><ComboBox x:Name="WheelUpCombo" Grid.Column="1" Padding="4"/></Grid>
                 <Grid Margin="0,4"><Grid.ColumnDefinitions><ColumnDefinition Width="150"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions><TextBlock Text="通常・下回転" VerticalAlignment="Center"/><ComboBox x:Name="WheelDownCombo" Grid.Column="1" Padding="4"/></Grid>
                 <Grid Margin="0,4"><Grid.ColumnDefinitions><ColumnDefinition Width="150"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions><TextBlock Text="Ctrl＋上回転" VerticalAlignment="Center"/><ComboBox x:Name="CtrlWheelUpCombo" Grid.Column="1" Padding="4"/></Grid>
                 <Grid Margin="0,4"><Grid.ColumnDefinitions><ColumnDefinition Width="150"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions><TextBlock Text="Ctrl＋下回転" VerticalAlignment="Center"/><ComboBox x:Name="CtrlWheelDownCombo" Grid.Column="1" Padding="4"/></Grid>
-                <TextBlock Text="ホイール操作には「何もしない」も設定できます。ジェスチャーやクリック割り当ては次の段階で追加します。" Foreground="Gray" TextWrapping="Wrap" Margin="0,10,0,0"/>
+                <TextBlock Text="ホイール操作には「何もしない」も設定できます。マウスボタンやジェスチャーの割り当ては次の段階で追加します。"
+                           Foreground="Gray" TextWrapping="Wrap" Margin="0,10,0,0"/>
             </StackPanel>
         </ScrollViewer>
         <StackPanel Grid.Row="2" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,14,0,0">
