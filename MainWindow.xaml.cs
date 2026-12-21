@@ -1,0 +1,691 @@
+using Microsoft.Win32;
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Media.Imaging;
+using System.Windows.Media;
+
+namespace MangaMeeyaNext
+{
+    public partial class MainWindow : Window
+    {
+        private static readonly HashSet<string> SupportedImageExtensions =
+            new(StringComparer.OrdinalIgnoreCase)
+            {
+                ".jpg", ".jpeg", ".png", ".bmp", ".gif", ".tif", ".tiff"
+            };
+
+        private readonly AppSettings _settings;
+        private ZoomMode _zoomMode = ZoomMode.FitWindow;
+        private List<string> _imageFiles = new();
+        private int _currentIndex = -1;
+        private bool _isFullScreen;
+        private Rect _windowedBounds;
+        private WindowState _windowedState;
+        private WindowStyle _windowedStyle;
+        private ResizeMode _windowedResizeMode;
+        private bool _windowedTopmost;
+        private bool _spreadMode;
+        private bool _rightToLeft = true;
+        private bool _coverAlone = true;
+
+        public MainWindow()
+        {
+            InitializeComponent();
+            // 保存済み設定を読み込む
+            _settings = AppSettings.Load();
+            _settings.Toolbar ??= new ToolbarSettings();
+            _settings.Toolbar.Normalize();
+            _spreadMode = _settings.SpreadMode;
+            _rightToLeft = _settings.RightToLeft;
+            _coverAlone = _settings.CoverAlone;
+
+            // 表示状態を復元
+            MenuBarVisibilityMenuItem.IsChecked = _settings.MenuBarVisible;
+            ToolBarVisibilityMenuItem.IsChecked = _settings.ToolBarVisible;
+            SinglePageMenuItem.IsChecked = !_spreadMode;
+            SpreadPageMenuItem.IsChecked = _spreadMode;
+            RightToLeftMenuItem.IsChecked = _rightToLeft;
+            LeftToRightMenuItem.IsChecked = !_rightToLeft;
+            CoverAloneMenuItem.IsChecked = _coverAlone;
+
+            UpdateMenuBarVisibility();
+            UpdateToolBarVisibility();
+            RefreshToolBar();
+            UpdatePageStatus();
+        }
+
+        private void Window_DragOver(object sender, DragEventArgs e)
+        {
+            e.Effects = HasSupportedDropItems(e.Data)
+                ? DragDropEffects.Copy
+                : DragDropEffects.None;
+            e.Handled = true;
+        }
+
+        private void Window_Drop(object sender, DragEventArgs e)
+        {
+            if (!e.Data.GetDataPresent(DataFormats.FileDrop) ||
+                e.Data.GetData(DataFormats.FileDrop) is not string[] paths)
+            {
+                return;
+            }
+
+            // 複数項目がドロップされた場合は、先頭の対応項目を読み込む。
+            foreach (string path in paths)
+            {
+                if (Directory.Exists(path))
+                {
+                    LoadImagesFromFolder(path, null);
+                    return;
+                }
+
+                if (File.Exists(path) &&
+                    SupportedImageExtensions.Contains(Path.GetExtension(path)))
+                {
+                    LoadImagesFromFolder(Path.GetDirectoryName(path)!, path);
+                    return;
+                }
+            }
+        }
+
+        private static bool HasSupportedDropItems(IDataObject data)
+        {
+            if (!data.GetDataPresent(DataFormats.FileDrop) ||
+                data.GetData(DataFormats.FileDrop) is not string[] paths)
+            {
+                return false;
+            }
+
+            return paths.Any(path =>
+                Directory.Exists(path) ||
+                (File.Exists(path) &&
+                 SupportedImageExtensions.Contains(Path.GetExtension(path))));
+        }
+
+        private void OpenFileMenuItem_Click(object sender, RoutedEventArgs e)
+        {
+            var dialog = new OpenFileDialog
+            {
+                Title = "画像ファイルを開く",
+                Filter = "対応画像ファイル|*.jpg;*.jpeg;*.png;*.bmp;*.gif;*.tif;*.tiff|すべてのファイル|*.*",
+                CheckFileExists = true,
+                Multiselect = false
+            };
+
+            if (dialog.ShowDialog(this) == true)
+            {
+                LoadImagesFromFolder(Path.GetDirectoryName(dialog.FileName)!, dialog.FileName);
+            }
+        }
+
+        private void OpenFolderMenuItem_Click(object sender, RoutedEventArgs e)
+        {
+            var dialog = new OpenFolderDialog
+            {
+                Title = "画像フォルダを開く",
+                Multiselect = false
+            };
+
+            if (dialog.ShowDialog(this) == true)
+            {
+                LoadImagesFromFolder(dialog.FolderName, null);
+            }
+        }
+
+        private void LoadImagesFromFolder(string folderPath, string? selectedFile)
+        {
+            try
+            {
+                var files = Directory.EnumerateFiles(folderPath)
+                    .Where(file => SupportedImageExtensions.Contains(Path.GetExtension(file)))
+                    .OrderBy(file => Path.GetFileName(file), NaturalFileNameComparer.Instance)
+                    .ToList();
+
+                if (files.Count == 0)
+                {
+                    _imageFiles.Clear();
+                    _currentIndex = -1;
+                    CurrentImage.Source = null;
+                    LeftPageImage.Source = null;
+                    RightPageImage.Source = null;
+                    CurrentImage.Visibility = Visibility.Collapsed;
+                    LeftPageImage.Visibility = Visibility.Collapsed;
+                    RightPageImage.Visibility = Visibility.Collapsed;
+                    SpreadImagePanel.Visibility = Visibility.Collapsed;
+                    ImagePlaceholder.Text = "このフォルダに対応画像ファイルがありません";
+                    ImagePlaceholder.Visibility = Visibility.Visible;
+                    UpdatePageStatus();
+                    return;
+                }
+
+                _imageFiles = files;
+                _currentIndex = selectedFile == null
+                    ? 0
+                    : _imageFiles.FindIndex(file =>
+                        string.Equals(file, selectedFile, StringComparison.OrdinalIgnoreCase));
+
+                if (_currentIndex < 0)
+                {
+                    _currentIndex = 0;
+                }
+
+                ShowCurrentImage();
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(
+                    $"フォルダを読み込めませんでした。\n\n{ex.Message}",
+                    "読み込みエラー",
+                    MessageBoxButton.OK,
+                    MessageBoxImage.Warning);
+            }
+        }
+
+        private void ShowCurrentImage()
+        {
+            if (_currentIndex < 0 || _currentIndex >= _imageFiles.Count) return;
+            try
+            {
+                BitmapSource first = LoadBitmap(_imageFiles[_currentIndex]);
+                bool cover = _spreadMode && _coverAlone && _currentIndex == 0;
+                if (!_spreadMode || cover)
+                {
+                    CurrentImage.Source = first;
+                    CurrentImage.Visibility = Visibility.Visible;
+                    LeftPageImage.Visibility = RightPageImage.Visibility = Visibility.Visible;
+                    SpreadImagePanel.Visibility = Visibility.Collapsed;
+                    FileStatusText.Text = Path.GetFileName(_imageFiles[_currentIndex]);
+                }
+                else
+                {
+                    BitmapSource? second = _currentIndex + 1 < _imageFiles.Count
+                        ? LoadBitmap(_imageFiles[_currentIndex + 1]) : null;
+                    CurrentImage.Visibility = Visibility.Collapsed;
+                    LeftPageImage.Source = _rightToLeft ? second : first;
+                    RightPageImage.Source = _rightToLeft ? first : second;
+                    LeftPageImage.Visibility = Visibility.Visible;
+                    RightPageImage.Visibility = Visibility.Visible;
+                    SpreadImagePanel.Visibility = Visibility.Visible;
+                    FileStatusText.Text = second == null
+                        ? Path.GetFileName(_imageFiles[_currentIndex])
+                        : $"{Path.GetFileName(_imageFiles[_currentIndex])} / {Path.GetFileName(_imageFiles[_currentIndex + 1])}";
+                }
+                ImagePlaceholder.Visibility = Visibility.Collapsed;
+                UpdateImageScale();
+            }
+            catch (Exception ex)
+            {
+                CurrentImage.Source = LeftPageImage.Source = RightPageImage.Source = null;
+                CurrentImage.Visibility = LeftPageImage.Visibility = RightPageImage.Visibility = Visibility.Collapsed;
+                SpreadImagePanel.Visibility = Visibility.Collapsed;
+                ImagePlaceholder.Text = $"画像を読み込めません\n{Path.GetFileName(_imageFiles[_currentIndex])}\n{ex.Message}";
+                ImagePlaceholder.Visibility = Visibility.Visible;
+                FileStatusText.Text = Path.GetFileName(_imageFiles[_currentIndex]);
+            }
+            UpdatePageStatus();
+            RefreshToolBar();
+        }
+
+        private static BitmapSource LoadBitmap(string path)
+        {
+            var bitmap = new BitmapImage();
+            bitmap.BeginInit();
+            bitmap.CacheOption = BitmapCacheOption.OnLoad;
+            bitmap.UriSource = new Uri(path, UriKind.Absolute);
+            bitmap.EndInit();
+            bitmap.Freeze();
+            return bitmap;
+        }
+
+        private enum ZoomMode
+        {
+            FitWindow,
+            FitWidth,
+            FitHeight,
+            OriginalSize
+        }
+
+        private void FitWindowMenuItem_Click(object sender, RoutedEventArgs e) =>
+            SetZoomMode(ZoomMode.FitWindow);
+
+        private void FitWidthMenuItem_Click(object sender, RoutedEventArgs e) =>
+            SetZoomMode(ZoomMode.FitWidth);
+
+        private void FitHeightMenuItem_Click(object sender, RoutedEventArgs e) =>
+            SetZoomMode(ZoomMode.FitHeight);
+
+        private void OriginalSizeMenuItem_Click(object sender, RoutedEventArgs e) =>
+            SetZoomMode(ZoomMode.OriginalSize);
+
+        private void SetZoomMode(ZoomMode mode)
+        {
+            _zoomMode = mode;
+            UpdateImageScale();
+        }
+
+        private void ImageViewport_SizeChanged(object sender, SizeChangedEventArgs e)
+        {
+            UpdateImageScale();
+        }
+
+        private void UpdateImageScale()
+        {
+            double vw = ImageViewport.ActualWidth, vh = ImageViewport.ActualHeight;
+            if (vw <= 0 || vh <= 0) { ZoomStatusText.Text = "倍率: --"; return; }
+            if (_spreadMode && !(_coverAlone && _currentIndex == 0) &&
+                (LeftPageImage.Source is BitmapSource || RightPageImage.Source is BitmapSource))
+            {
+                var l = LeftPageImage.Source as BitmapSource;
+                var r = RightPageImage.Source as BitmapSource;
+                double w = (l?.Width ?? 0) + (r?.Width ?? 0);
+                double h = Math.Max(l?.Height ?? 0, r?.Height ?? 0);
+                if (w <= 0 || h <= 0) return;
+                double sx = vw / w, sy = vh / h;
+                double z = _zoomMode switch { ZoomMode.FitWindow => Math.Min(sx, sy), ZoomMode.FitWidth => sx, ZoomMode.FitHeight => sy, ZoomMode.OriginalSize => 1, _ => 1 };
+                // 片側が空白の最終見開きでも左右のページ枠を維持し、見開き全体を中央配置する。
+                double pageWidth = (l?.Width ?? r!.Width) * z;
+                double pageHeight = (l?.Height ?? r!.Height) * z;
+                LeftPageImage.Width = pageWidth;
+                RightPageImage.Width = pageWidth;
+                LeftPageImage.Height = l != null ? l.Height*z : pageHeight;
+                RightPageImage.Height = r != null ? r.Height*z : pageHeight;
+                ZoomStatusText.Text = $"倍率: {z:P0}";
+                return;
+            }
+            if (CurrentImage.Source is not BitmapSource bmp || bmp.Width <= 0 || bmp.Height <= 0) { ZoomStatusText.Text = "倍率: --"; return; }
+            double x = vw / bmp.Width, y = vh / bmp.Height;
+            double scale = _zoomMode switch { ZoomMode.FitWindow => Math.Min(x,y), ZoomMode.FitWidth => x, ZoomMode.FitHeight => y, ZoomMode.OriginalSize => 1, _ => 1 };
+            CurrentImage.Width = bmp.Width*scale; CurrentImage.Height = bmp.Height*scale;
+            ZoomStatusText.Text = $"倍率: {scale:P0}";
+        }
+
+        private void MovePage(int offset)
+        {
+            if (_imageFiles.Count == 0) return;
+            int step = !_spreadMode ? 1 : (_coverAlone && _currentIndex == 0 ? 1 : 2);
+            int next = _currentIndex + Math.Sign(offset) * step;
+            if (next < 0 || next >= _imageFiles.Count) return;
+            _currentIndex = next;
+            ShowCurrentImage();
+        }
+
+        private void PreviousPageMenuItem_Click(object sender, RoutedEventArgs e) =>
+            MovePage(-1);
+
+        private void NextPageMenuItem_Click(object sender, RoutedEventArgs e) =>
+            MovePage(1);
+
+        private void FirstPageMenuItem_Click(object sender, RoutedEventArgs e)
+        {
+            if (_imageFiles.Count > 0)
+            {
+                _currentIndex = 0;
+                ShowCurrentImage();
+            }
+        }
+
+        private void LastPageMenuItem_Click(object sender, RoutedEventArgs e)
+        {
+            if (_imageFiles.Count == 0) return;
+            _currentIndex = !_spreadMode ? _imageFiles.Count - 1 :
+                (_coverAlone && _imageFiles.Count > 1
+                    ? 1 + ((_imageFiles.Count - 2) / 2) * 2
+                    : ((_imageFiles.Count - 1) / 2) * 2);
+            ShowCurrentImage();
+        }
+
+        private void UpdatePageStatus()
+        {
+            if (_currentIndex >= 0 && _imageFiles.Count > 0)
+            {
+                int end = _spreadMode && !(_coverAlone && _currentIndex == 0)
+                    ? Math.Min(_currentIndex + 1, _imageFiles.Count - 1) : _currentIndex;
+                PageStatusText.Text = end == _currentIndex
+                    ? $"ページ: {_currentIndex+1} / {_imageFiles.Count}"
+                    : $"ページ: {_currentIndex+1}-{end+1} / {_imageFiles.Count}";
+            }
+            else { PageStatusText.Text = "ページ: -- / --"; FileStatusText.Text = "ファイル: --"; }
+            RefreshToolBar();
+        }
+
+        private void ApplyPageSettings()
+        {
+            SinglePageMenuItem.IsChecked = !_spreadMode;
+            SpreadPageMenuItem.IsChecked = _spreadMode;
+            RightToLeftMenuItem.IsChecked = _rightToLeft;
+            LeftToRightMenuItem.IsChecked = !_rightToLeft;
+            CoverAloneMenuItem.IsChecked = _coverAlone;
+            _settings.SpreadMode = _spreadMode; _settings.RightToLeft = _rightToLeft; _settings.CoverAlone = _coverAlone;
+            if (_currentIndex >= 0)
+            {
+                if (_spreadMode && _coverAlone && _currentIndex > 0) _currentIndex = 1 + ((_currentIndex-1)/2)*2;
+                else if (_spreadMode && !_coverAlone) _currentIndex = (_currentIndex/2)*2;
+                ShowCurrentImage();
+            }
+        }
+        private void SinglePageMenuItem_Click(object sender, RoutedEventArgs e) { _spreadMode = false; ApplyPageSettings(); }
+        private void SpreadPageMenuItem_Click(object sender, RoutedEventArgs e) { _spreadMode = true; ApplyPageSettings(); }
+        private void RightToLeftMenuItem_Click(object sender, RoutedEventArgs e) { _rightToLeft = true; ApplyPageSettings(); }
+        private void LeftToRightMenuItem_Click(object sender, RoutedEventArgs e) { _rightToLeft = false; ApplyPageSettings(); }
+        private void CoverAloneMenuItem_Click(object sender, RoutedEventArgs e) { _coverAlone = CoverAloneMenuItem.IsChecked; ApplyPageSettings(); }
+
+        private void ToolbarButton_Click(object sender, RoutedEventArgs e)
+        {
+            if (sender is not Button button || button.Tag is not string commandId)
+            {
+                return;
+            }
+
+            switch (commandId)
+            {
+                case "PreviousPage":
+                    MovePage(-1);
+                    break;
+                case "NextPage":
+                    MovePage(1);
+                    break;
+            }
+        }
+
+        private void FullScreenMenuItem_Click(object sender, RoutedEventArgs e)
+        {
+            SetFullScreen(FullScreenMenuItem.IsChecked);
+        }
+
+        private void ToggleFullScreen()
+        {
+            SetFullScreen(!_isFullScreen);
+        }
+
+        private void SetFullScreen(bool enabled)
+        {
+            if (_isFullScreen == enabled)
+            {
+                FullScreenMenuItem.IsChecked = enabled;
+                return;
+            }
+
+            if (enabled)
+            {
+                // 復帰時に元のウィンドウ位置・サイズ・状態を戻せるよう保存する。
+                _windowedBounds = WindowState == WindowState.Maximized
+                    ? RestoreBounds
+                    : new Rect(Left, Top, ActualWidth, ActualHeight);
+                _windowedState = WindowState;
+                _windowedStyle = WindowStyle;
+                _windowedResizeMode = ResizeMode;
+                _windowedTopmost = Topmost;
+
+                // タスクバーを含めてプライマリディスプレイ全体を使用する。
+                WindowState = WindowState.Normal;
+                WindowStyle = WindowStyle.None;
+                ResizeMode = ResizeMode.NoResize;
+                Topmost = true;
+                Left = 0;
+                Top = 0;
+                Width = SystemParameters.PrimaryScreenWidth;
+                Height = SystemParameters.PrimaryScreenHeight;
+            }
+            else
+            {
+                // 先に通常ウィンドウの枠・リサイズ設定へ戻してから保存位置を復元する。
+                WindowState = WindowState.Normal;
+                WindowStyle = _windowedStyle;
+                ResizeMode = _windowedResizeMode;
+                Topmost = _windowedTopmost;
+                Left = _windowedBounds.Left;
+                Top = _windowedBounds.Top;
+                Width = _windowedBounds.Width;
+                Height = _windowedBounds.Height;
+                WindowState = _windowedState;
+            }
+
+            _isFullScreen = enabled;
+            FullScreenMenuItem.IsChecked = enabled;
+            UpdateImageScale();
+        }
+
+        private void MenuBarVisibilityMenuItem_Click(object sender, RoutedEventArgs e)
+        {
+            UpdateMenuBarVisibility();
+        }
+
+        private void ToolBarVisibilityMenuItem_Click(object sender, RoutedEventArgs e)
+        {
+            UpdateToolBarVisibility();
+        }
+
+        private void CustomizeToolBarMenuItem_Click(object sender, RoutedEventArgs e)
+        {
+            var dialog = new ToolbarCustomizationWindow(_settings.Toolbar)
+            {
+                Owner = this
+            };
+
+            if (dialog.ShowDialog() == true && dialog.ResultSettings != null)
+            {
+                _settings.Toolbar = dialog.ResultSettings;
+                RefreshToolBar();
+            }
+        }
+
+        private void UpdateMenuBarVisibility()
+        {
+            MainMenu.Visibility = MenuBarVisibilityMenuItem.IsChecked
+                ? Visibility.Visible
+                : Visibility.Collapsed;
+        }
+
+        private void UpdateToolBarVisibility()
+        {
+            MainToolBarContainer.Visibility = ToolBarVisibilityMenuItem.IsChecked
+                ? Visibility.Visible
+                : Visibility.Collapsed;
+        }
+
+        private void RefreshToolBar()
+        {
+            MainToolBar.Items.Clear();
+
+            foreach (var setting in _settings.Toolbar.Buttons
+                         .Where(button => button.IsVisible)
+                         .OrderBy(button => button.Order))
+            {
+                var definition = ToolbarCommandCatalog.Find(setting.CommandId);
+                if (definition == null)
+                {
+                    continue;
+                }
+
+                bool isPageNavigation =
+                    setting.CommandId is "PreviousPage" or "NextPage";
+
+                var button = new Button
+                {
+                    Tag = setting.CommandId,
+                    ToolTip = definition.DisplayName,
+                    IsEnabled = isPageNavigation && _imageFiles.Count > 0 &&
+                        (setting.CommandId == "PreviousPage"
+                            ? _currentIndex > 0
+                            : _currentIndex < _imageFiles.Count - 1),
+                    Padding = new Thickness(6, 2, 6, 2),
+                    Margin = new Thickness(1, 0, 1, 0),
+                    MinWidth = 28
+                };
+                button.Click += ToolbarButton_Click;
+
+                switch (_settings.Toolbar.DisplayMode)
+                {
+                    case ToolbarDisplayMode.TextOnly:
+                        button.Content = definition.DisplayName;
+                        break;
+
+                    case ToolbarDisplayMode.IconAndText:
+                        var content = new StackPanel
+                        {
+                            Orientation = Orientation.Horizontal,
+                            VerticalAlignment = VerticalAlignment.Center
+                        };
+                        content.Children.Add(new TextBlock
+                        {
+                            Text = definition.Icon,
+                            Margin = new Thickness(0, 0, 5, 0),
+                            FontFamily = new System.Windows.Media.FontFamily("Segoe UI Symbol")
+                        });
+                        content.Children.Add(new TextBlock
+                        {
+                            Text = definition.DisplayName,
+                            VerticalAlignment = VerticalAlignment.Center
+                        });
+                        button.Content = content;
+                        break;
+
+                    default:
+                        button.Content = definition.Icon;
+                        button.FontFamily = new System.Windows.Media.FontFamily("Segoe UI Symbol");
+                        break;
+                }
+
+                MainToolBar.Items.Add(button);
+            }
+        }
+
+        private void ExitMenuItem_Click(object sender, RoutedEventArgs e) =>
+            Close();
+
+        // メニューバーが非表示でもショートカットで復帰できる
+        private void Window_PreviewKeyDown(object sender, KeyEventArgs e)
+        {
+            if (Keyboard.Modifiers == ModifierKeys.None && e.Key == Key.F11)
+            {
+                ToggleFullScreen();
+                e.Handled = true;
+                return;
+            }
+
+            if (_isFullScreen && Keyboard.Modifiers == ModifierKeys.None && e.Key == Key.Escape)
+            {
+                SetFullScreen(false);
+                e.Handled = true;
+                return;
+            }
+
+            if (Keyboard.Modifiers == ModifierKeys.None)
+            {
+                if (e.Key == Key.Left)
+                {
+                    MovePage(-1);
+                    e.Handled = true;
+                    return;
+                }
+
+                if (e.Key == Key.Right)
+                {
+                    MovePage(1);
+                    e.Handled = true;
+                    return;
+                }
+            }
+
+            if (Keyboard.Modifiers != (ModifierKeys.Control | ModifierKeys.Shift))
+            {
+                return;
+            }
+
+            if (e.Key == Key.M)
+            {
+                MenuBarVisibilityMenuItem.IsChecked = !MenuBarVisibilityMenuItem.IsChecked;
+                UpdateMenuBarVisibility();
+                e.Handled = true;
+            }
+            else if (e.Key == Key.T)
+            {
+                ToolBarVisibilityMenuItem.IsChecked = !ToolBarVisibilityMenuItem.IsChecked;
+                UpdateToolBarVisibility();
+                e.Handled = true;
+            }
+        }
+
+        // アプリ終了時に設定を保存
+        private void Window_Closing(object? sender, System.ComponentModel.CancelEventArgs e)
+        {
+            _settings.MenuBarVisible = MenuBarVisibilityMenuItem.IsChecked;
+            _settings.ToolBarVisible = ToolBarVisibilityMenuItem.IsChecked;
+            _settings.SpreadMode = _spreadMode;
+            _settings.RightToLeft = _rightToLeft;
+            _settings.CoverAlone = _coverAlone;
+
+            try
+            {
+                _settings.Save();
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(
+                    $"設定を保存できませんでした。\n\n{ex.Message}",
+                    "設定保存エラー",
+                    MessageBoxButton.OK,
+                    MessageBoxImage.Warning);
+            }
+        }
+
+        private sealed class NaturalFileNameComparer : IComparer<string>
+        {
+            public static NaturalFileNameComparer Instance { get; } = new();
+
+            public int Compare(string? x, string? y)
+            {
+                if (ReferenceEquals(x, y)) return 0;
+                if (x == null) return -1;
+                if (y == null) return 1;
+
+                int i = 0;
+                int j = 0;
+
+                while (i < x.Length && j < y.Length)
+                {
+                    if (char.IsDigit(x[i]) && char.IsDigit(y[j]))
+                    {
+                        int startX = i;
+                        int startY = j;
+
+                        while (i < x.Length && x[i] == '0') i++;
+                        while (j < y.Length && y[j] == '0') j++;
+
+                        int digitsX = i;
+                        int digitsY = j;
+                        while (i < x.Length && char.IsDigit(x[i])) i++;
+                        while (j < y.Length && char.IsDigit(y[j])) j++;
+
+                        int lengthX = i - digitsX;
+                        int lengthY = j - digitsY;
+                        if (lengthX != lengthY) return lengthX.CompareTo(lengthY);
+
+                        int numberCompare = string.Compare(
+                            x, digitsX, y, digitsY, lengthX, StringComparison.Ordinal);
+                        if (numberCompare != 0) return numberCompare;
+
+                        int totalX = i - startX;
+                        int totalY = j - startY;
+                        if (totalX != totalY) return totalX.CompareTo(totalY);
+                    }
+                    else
+                    {
+                        int charCompare = char.ToUpperInvariant(x[i])
+                            .CompareTo(char.ToUpperInvariant(y[j]));
+                        if (charCompare != 0) return charCompare;
+                        i++;
+                        j++;
+                    }
+                }
+
+                return (x.Length - i).CompareTo(y.Length - j);
+            }
+        }
+    }
+}

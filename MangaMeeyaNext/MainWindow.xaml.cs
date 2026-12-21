@@ -19,6 +19,13 @@ namespace MangaMeeyaNext
                 ".jpg", ".jpeg", ".png", ".bmp", ".gif", ".tif", ".tiff"
             };
 
+        // 誤判定を抑えるため、横長であることに加えて最低解像度も要求する。
+        private const double CombinedSpreadAspectRatioThreshold = 1.50;
+        private const int CombinedSpreadMinimumWidth = 1800;
+        private const int CombinedSpreadMinimumHeight = 1200;
+        private readonly Dictionary<string, bool> _combinedSpreadCache =
+            new(StringComparer.OrdinalIgnoreCase);
+
         private readonly AppSettings _settings;
         private ZoomMode _zoomMode = ZoomMode.FitWindow;
         private List<string> _imageFiles = new();
@@ -164,6 +171,7 @@ namespace MangaMeeyaNext
                 }
 
                 _imageFiles = files;
+                _combinedSpreadCache.Clear();
                 _currentIndex = selectedFile == null
                     ? 0
                     : _imageFiles.FindIndex(file =>
@@ -193,13 +201,26 @@ namespace MangaMeeyaNext
             {
                 BitmapSource first = LoadBitmap(_imageFiles[_currentIndex]);
                 bool cover = _spreadMode && _coverAlone && _currentIndex == 0;
-                if (!_spreadMode || cover)
+                bool combinedSpread = _spreadMode && !cover &&
+                    IsCombinedSpreadImage(_currentIndex);
+
+                // 結合見開き画像は、見開きモード中でも1ページとして中央に表示する。
+                // 次の画像が結合見開きの場合も、通常ページと組み合わせず単独表示にする。
+                bool nextIsCombinedSpread = _spreadMode && !cover &&
+                    !combinedSpread && _currentIndex + 1 < _imageFiles.Count &&
+                    IsCombinedSpreadImage(_currentIndex + 1);
+
+                if (!_spreadMode || cover || combinedSpread || nextIsCombinedSpread)
                 {
                     CurrentImage.Source = first;
                     CurrentImage.Visibility = Visibility.Visible;
-                    LeftPageImage.Visibility = RightPageImage.Visibility = Visibility.Visible;
+                    LeftPageImage.Visibility = RightPageImage.Visibility = Visibility.Collapsed;
                     SpreadImagePanel.Visibility = Visibility.Collapsed;
                     FileStatusText.Text = Path.GetFileName(_imageFiles[_currentIndex]);
+                    if (combinedSpread)
+                    {
+                        FileStatusText.Text += "（結合見開き画像・単ページ表示）";
+                    }
                 }
                 else
                 {
@@ -240,6 +261,102 @@ namespace MangaMeeyaNext
             bitmap.EndInit();
             bitmap.Freeze();
             return bitmap;
+        }
+
+        /// <summary>
+        /// 画像のヘッダー情報から、見開き2ページが1枚に結合された画像かを保守的に判定する。
+        /// 判定結果はフォルダー単位でキャッシュし、ページ移動時の再解析を避ける。
+        /// </summary>
+        private bool IsCombinedSpreadImage(int index)
+        {
+            if (index < 0 || index >= _imageFiles.Count) return false;
+
+            string path = _imageFiles[index];
+            if (_combinedSpreadCache.TryGetValue(path, out bool cached))
+            {
+                return cached;
+            }
+
+            bool isCombined = false;
+            try
+            {
+                using var stream = new FileStream(
+                    path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+                var decoder = BitmapDecoder.Create(
+                    stream, BitmapCreateOptions.DelayCreation, BitmapCacheOption.None);
+
+                if (decoder.Frames.Count > 0)
+                {
+                    BitmapFrame frame = decoder.Frames[0];
+                    int width = frame.PixelWidth;
+                    int height = frame.PixelHeight;
+                    double aspectRatio = height > 0 ? (double)width / height : 0;
+
+                    isCombined =
+                        width >= CombinedSpreadMinimumWidth &&
+                        height >= CombinedSpreadMinimumHeight &&
+                        aspectRatio >= CombinedSpreadAspectRatioThreshold;
+                }
+            }
+            catch
+            {
+                // 判定できない画像は通常ページとして扱い、誤判定を避ける。
+            }
+
+            _combinedSpreadCache[path] = isCombined;
+            return isCombined;
+        }
+
+        /// <summary>
+        /// 現在位置から始まる表示単位の最終インデックスを返す。
+        /// 結合見開き画像、および結合見開き画像の直前ページは単独表示にする。
+        /// </summary>
+        private int GetDisplayEndIndex(int startIndex)
+        {
+            if (startIndex < 0 || startIndex >= _imageFiles.Count) return startIndex;
+            if (!_spreadMode) return startIndex;
+            if (_coverAlone && startIndex == 0) return startIndex;
+            if (IsCombinedSpreadImage(startIndex)) return startIndex;
+
+            int nextIndex = startIndex + 1;
+            if (nextIndex >= _imageFiles.Count) return startIndex;
+            if (IsCombinedSpreadImage(nextIndex)) return startIndex;
+
+            return nextIndex;
+        }
+
+        private int FindPreviousDisplayStartIndex(int currentIndex)
+        {
+            if (currentIndex <= 0) return -1;
+            if (!_spreadMode) return currentIndex - 1;
+
+            int previousStart = -1;
+            int index = 0;
+            while (index < currentIndex)
+            {
+                previousStart = index;
+                int end = GetDisplayEndIndex(index);
+                index = Math.Max(index + 1, end + 1);
+            }
+
+            return previousStart;
+        }
+
+        private int FindLastDisplayStartIndex()
+        {
+            if (_imageFiles.Count == 0) return -1;
+            if (!_spreadMode) return _imageFiles.Count - 1;
+
+            int lastStart = 0;
+            int index = 0;
+            while (index < _imageFiles.Count)
+            {
+                lastStart = index;
+                int end = GetDisplayEndIndex(index);
+                index = Math.Max(index + 1, end + 1);
+            }
+
+            return lastStart;
         }
 
         private enum ZoomMode
@@ -306,9 +423,12 @@ namespace MangaMeeyaNext
 
         private void MovePage(int offset)
         {
-            if (_imageFiles.Count == 0) return;
-            int step = !_spreadMode ? 1 : (_coverAlone && _currentIndex == 0 ? 1 : 2);
-            int next = _currentIndex + Math.Sign(offset) * step;
+            if (_imageFiles.Count == 0 || offset == 0) return;
+
+            int next = offset > 0
+                ? GetDisplayEndIndex(_currentIndex) + 1
+                : FindPreviousDisplayStartIndex(_currentIndex);
+
             if (next < 0 || next >= _imageFiles.Count) return;
             _currentIndex = next;
             ShowCurrentImage();
@@ -332,10 +452,7 @@ namespace MangaMeeyaNext
         private void LastPageMenuItem_Click(object sender, RoutedEventArgs e)
         {
             if (_imageFiles.Count == 0) return;
-            _currentIndex = !_spreadMode ? _imageFiles.Count - 1 :
-                (_coverAlone && _imageFiles.Count > 1
-                    ? 1 + ((_imageFiles.Count - 2) / 2) * 2
-                    : ((_imageFiles.Count - 1) / 2) * 2);
+            _currentIndex = FindLastDisplayStartIndex();
             ShowCurrentImage();
         }
 
@@ -343,8 +460,7 @@ namespace MangaMeeyaNext
         {
             if (_currentIndex >= 0 && _imageFiles.Count > 0)
             {
-                int end = _spreadMode && !(_coverAlone && _currentIndex == 0)
-                    ? Math.Min(_currentIndex + 1, _imageFiles.Count - 1) : _currentIndex;
+                int end = GetDisplayEndIndex(_currentIndex);
                 PageStatusText.Text = end == _currentIndex
                     ? $"ページ: {_currentIndex+1} / {_imageFiles.Count}"
                     : $"ページ: {_currentIndex+1}-{end+1} / {_imageFiles.Count}";
@@ -363,8 +479,24 @@ namespace MangaMeeyaNext
             _settings.SpreadMode = _spreadMode; _settings.RightToLeft = _rightToLeft; _settings.CoverAlone = _coverAlone;
             if (_currentIndex >= 0)
             {
-                if (_spreadMode && _coverAlone && _currentIndex > 0) _currentIndex = 1 + ((_currentIndex-1)/2)*2;
-                else if (_spreadMode && !_coverAlone) _currentIndex = (_currentIndex/2)*2;
+                // 表示モード変更後も、現在位置を含む表示単位の先頭へそろえる。
+                if (_spreadMode)
+                {
+                    int target = _currentIndex;
+                    int index = 0;
+                    while (index < target)
+                    {
+                        int end = GetDisplayEndIndex(index);
+                        int next = Math.Max(index + 1, end + 1);
+                        if (target < next)
+                        {
+                            target = index;
+                            break;
+                        }
+                        index = next;
+                    }
+                    _currentIndex = Math.Min(target, _imageFiles.Count - 1);
+                }
                 ShowCurrentImage();
             }
         }
