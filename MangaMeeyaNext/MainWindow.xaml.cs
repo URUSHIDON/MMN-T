@@ -48,6 +48,54 @@ namespace MangaMeeyaNext
             UpdatePageStatus();
         }
 
+        private void Window_DragOver(object sender, DragEventArgs e)
+        {
+            e.Effects = HasSupportedDropItems(e.Data)
+                ? DragDropEffects.Copy
+                : DragDropEffects.None;
+            e.Handled = true;
+        }
+
+        private void Window_Drop(object sender, DragEventArgs e)
+        {
+            if (!e.Data.GetDataPresent(DataFormats.FileDrop) ||
+                e.Data.GetData(DataFormats.FileDrop) is not string[] paths)
+            {
+                return;
+            }
+
+            // 複数項目がドロップされた場合は、先頭の対応項目を読み込む。
+            foreach (string path in paths)
+            {
+                if (Directory.Exists(path))
+                {
+                    LoadImagesFromFolder(path, null);
+                    return;
+                }
+
+                if (File.Exists(path) &&
+                    SupportedImageExtensions.Contains(Path.GetExtension(path)))
+                {
+                    LoadImagesFromFolder(Path.GetDirectoryName(path)!, path);
+                    return;
+                }
+            }
+        }
+
+        private static bool HasSupportedDropItems(IDataObject data)
+        {
+            if (!data.GetDataPresent(DataFormats.FileDrop) ||
+                data.GetData(DataFormats.FileDrop) is not string[] paths)
+            {
+                return false;
+            }
+
+            return paths.Any(path =>
+                Directory.Exists(path) ||
+                (File.Exists(path) &&
+                 SupportedImageExtensions.Contains(Path.GetExtension(path))));
+        }
+
         private void OpenFileMenuItem_Click(object sender, RoutedEventArgs e)
         {
             var dialog = new OpenFileDialog

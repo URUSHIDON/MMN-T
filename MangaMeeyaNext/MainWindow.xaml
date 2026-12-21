@@ -5,6 +5,9 @@
         Width="1200"
         Height="800"
         WindowStartupLocation="CenterScreen"
+        AllowDrop="True"
+        DragOver="Window_DragOver"
+        Drop="Window_Drop"
         PreviewKeyDown="Window_PreviewKeyDown"
         Closing="Window_Closing">
 
