@@ -1,4 +1,5 @@
 ﻿
+using System;
 using System.Windows;
 using System.Windows.Input;
 
@@ -6,9 +7,24 @@ namespace MangaMeeyaNext
 {
     public partial class MainWindow : Window
     {
+        private AppSettings _settings;
+
         public MainWindow()
         {
             InitializeComponent();
+
+            // 保存済み設定を読み込む
+            _settings = AppSettings.Load();
+
+            // 表示状態を復元
+            MenuBarVisibilityMenuItem.IsChecked =
+                _settings.MenuBarVisible;
+
+            ToolBarVisibilityMenuItem.IsChecked =
+                _settings.ToolBarVisible;
+
+            UpdateMenuBarVisibility();
+            UpdateToolBarVisibility();
         }
 
         // メニューバーの表示切り替え
@@ -69,6 +85,31 @@ namespace MangaMeeyaNext
 
                 UpdateToolBarVisibility();
                 e.Handled = true;
+            }
+        }
+
+        // アプリ終了時に設定を保存
+        private void Window_Closing(
+            object? sender,
+            System.ComponentModel.CancelEventArgs e)
+        {
+            _settings.MenuBarVisible =
+                MenuBarVisibilityMenuItem.IsChecked;
+
+            _settings.ToolBarVisible =
+                ToolBarVisibilityMenuItem.IsChecked;
+
+            try
+            {
+                _settings.Save();
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(
+                    $"設定を保存できませんでした。\n\n{ex.Message}",
+                    "設定保存エラー",
+                    MessageBoxButton.OK,
+                    MessageBoxImage.Warning);
             }
         }
     }

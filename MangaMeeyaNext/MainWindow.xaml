@@ -7,7 +7,8 @@
         MinWidth="800"
         MinHeight="500"
         WindowStartupLocation="CenterScreen"
-        PreviewKeyDown="Window_PreviewKeyDown">
+        PreviewKeyDown="Window_PreviewKeyDown"
+        Closing="Window_Closing">
 
     <Grid>
         <Grid.RowDefinitions>
