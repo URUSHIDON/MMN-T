@@ -92,7 +92,7 @@ namespace MangaMeeyaNext
 
         private void RegisterGesture(string commandId, TextBox field)
         {
-            var dialog = new GestureCaptureWindow(SensitivitySlider.Value, StrictnessSlider.Value, AllowDiagonalCheckBox.IsChecked == true)
+            var dialog = new GestureCaptureWindow(SensitivitySlider.Value, StrictnessSlider.Value, AllowDiagonalCheckBox.IsChecked == true, TriggerButtonCombo.SelectedValue?.ToString() ?? "Right")
             {
                 Owner = this,
                 Title = $"ジェスチャー登録：{Commands.First(x => x.Id == commandId).Name}"

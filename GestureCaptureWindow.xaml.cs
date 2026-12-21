@@ -13,20 +13,23 @@ namespace MangaMeeyaNext
         private readonly double _minimumDistance;
         private readonly double _strictness;
         private readonly bool _allowDiagonal;
+        private readonly MouseButton _triggerButton;
         private readonly List<Point> _points = new();
         private bool _capturing;
         public string? CapturedGesture { get; private set; }
 
-        public GestureCaptureWindow(double minimumDistance, double strictness, bool allowDiagonal)
+        public GestureCaptureWindow(double minimumDistance, double strictness, bool allowDiagonal, string triggerButton)
         {
             InitializeComponent();
             _minimumDistance = minimumDistance;
             _strictness = strictness;
             _allowDiagonal = allowDiagonal;
+            _triggerButton = triggerButton == "Middle" ? MouseButton.Middle : MouseButton.Right;
         }
 
         private void CaptureArea_MouseDown(object sender, MouseButtonEventArgs e)
         {
+            if (e.ChangedButton != _triggerButton) return;
             _points.Clear();
             CaptureTrail.Points.Clear();
             CapturedGesture = null;
@@ -55,7 +58,7 @@ namespace MangaMeeyaNext
 
         private void CaptureArea_MouseUp(object sender, MouseButtonEventArgs e)
         {
-            if (!_capturing) return;
+            if (!_capturing || e.ChangedButton != _triggerButton) return;
             Point point = e.GetPosition(CaptureArea);
             if (_points.Count == 0 || (point - _points[^1]).Length >= 1)
                 _points.Add(point);

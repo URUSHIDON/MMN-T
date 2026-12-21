@@ -12,15 +12,15 @@
         </Grid.RowDefinitions>
         <StackPanel Grid.Row="0" Margin="0,0,0,10">
             <TextBlock Text="登録したい動きをマウスで描いてください" FontSize="16" FontWeight="SemiBold"/>
-            <TextBlock Text="下の枠内で左ボタンを押したまま動かし、離すと方向を認識します。折れ曲がりもそのまま登録できます。"
+            <TextBlock Text="下の枠内で指定したジェスチャー開始ボタンを押したまま動かし、離すと方向を認識します。折れ曲がりもそのまま登録できます。"
                        Foreground="Gray" TextWrapping="Wrap" Margin="0,4,0,0"/>
         </StackPanel>
         <Border x:Name="CaptureArea" Grid.Row="1" BorderBrush="#888888" BorderThickness="1"
                 CornerRadius="6" Background="{DynamicResource {x:Static SystemColors.ControlLightBrushKey}}"
                 ClipToBounds="True" Cursor="Cross"
-                PreviewMouseLeftButtonDown="CaptureArea_MouseDown"
+                PreviewMouseDown="CaptureArea_MouseDown"
                 PreviewMouseMove="CaptureArea_MouseMove"
-                PreviewMouseLeftButtonUp="CaptureArea_MouseUp">
+                PreviewMouseUp="CaptureArea_MouseUp">
             <Grid>
                 <TextBlock x:Name="HintText" Text="ここでマウスを動かす" Foreground="Gray"
                            FontSize="16" HorizontalAlignment="Center" VerticalAlignment="Center"
