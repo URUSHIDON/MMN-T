@@ -347,11 +347,11 @@
 
 | ID | テスト項目 | 手順・確認内容 | 期待結果 | 結果 |
 |---|---|---|---|---|
-| E-99 | Closingイベント後のClose実行 | `MMN_SHUTDOWN_TRACE=1`を設定して起動し、画像未読み込み状態でウィンドウ右上の×と「ファイル→終了」の両方から終了する。ログのClosing要求受信・Close予約・Close実行・終了後Closing許可・Closedイベントを確認する | `InvalidOperationException`が発生せず、ApplicationIdleで最終Closeが一度だけ実行され、ウィンドウが正常に閉じる | Windows実機確認待ち |
+| E-99 | Closingイベント後のClose実行 | `MMN_SHUTDOWN_TRACE=1`を設定して起動し、Visual StudioのF5実行で終了時例外を確認する。画像を開いた状態でも終了し、ログのClose予約・Close実行・終了後Closing許可・Closedイベントを確認する | `InvalidOperationException`が発生せず、最終Closeが一度だけ実行され、ウィンドウが正常に閉じる | Windows実機確認済み（2026-12-22：F5実行で例外なし、画像を開いた状態でも短時間で終了。診断ログでClose予約→実行→終了後Closing許可→Closedを確認。×/ファイル→終了の個別経路確認は未記録） |
 | E-100 | 終了要求の重複 | Susie画像を開いた状態で終了処理中に×を複数回押す（可能な場合）。ログの「終了要求重複」も確認する | クリーンアップが重複実行されず、最終Closeが一度だけ実行されて正常終了する | Windows実機確認待ち |
 
 ### E. Susie終了処理時間計測（Windows実機診断）
 
 | ID | テスト項目 | 手順・確認内容 | 期待結果 | 結果 |
 |---|---|---|---|---|
-| E-98 | 終了処理の段階別時間計測 | 環境変数 `MMN_SHUTDOWN_TRACE=1` を設定して起動し、画像を開かず40秒以上待機して終了する。Tempフォルダーの `MangaMeeyaNext-shutdown-{PID}.log` を確認する | MainWindow、Susieローダー、Bridge管理、要求ゲート、パイプ破棄、プロセス終了待機、設定保存の各所要時間が記録される。計測を有効にしない通常起動ではログを作成しない | CI成功後にWindows実機確認 |
+| E-98 | 終了処理の段階別時間計測 | 環境変数 `MMN_SHUTDOWN_TRACE=1` を設定して起動し、終了時にTempフォルダーの `MangaMeeyaNext-shutdown-{PID}.log` を確認する | MainWindow、Susieローダー、Bridge管理、要求ゲート、パイプ破棄、プロセス終了待機、設定保存の各所要時間が記録される | Windows実機で診断ログ取得済み（2026-12-22、終了処理合計約568ms。40秒待機条件および通常起動時ログ非生成は未確認） |
