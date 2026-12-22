@@ -450,12 +450,11 @@ internal sealed class SusiePluginSession : IDisposable
 
         IntPtr infoHandle = IntPtr.Zero;
         IntPtr bitsHandle = IntPtr.Zero;
-        IntPtr infoSlot = Marshal.AllocHGlobal(IntPtr.Size);
-        IntPtr bitsSlot = Marshal.AllocHGlobal(IntPtr.Size);
+        IntPtr outputSlots = Marshal.AllocHGlobal(IntPtr.Size * 2);
         try
         {
-            Marshal.WriteIntPtr(infoSlot, IntPtr.Zero);
-            Marshal.WriteIntPtr(bitsSlot, IntPtr.Zero);
+            Marshal.WriteIntPtr(outputSlots, IntPtr.Zero);
+            Marshal.WriteIntPtr(outputSlots, IntPtr.Size, IntPtr.Zero);
             int result;
             if (TryGetExport("GetPictureW", 28, out IntPtr unicodeAddress))
             {
@@ -464,7 +463,7 @@ internal sealed class SusiePluginSession : IDisposable
                 {
                     var function = Marshal.GetDelegateForFunctionPointer<GetPictureUnicode>(unicodeAddress);
                     result = function(path, new IntPtr(inputOffset), 0,
-                        infoSlot, bitsSlot, ProgressCallback, IntPtr.Zero);
+                        outputSlots, IntPtr.Add(outputSlots, IntPtr.Size), ProgressCallback, IntPtr.Zero);
                 }
                 finally { Marshal.FreeHGlobal(path); }
             }
@@ -481,8 +480,8 @@ internal sealed class SusiePluginSession : IDisposable
             }
             else throw new MissingMethodException("必須API GetPicture / GetPictureW がエクスポートされていません。");
 
-            infoHandle = Marshal.ReadIntPtr(infoSlot);
-            bitsHandle = Marshal.ReadIntPtr(bitsSlot);
+            infoHandle = Marshal.ReadIntPtr(outputSlots);
+            bitsHandle = Marshal.ReadIntPtr(outputSlots, IntPtr.Size);
             if (result != 0)
                 throw new InvalidOperationException($"Susie GetPictureがエラーコード {result} を返しました。");
             if (infoHandle == IntPtr.Zero || bitsHandle == IntPtr.Zero)
@@ -501,8 +500,9 @@ internal sealed class SusiePluginSession : IDisposable
         }
         finally
         {
-            Marshal.FreeHGlobal(infoSlot);
-            Marshal.FreeHGlobal(bitsSlot);
+            if (infoHandle == IntPtr.Zero) infoHandle = Marshal.ReadIntPtr(outputSlots);
+            if (bitsHandle == IntPtr.Zero) bitsHandle = Marshal.ReadIntPtr(outputSlots, IntPtr.Size);
+            Marshal.FreeHGlobal(outputSlots);
             if (infoHandle != IntPtr.Zero) LocalFree(infoHandle);
             if (bitsHandle != IntPtr.Zero && bitsHandle != infoHandle) LocalFree(bitsHandle);
         }
