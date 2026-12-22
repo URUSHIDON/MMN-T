@@ -965,7 +965,7 @@ GitHub ActionsのWindowsランナーで.NET 10 Windows Desktopターゲットを
 
 ### 検証
 - CIで生成したZIPを用いて、画像エントリ列挙・格納順維持・画像以外の除外・バイト列読み込み・キャンセル・サイズ上限・画像キャッシュ経由のWPFデコード・シーク不可ストリームのPNG/JPEG/GIF/BMP/TIFFヘッダー解析・切り詰めヘッダー拒否を自動テストする。
-- 2026-12-22時点でReleaseビルド成功、自動テスト32件成功（GitHub Actions run 50940798914）。
+- 2026-12-22時点でReleaseビルド成功、自動テスト33件成功（GitHub Actions run 50941121226）。
 - RAR実サンプル、solid RAR、RAR5、分割RAR、暗号化RARは別途Windows実機で検証する。
 - 書庫オープンUI・画像キャッシュ統合は後続工程であり、この基盤追加だけではエクスプローラーからRARを直接開けない。
 
