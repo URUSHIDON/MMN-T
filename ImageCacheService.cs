@@ -33,7 +33,18 @@ public sealed class ImageCacheService : IDisposable
         _cache.SetCapacity(Math.Max(1, budgetBytes));
 
     public void SetPinnedPaths(IEnumerable<string> paths) =>
-        SetPinnedKeys(paths.Select(Path.GetFullPath));
+        SetPinnedKeys(paths.Select(NormalizeCacheKey));
+
+    /// <summary>
+    /// 通常ファイルは絶対パスへ正規化し、書庫内画像の仮想キーはそのまま保持する。
+    /// </summary>
+    public static string NormalizeCacheKey(string key)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(key);
+        return key.StartsWith("archive://", StringComparison.OrdinalIgnoreCase)
+            ? key
+            : Path.GetFullPath(key);
+    }
 
     public void SetPinnedKeys(IEnumerable<string> cacheKeys) =>
         _cache.SetPinnedKeys(cacheKeys);
