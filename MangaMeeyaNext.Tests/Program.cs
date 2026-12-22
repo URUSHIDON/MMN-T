@@ -1065,11 +1065,13 @@ internal static class Program
         string serializedFile = Path.Combine(tempDirectory, "serialized.tst");
         string verySlowFile = Path.Combine(tempDirectory, "very-slow.tst");
         string secondPluginPath = Path.Combine(tempDirectory, "second-plugin" + Path.GetExtension(pluginPath));
+        string badPluginPath = Path.Combine(tempDirectory, "bad-plugin" + Path.GetExtension(pluginPath));
         await File.WriteAllTextAsync(supportedFile, "test");
         await File.WriteAllTextAsync(unsupportedFile, "test");
         await File.WriteAllTextAsync(serializedFile, "test");
         await File.WriteAllTextAsync(verySlowFile, "test");
         File.Copy(pluginPath, secondPluginPath);
+        File.Copy(pluginPath, badPluginPath);
 
         var plugin = new SusiePluginEntry
         {
@@ -1185,22 +1187,33 @@ internal static class Program
             Equal(0, manager.ActivePluginPaths.Count);
 
             // 実際のローダーサービスを通し、GetPluginInfo→IsSupported→GetPicture→DIB変換を検証する。
-            var loaderPlugin = new SusiePluginEntry
+            var badLoaderPlugin = new SusiePluginEntry
             {
-                Path = pluginPath,
+                Path = badPluginPath,
                 Architecture = architecture,
                 IsEnabled = true,
+                Priority = 0,
+                IsPresent = true
+            };
+            var loaderPlugin = new SusiePluginEntry
+            {
+                Path = secondPluginPath,
+                Architecture = architecture,
+                IsEnabled = true,
+                Priority = 1,
                 IsPresent = true
             };
             await using var loader = new SusieImageLoaderService(
                 requestedArchitecture => requestedArchitecture == architecture
                     ? bridgePath
                     : throw new NotSupportedException(),
-                new[] { loaderPlugin },
+                new[] { badLoaderPlugin, loaderPlugin },
                 startupTimeout: TimeSpan.FromSeconds(10),
                 requestTimeout: TimeSpan.FromSeconds(10));
             await loader.InitializeAsync();
-            Equal("", loaderPlugin.LastError);
+            Equal(2, loader.Plugins.Count);
+            Equal(false, string.IsNullOrWhiteSpace(loader.Plugins[0].LastError));
+            Equal("", loader.Plugins[1].LastError);
             Equal(true, loader.SupportsExtension(".tst"));
             Equal(true, loader.SupportsExtension("tst"));
             Equal(false, loader.SupportsExtension("jpg"));
@@ -1227,6 +1240,22 @@ internal static class Program
                 SusieLoaderMode.StandardOnly);
             Equal(1, standardImage.PixelWidth);
             Equal(1, standardImage.PixelHeight);
+
+            BitmapSource susieFirstImage = await loader.LoadImageAsync(
+                supportedFile,
+                _ => Task.FromResult(BitmapSource.Create(
+                    1, 1, 96, 96, PixelFormats.Bgra32, null, new byte[4], 4)),
+                SusieLoaderMode.SusieFirst);
+            Equal(2, susieFirstImage.PixelWidth);
+            Equal(2, susieFirstImage.PixelHeight);
+
+            BitmapSource susieFirstFallbackImage = await loader.LoadImageAsync(
+                unsupportedFile,
+                _ => Task.FromResult(BitmapSource.Create(
+                    1, 1, 96, 96, PixelFormats.Bgra32, null, new byte[4], 4)),
+                SusieLoaderMode.SusieFirst);
+            Equal(1, susieFirstFallbackImage.PixelWidth);
+            Equal(1, susieFirstFallbackImage.PixelHeight);
         }
         finally
         {
