@@ -25,8 +25,10 @@ internal static class Program
                 return await RunIsSupportedClientAsync(args[1], args[2], args[3]);
             if (args.Length == 4 && args[0] == "--pipe-get-picture-info-client")
                 return await RunGetPictureInfoClientAsync(args[1], args[2], args[3]);
+            if (args.Length == 4 && args[0] == "--pipe-get-picture-client")
+                return await RunGetPictureClientAsync(args[1], args[2], args[3]);
 
-            Console.Error.WriteLine("使用方法: --probe | --pipe-server <name> | --pipe-client <name> | --worker-server <name> | --pipe-plugin-info-client <name> <pluginPath> | --pipe-is-supported-client <name> <pluginPath> <filePath> | --pipe-get-picture-info-client <name> <pluginPath> <filePath>");
+            Console.Error.WriteLine("使用方法: --probe | --pipe-server <name> | --pipe-client <name> | --worker-server <name> | --pipe-plugin-info-client <name> <pluginPath> | --pipe-is-supported-client <name> <pluginPath> <filePath> | --pipe-get-picture-info-client <name> <pluginPath> <filePath> | --pipe-get-picture-client <name> <pluginPath> <filePath>");
             return 2;
         }
         catch (Exception ex)
@@ -74,6 +76,7 @@ internal static class Program
             }
 
             SusieBridgeResponse response;
+            SusiePicturePayload? picturePayload = null;
             if (request.Operation == SusieBridgeOperations.Ping)
             {
                 response = new SusieBridgeResponse { RequestId = request.RequestId, Success = true };
@@ -152,6 +155,30 @@ internal static class Program
                     };
                 }
             }
+            else if (request.Operation == SusieBridgeOperations.GetPicture)
+            {
+                try
+                {
+                    picturePayload = pluginSession.GetPicture(
+                        request.PluginPath, request.FilePath!, request.InputOffset ?? 0,
+                        request.InputLength, request.InputIsMemory);
+                    response = new SusieBridgeResponse
+                    {
+                        RequestId = request.RequestId, Success = true,
+                        PayloadLength = (long)picturePayload.InfoBlock.Length + picturePayload.Bits.Length,
+                        PictureInfoBlockLength = picturePayload.InfoBlock.Length,
+                        PictureBitsLength = picturePayload.Bits.Length
+                    };
+                }
+                catch (Exception ex)
+                {
+                    response = new SusieBridgeResponse
+                    {
+                        RequestId = request.RequestId, Success = false,
+                        ErrorCode = GetPluginErrorCode(ex), ErrorMessage = ex.Message
+                    };
+                }
+            }
             else
             {
                 response = new SusieBridgeResponse
@@ -164,6 +191,8 @@ internal static class Program
             }
 
             await SusieBridgeProtocol.WriteResponseAsync(pipe, response);
+            if (picturePayload is not null)
+                await SusieBridgeProtocol.WritePicturePayloadAsync(pipe, picturePayload);
         }
         return 0;
     }
@@ -242,6 +271,27 @@ internal static class Program
         return 0;
     }
 
+    private static async Task<int> RunGetPictureClientAsync(string pipeName, string pluginPath, string filePath)
+    {
+        await using var pipe = new NamedPipeClientStream(".", pipeName, PipeDirection.InOut, PipeOptions.Asynchronous);
+        await pipe.ConnectAsync(5000);
+        var request = new SusieBridgeRequest
+        {
+            Operation = SusieBridgeOperations.GetPicture,
+            PluginPath = Path.GetFullPath(pluginPath),
+            FilePath = Path.GetFullPath(filePath)
+        };
+        await SusieBridgeProtocol.WriteRequestAsync(pipe, request);
+        SusieBridgeResponse response = await SusieBridgeProtocol.ReadResponseAsync(pipe);
+        if (response.RequestId != request.RequestId)
+            throw new InvalidDataException("GetPictureの応答IDが一致しません。");
+        if (!response.Success)
+            throw new InvalidOperationException($"{response.ErrorCode}: {response.ErrorMessage}");
+        SusiePicturePayload payload = await SusieBridgeProtocol.ReadPicturePayloadAsync(pipe, response);
+        Console.WriteLine($"InfoBytes={payload.InfoBlock.Length};BitsBytes={payload.Bits.Length};InfoHex={Convert.ToHexString(payload.InfoBlock)};BitsHex={Convert.ToHexString(payload.Bits)}");
+        return 0;
+    }
+
     private static async Task<int> RunClientAsync(string pipeName)
     {
         await using var pipe = new NamedPipeClientStream(
@@ -269,8 +319,24 @@ internal sealed class SusiePluginSession : IDisposable
     private delegate int IsSupportedUnicode(IntPtr windowHandle, IntPtr fileName, IntPtr data);
     private delegate int GetPictureInfoAnsi(IntPtr buffer, IntPtr lengthOrOffset, uint flags, IntPtr pictureInfo);
     private delegate int GetPictureInfoUnicode(IntPtr buffer, IntPtr lengthOrOffset, uint flags, IntPtr pictureInfo);
-    [System.Runtime.InteropServices.DllImport("kernel32.dll", SetLastError = true)]
+    [UnmanagedFunctionPointer(CallingConvention.StdCall)]
+    private delegate int SusieProgressCallback(int numerator, int denominator, IntPtr userData);
+    [UnmanagedFunctionPointer(CallingConvention.StdCall)]
+    private delegate int GetPictureAnsi(IntPtr buffer, IntPtr lengthOrOffset, uint flags,
+        IntPtr pictureInfoHandle, IntPtr pictureBitsHandle, SusieProgressCallback progress, IntPtr userData);
+    [UnmanagedFunctionPointer(CallingConvention.StdCall)]
+    private delegate int GetPictureUnicode(IntPtr buffer, IntPtr lengthOrOffset, uint flags,
+        IntPtr pictureInfoHandle, IntPtr pictureBitsHandle, SusieProgressCallback progress, IntPtr userData);
+    private static readonly SusieProgressCallback ProgressCallback = static (_, _, _) => 0;
+    [DllImport("kernel32.dll", SetLastError = true)]
     private static extern IntPtr LocalFree(IntPtr memory);
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern UIntPtr LocalSize(IntPtr memory);
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern IntPtr LocalLock(IntPtr memory);
+    [DllImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool LocalUnlock(IntPtr memory);
 
     private IntPtr _module;
     private string? _loadedPath;
@@ -365,6 +431,123 @@ internal sealed class SusiePluginSession : IDisposable
         }
 
         throw new MissingMethodException("必須API IsSupported / IsSupportedW がエクスポートされていません。");
+    }
+
+    public SusiePicturePayload GetPicture(
+        string pluginPath, string filePath, long inputOffset, long? inputLength, bool inputIsMemory)
+    {
+        SusiePluginMetadata metadata = GetPluginInfo(pluginPath);
+        if (metadata.ApiType != "00IN")
+            throw new InvalidOperationException("GetPictureは画像IF（00IN）プラグイン専用です。");
+        if (inputIsMemory || inputLength.HasValue)
+            throw new NotSupportedException("GetPictureのメモリ入力は未対応です。ディスクファイル入力のみ利用できます。");
+        if (inputOffset < 0 || (IntPtr.Size == 4 && inputOffset > int.MaxValue))
+            throw new ArgumentOutOfRangeException(nameof(inputOffset), "入力オフセットがこのブリッジの範囲を超えています。");
+
+        string fullPath = Path.GetFullPath(filePath);
+        if (!File.Exists(fullPath))
+            throw new FileNotFoundException("画像展開対象ファイルが見つかりません。", fullPath);
+
+        IntPtr infoHandle = IntPtr.Zero;
+        IntPtr bitsHandle = IntPtr.Zero;
+        IntPtr infoSlot = Marshal.AllocHGlobal(IntPtr.Size);
+        IntPtr bitsSlot = Marshal.AllocHGlobal(IntPtr.Size);
+        try
+        {
+            Marshal.WriteIntPtr(infoSlot, IntPtr.Zero);
+            Marshal.WriteIntPtr(bitsSlot, IntPtr.Zero);
+            int result;
+            if (TryGetExport("GetPictureW", 28, out IntPtr unicodeAddress))
+            {
+                IntPtr path = Marshal.StringToHGlobalUni(fullPath);
+                try
+                {
+                    var function = Marshal.GetDelegateForFunctionPointer<GetPictureUnicode>(unicodeAddress);
+                    result = function(path, new IntPtr(inputOffset), 0,
+                        infoSlot, bitsSlot, ProgressCallback, IntPtr.Zero);
+                }
+                finally { Marshal.FreeHGlobal(path); }
+            }
+            else if (TryGetExport("GetPicture", 28, out IntPtr ansiAddress))
+            {
+                IntPtr path = Marshal.StringToHGlobalAnsi(fullPath);
+                try
+                {
+                    var function = Marshal.GetDelegateForFunctionPointer<GetPictureAnsi>(ansiAddress);
+                    result = function(path, new IntPtr(inputOffset), 0,
+                        infoSlot, bitsSlot, ProgressCallback, IntPtr.Zero);
+                }
+                finally { Marshal.FreeHGlobal(path); }
+            }
+            else throw new MissingMethodException("必須API GetPicture / GetPictureW がエクスポートされていません。");
+
+            infoHandle = Marshal.ReadIntPtr(infoSlot);
+            bitsHandle = Marshal.ReadIntPtr(bitsSlot);
+            if (result != 0)
+                throw new InvalidOperationException($"Susie GetPictureがエラーコード {result} を返しました。");
+            if (infoHandle == IntPtr.Zero || bitsHandle == IntPtr.Zero)
+                throw new InvalidDataException("Susie GetPictureが必要なメモリハンドルを返しませんでした。");
+            if (infoHandle == bitsHandle)
+                throw new InvalidDataException("Susie GetPictureが同一のメモリハンドルを2つ返しました。");
+
+            byte[] info = CopyLocalMemory(infoHandle, "BITMAPINFO");
+            byte[] bits = CopyLocalMemory(bitsHandle, "ビットマップ本体");
+            ValidateDib(info, bits);
+            return new SusiePicturePayload(info, bits);
+        }
+        finally
+        {
+            Marshal.FreeHGlobal(infoSlot);
+            Marshal.FreeHGlobal(bitsSlot);
+            if (infoHandle != IntPtr.Zero) LocalFree(infoHandle);
+            if (bitsHandle != IntPtr.Zero && bitsHandle != infoHandle) LocalFree(bitsHandle);
+        }
+    }
+
+    private static byte[] CopyLocalMemory(IntPtr handle, string label)
+    {
+        ulong size = LocalSize(handle).ToUInt64();
+        if (size == 0 || size > (ulong)SusieBridgeProtocol.MaximumPicturePayloadBytes)
+            throw new InvalidDataException($"Susieが返した{label}のメモリサイズが不正です: {size}");
+        IntPtr pointer = LocalLock(handle);
+        if (pointer == IntPtr.Zero)
+            throw new InvalidDataException($"Susieが返した{label}をLocalLockできません。");
+        try
+        {
+            byte[] bytes = new byte[checked((int)size)];
+            Marshal.Copy(pointer, bytes, 0, bytes.Length);
+            return bytes;
+        }
+        finally { LocalUnlock(handle); }
+    }
+
+    private static void ValidateDib(byte[] info, byte[] bits)
+    {
+        if (info.Length < 40)
+            throw new InvalidDataException("SusieのBITMAPINFOがBITMAPINFOHEADERの最小サイズ未満です。");
+        uint headerSize = BitConverter.ToUInt32(info, 0);
+        int width = BitConverter.ToInt32(info, 4);
+        int height = BitConverter.ToInt32(info, 8);
+        ushort planes = BitConverter.ToUInt16(info, 12);
+        ushort bitCount = BitConverter.ToUInt16(info, 14);
+        uint compression = BitConverter.ToUInt32(info, 16);
+        uint imageSize = BitConverter.ToUInt32(info, 20);
+        if (headerSize < 40 || headerSize > info.Length)
+            throw new InvalidDataException("BITMAPINFOHEADERのbiSizeが不正です。");
+        if (width <= 0 || height == 0 || height == int.MinValue || planes != 1)
+            throw new InvalidDataException("DIBの幅・高さ・プレーン数が不正です。");
+        if (bitCount is not (1 or 4 or 8 or 16 or 24 or 32 or 48 or 64))
+            throw new InvalidDataException($"未対応のDIB色深度です: {bitCount}");
+        if (bits.Length == 0 || imageSize > bits.Length)
+            throw new InvalidDataException("DIBの画素データサイズが不正です。");
+        if (compression is 0 or 3 or 6)
+        {
+            ulong rowBits = checked((ulong)width * bitCount);
+            ulong stride = checked(((rowBits + 31) / 32) * 4);
+            ulong required = checked(stride * (ulong)Math.Abs((long)height));
+            if (required > (ulong)bits.Length)
+                throw new InvalidDataException("DIBの画素データが幅・高さに対して不足しています。");
+        }
     }
 
     public SusiePictureInfoResult GetPictureInfo(

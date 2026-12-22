@@ -145,3 +145,29 @@ jobs:
               if (-not $server.WaitForExit(1000)) { Stop-Process -Id $server.Id -Force -ErrorAction SilentlyContinue }
             }
           }
+
+
+      - name: Susie GetPicture x86/x64 DIB取得・メモリ所有権・IPC転送テスト
+        shell: pwsh
+        run: |
+          $testFile = Join-Path $env:RUNNER_TEMP "susie-picture.tst"
+          Set-Content -Path $testFile -Value "test" -NoNewline
+          foreach ($arch in @("x86", "x64")) {
+            $bridge = (Resolve-Path "artifacts/bridge-$arch/SusieBridge.exe").Path
+            $plugin = (Resolve-Path "artifacts/susie-test-if-$arch.dll").Path
+            $pipe = "MangaMeeyaNext-$([guid]::NewGuid().ToString('N'))"
+            $server = Start-Process -FilePath $bridge -ArgumentList @("--worker-server", $pipe) -PassThru -NoNewWindow
+            try {
+              $result = & $bridge --pipe-get-picture-client $pipe $plugin $testFile
+              if ($LASTEXITCODE -ne 0) { throw "$arch GetPicture 呼び出しに失敗しました: $result" }
+              $joined = $result -join ""
+              if (-not $joined.Contains("InfoBytes=40;BitsBytes=16;")) { throw "$arch DIBブロック長が不正です: $joined" }
+              if (-not $joined.Contains("BitsHex=01020304050600000708090A0B0C0000")) { throw "$arch 画素データが一致しません: $joined" }
+              if (-not $joined.Contains("InfoHex=280000000200000002000000010018000000000010000000C40E0000C40E00000000000000000000")) {
+                throw "$arch BITMAPINFOHEADERが一致しません: $joined"
+              }
+            }
+            finally {
+              if (-not $server.WaitForExit(1000)) { Stop-Process -Id $server.Id -Force -ErrorAction SilentlyContinue }
+            }
+          }

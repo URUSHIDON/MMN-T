@@ -1154,3 +1154,22 @@ GitHub ActionsのWindowsランナーで.NET 10 Windows Desktopターゲットを
 - GitHub Actions run 50969460143でReleaseビルド、自動テスト、x86/x64ブリッジ発行、x86/x64ネイティブテストDLLのビルド、既存APIテスト、GetPictureInfo構造体ABIテストがすべて成功。
 - テスト用DLLはx86/x64それぞれのブリッジからロードし、left=1、top=2、width=640、height=480、x/y density=96、colorDepth=24を取得できることを確認。
 - これはテスト用DLLに対するCI検証であり、市販プラグインや実画像での互換性を保証するものではない。
+
+
+## 23. Susie GetPicture（初期実装）
+
+### 23.1 対応範囲
+- 画像IF（00IN）の必須API GetPictureを呼び出す。GetPictureWがあれば優先し、なければANSI版GetPictureを使用する。
+- 現段階はディスクファイル入力（flag=0）のみ。読み込み開始オフセット（MacBinary等）をLONG_PTRで渡す。メモリ入力・書庫エントリのメモリ入力は未対応。
+- 進捗コールバックはstdcallのダミー関数を渡し、常に0（継続）を返す。キャンセル連携は後続工程。
+- 出力HLOCAL*の2つのハンドル（BITMAPINFOブロックと画素データ）を受け取り、LocalSize/LocalLockでサイズ確認とコピーを行う。ハンドルそのものはIPCへ渡さない。
+- コピー後、LocalUnlock/LocalFreeをBridge側で実行する。API失敗時や片方だけ返された場合も、返却済みハンドルを可能な限り解放する。
+- DIBはBITMAPINFOHEADERの最小長、biSize、幅、高さ、planes、bitCount、biSizeImageと画素バッファの整合性を検証する。検証失敗時は画像データを返さない。
+- 画像ペイロードは制御JSONと分離し、応答JSONの直後にBITMAPINFOブロック、画素データの順でバイナリ転送する。各ブロック長と合計長を制御応答に含める。
+- 画像ペイロード合計上限は512MiB。上限超過、長さ不整合、途中切断はエラーとする。
+- 実画像の最終寸法・色深度はGetPictureから得られるDIBを基準とし、GetPictureInfoの情報は参考値に留める。
+
+### 23.2 未対応・制約
+- 画像ペイロードをWPF BitmapSourceへ変換する処理、MainWindow/ImageCacheServiceへの統合は未実装。
+- メモリ入力、書庫エントリの直接入力、進捗UI・キャンセル、ANSI専用DLLでの日本語パス互換性、実プラグインでの多様なDIB（パレット/ビットフィールド/圧縮形式等）の互換性確認は後続工程。
+- 現時点のDIB検証は安全な受け渡しのための基本検証であり、全DIB形式をデコードできることを意味しない。

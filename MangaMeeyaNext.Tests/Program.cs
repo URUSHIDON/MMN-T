@@ -109,6 +109,40 @@ internal static class Program
             Equal(true, rejected);
         });
 
+        await RunAsync("GetPicture画像ペイロードの2ブロック転送", async () =>
+        {
+            var expected = new SusiePicturePayload(new byte[] { 1, 2, 3, 4 }, new byte[] { 5, 6, 7 });
+            var response = new SusieBridgeResponse
+            {
+                RequestId = "picture-payload-test", Success = true, PayloadLength = 7,
+                PictureInfoBlockLength = 4, PictureBitsLength = 3
+            };
+            using var stream = new MemoryStream();
+            await SusieBridgeProtocol.WriteResponseAsync(stream, response);
+            await SusieBridgeProtocol.WritePicturePayloadAsync(stream, expected);
+            stream.Position = 0;
+            SusieBridgeResponse receivedResponse = await SusieBridgeProtocol.ReadResponseAsync(stream);
+            SusiePicturePayload received = await SusieBridgeProtocol.ReadPicturePayloadAsync(stream, receivedResponse);
+            Equal(Convert.ToHexString(expected.InfoBlock), Convert.ToHexString(received.InfoBlock));
+            Equal(Convert.ToHexString(expected.Bits), Convert.ToHexString(received.Bits));
+        });
+
+        await RunAsync("GetPicture画像ペイロードの不正なブロック長を拒否", async () =>
+        {
+            bool rejected = false;
+            try
+            {
+                using var stream = new MemoryStream();
+                await SusieBridgeProtocol.WriteResponseAsync(stream, new SusieBridgeResponse
+                {
+                    RequestId = "bad-picture-length", Success = true, PayloadLength = 8,
+                    PictureInfoBlockLength = 4, PictureBitsLength = 3
+                });
+            }
+            catch (InvalidDataException) { rejected = true; }
+            Equal(true, rejected);
+        });
+
         await RunAsync("GetPictureInfo要求のファイル入力とオフセットを往復", async () =>
         {
             var request = new SusieBridgeRequest

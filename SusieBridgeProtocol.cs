@@ -41,6 +41,8 @@ public sealed class SusieBridgeResponse
     public string? ErrorMessage { get; init; }
     /// <summary>別経路で転送するデータのバイト数。現段階ではデータ本体の転送は未実装。</summary>
     public long PayloadLength { get; init; }
+    public int? PictureInfoBlockLength { get; init; }
+    public int? PictureBitsLength { get; init; }
     public string? PluginApiType { get; init; }
     public string? PluginName { get; init; }
     public string? DefaultExtension { get; init; }
@@ -64,6 +66,7 @@ public static class SusieBridgeProtocol
 {
     public const int CurrentVersion = 1;
     public const int MaximumControlMessageBytes = 1024 * 1024;
+    public const long MaximumPicturePayloadBytes = 512L * 1024 * 1024;
 
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
@@ -101,6 +104,46 @@ public static class SusieBridgeProtocol
         var response = await ReadFrameAsync<SusieBridgeResponse>(stream, cancellationToken).ConfigureAwait(false);
         ValidateResponse(response);
         return response;
+    }
+
+    public static async Task WritePicturePayloadAsync(
+        Stream stream, SusiePicturePayload payload, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(payload);
+        long total = (long)payload.InfoBlock.Length + payload.Bits.Length;
+        if (payload.InfoBlock.Length <= 0 || payload.Bits.Length <= 0 || total > MaximumPicturePayloadBytes)
+            throw new InvalidDataException("画像ペイロードのサイズが不正です。");
+        await stream.WriteAsync(payload.InfoBlock.AsMemory(), cancellationToken).ConfigureAwait(false);
+        await stream.WriteAsync(payload.Bits.AsMemory(), cancellationToken).ConfigureAwait(false);
+        await stream.FlushAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    public static async Task<SusiePicturePayload> ReadPicturePayloadAsync(
+        Stream stream, SusieBridgeResponse response, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(response);
+        ValidateResponse(response);
+        int infoLength = response.PictureInfoBlockLength
+            ?? throw new InvalidDataException("画像情報ブロック長がありません。");
+        int bitsLength = response.PictureBitsLength
+            ?? throw new InvalidDataException("画像ビットデータ長がありません。");
+        if (!response.Success || infoLength <= 0 || bitsLength <= 0 ||
+            (long)infoLength + bitsLength != response.PayloadLength ||
+            response.PayloadLength > MaximumPicturePayloadBytes)
+            throw new InvalidDataException("画像ペイロード長が不正です。");
+
+        byte[] info = new byte[infoLength];
+        byte[] bits = new byte[bitsLength];
+        try
+        {
+            await stream.ReadExactlyAsync(info.AsMemory(), cancellationToken).ConfigureAwait(false);
+            await stream.ReadExactlyAsync(bits.AsMemory(), cancellationToken).ConfigureAwait(false);
+        }
+        catch (EndOfStreamException ex)
+        {
+            throw new InvalidDataException("画像ペイロードが途中で終了しました。", ex);
+        }
+        return new SusiePicturePayload(info, bits);
     }
 
     private static async Task WriteFrameAsync<T>(
@@ -202,8 +245,16 @@ public static class SusieBridgeProtocol
             throw new InvalidDataException($"未対応のプロトコルバージョンです: {response.ProtocolVersion}");
         if (string.IsNullOrWhiteSpace(response.RequestId) || response.RequestId.Length > 128)
             throw new InvalidDataException("応答IDが不正です。");
-        if (response.PayloadLength < 0)
-            throw new InvalidDataException("応答データ長が負数です。");
+        if (response.PayloadLength < 0 || response.PayloadLength > MaximumPicturePayloadBytes)
+            throw new InvalidDataException("応答データ長が許容範囲外です。");
+        bool hasPictureLengths = response.PictureInfoBlockLength.HasValue || response.PictureBitsLength.HasValue;
+        if (hasPictureLengths && (!response.PictureInfoBlockLength.HasValue ||
+            !response.PictureBitsLength.HasValue || response.PictureInfoBlockLength.Value <= 0 ||
+            response.PictureBitsLength.Value <= 0 ||
+            (long)response.PictureInfoBlockLength.Value + response.PictureBitsLength.Value != response.PayloadLength))
+            throw new InvalidDataException("画像ペイロードの各ブロック長が一致しません。");
+        if (!hasPictureLengths && response.PayloadLength != 0)
+            throw new InvalidDataException("画像ブロック長のない応答にペイロード長が指定されています。");
         if (!response.Success && string.IsNullOrWhiteSpace(response.ErrorCode))
             throw new InvalidDataException("失敗応答にはエラーコードが必要です。");
         if ((response.ErrorCode?.Length ?? 0) > 128 || (response.ErrorMessage?.Length ?? 0) > 4096)
@@ -226,3 +277,7 @@ public static class SusieBridgeProtocol
             throw new InvalidDataException("GetPictureInfoの必須結果項目が揃っていません。");
     }
 }
+
+
+/// <summary>Susie GetPictureが返すBITMAPINFOブロックと画素データ。どちらもBridge側でコピー済み。</summary>
+public sealed record SusiePicturePayload(byte[] InfoBlock, byte[] Bits);
