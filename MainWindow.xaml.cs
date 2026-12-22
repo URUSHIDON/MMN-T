@@ -341,6 +341,9 @@ namespace MangaMeeyaNext
 
             if (paths.Length == 0)
             {
+                if (ReferenceEquals(_prefetchCts, cts))
+                    _prefetchCts = null;
+                cts.Dispose();
                 CacheStatusText.Text =
                     $"先読み: {_imageCache.CachedCount}枚 / {FormatCacheBytes(_imageCache.CurrentBytes)}";
                 return;
