@@ -1200,7 +1200,8 @@ internal static class Program
                 startupTimeout: TimeSpan.FromSeconds(10),
                 requestTimeout: TimeSpan.FromSeconds(10));
             await loader.InitializeAsync();
-            Equal("", loaderPlugin.LastError);
+            Equal("", loader.Plugins.Single(item =>
+                string.Equals(item.Path, pluginPath, StringComparison.OrdinalIgnoreCase)).LastError);
             Equal(true, loader.SupportsExtension(".tst"));
             Equal(true, loader.SupportsExtension("tst"));
             Equal(false, loader.SupportsExtension("jpg"));
@@ -1227,6 +1228,69 @@ internal static class Program
                 SusieLoaderMode.StandardOnly);
             Equal(1, standardImage.PixelWidth);
             Equal(1, standardImage.PixelHeight);
+
+            BitmapSource susieFirstImage = await loader.LoadImageAsync(
+                supportedFile,
+                _ => Task.FromResult(BitmapSource.Create(
+                    1, 1, 96, 96, PixelFormats.Bgra32, null, new byte[4], 4)),
+                SusieLoaderMode.SusieFirst);
+            Equal(2, susieFirstImage.PixelWidth);
+            Equal(2, susieFirstImage.PixelHeight);
+
+            BitmapSource susieFirstFallbackImage = await loader.LoadImageAsync(
+                unsupportedFile,
+                _ => Task.FromResult(BitmapSource.Create(
+                    1, 1, 96, 96, PixelFormats.Bgra32, null, new byte[4], 4)),
+                SusieLoaderMode.SusieFirst);
+            Equal(1, susieFirstFallbackImage.PixelWidth);
+            Equal(1, susieFirstFallbackImage.PixelHeight);
+
+            // 初期化に失敗するDLLを優先順位先頭に置いても、後続の正常DLLで読み込みを継続する。
+            string badPluginPath = Path.Combine(tempDirectory, "bad-plugin" + Path.GetExtension(pluginPath));
+            string healthyPluginPath = Path.Combine(tempDirectory, "healthy-plugin" + Path.GetExtension(pluginPath));
+            File.Copy(pluginPath, badPluginPath);
+            File.Copy(pluginPath, healthyPluginPath);
+            var badPlugin = new SusiePluginEntry
+            {
+                Path = badPluginPath,
+                Architecture = architecture,
+                IsEnabled = true,
+                IsPresent = true,
+                Priority = 0
+            };
+            var healthyPlugin = new SusiePluginEntry
+            {
+                Path = healthyPluginPath,
+                Architecture = architecture,
+                IsEnabled = true,
+                IsPresent = true,
+                Priority = 1
+            };
+            await using (var failureIsolationLoader = new SusieImageLoaderService(
+                requestedArchitecture => requestedArchitecture == architecture
+                    ? bridgePath
+                    : throw new NotSupportedException(),
+                new[] { badPlugin, healthyPlugin },
+                startupTimeout: TimeSpan.FromSeconds(10),
+                requestTimeout: TimeSpan.FromSeconds(10)))
+            {
+                await failureIsolationLoader.InitializeAsync();
+                SusiePluginEntry failedRuntimePlugin = failureIsolationLoader.Plugins.Single(
+                    item => string.Equals(item.Path, badPluginPath, StringComparison.OrdinalIgnoreCase));
+                SusiePluginEntry healthyRuntimePlugin = failureIsolationLoader.Plugins.Single(
+                    item => string.Equals(item.Path, healthyPluginPath, StringComparison.OrdinalIgnoreCase));
+                Equal(false, string.IsNullOrWhiteSpace(failedRuntimePlugin.LastError));
+                Equal("", healthyRuntimePlugin.LastError);
+                Equal(true, healthyRuntimePlugin.IsEnabled);
+
+                BitmapSource continuedImage = await failureIsolationLoader.LoadImageAsync(
+                    supportedFile,
+                    _ => throw new InvalidOperationException("この試験では標準デコーダーを使用しません。"),
+                    SusieLoaderMode.SusieOnly);
+                Equal(2, continuedImage.PixelWidth);
+                Equal(2, continuedImage.PixelHeight);
+                Equal(true, continuedImage.IsFrozen);
+            }
         }
         finally
         {

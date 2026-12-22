@@ -10,6 +10,16 @@ extern "C" __declspec(dllexport) int __stdcall GetPluginInfoW(
         L"tst",
         L"CI Susie image plugin"
     };
+    // 初期化失敗の分離試験では、ファイル名にbad-pluginを含む複製DLLだけ失敗させる。
+    HMODULE module = nullptr;
+    wchar_t modulePath[MAX_PATH] = {};
+    if (GetModuleHandleExW(
+            GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+            reinterpret_cast<LPCWSTR>(&GetPluginInfoW), &module) &&
+        GetModuleFileNameW(module, modulePath, MAX_PATH) > 0 &&
+        wcsstr(modulePath, L"bad-plugin") != nullptr)
+        return -1;
+
     if (infoNumber < 0 || infoNumber >= 4 || buffer == nullptr || bufferLength <= 0)
         return -1;
     size_t length = wcslen(values[infoNumber]);
