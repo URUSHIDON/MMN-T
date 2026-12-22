@@ -117,7 +117,8 @@ internal static class Program
             Equal(true, CommandCatalog.PointerCommands.All(x => x.CanAssignToPointer && x.IsImplemented));
             Equal(true, CommandCatalog.ToolbarCommands.All(x => x.CanShowInToolbar && x.IsImplemented));
             Equal(true, CommandCatalog.All.All(x => CommandCatalog.Find(x.CommandId) == x));
-            Equal(10, CommandCatalog.All.Count);
+            Equal(11, CommandCatalog.All.Count);
+            Equal(true, CommandCatalog.Find("GoToPage") is { IsImplemented: true, CanAssignToKeyboard: true, CanAssignToPointer: true, CanShowInToolbar: true });
         });
 
         Run("キー設定の既定割り当ては共通コマンドカタログから生成", () =>
@@ -133,10 +134,11 @@ internal static class Program
         {
             var settings = new ToolbarSettings();
             settings.Normalize();
-            Equal(10, settings.Buttons.Count);
+            Equal(11, settings.Buttons.Count);
             Equal(true, settings.Buttons.All(x => CommandCatalog.Find(x.CommandId)?.CanShowInToolbar == true));
             Equal(true, settings.Buttons.Where(x => x.CommandId is "FirstPage" or "LastPage" or "FitHeight" or "OriginalSize")
                 .All(x => !x.IsVisible));
+            Equal(false, settings.Buttons.Single(x => x.CommandId == "GoToPage").IsVisible);
         });
 
         Run("ジェスチャー設定も共通コマンドカタログの全ポインター操作を利用", () =>

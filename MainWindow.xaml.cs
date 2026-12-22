@@ -733,7 +733,9 @@ namespace MangaMeeyaNext
             }
         }
 
-        private void GoToPageMenuItem_Click(object sender, RoutedEventArgs e)
+        private void GoToPageMenuItem_Click(object sender, RoutedEventArgs e) => GoToPage();
+
+        private void GoToPage()
         {
             if (_imageFiles.Count == 0) return;
             var dialog = new GoToPageWindow(_currentIndex + 1, _imageFiles.Count) { Owner = this };
@@ -979,6 +981,7 @@ namespace MangaMeeyaNext
                 case "NextPage": MovePage(1); break;
                 case "FirstPage": FirstPageMenuItem_Click(this, new RoutedEventArgs()); break;
                 case "LastPage": LastPageMenuItem_Click(this, new RoutedEventArgs()); break;
+                case "GoToPage": GoToPage(); break;
                 case "ZoomIn": ZoomBy(1.1); break;
                 case "ZoomOut": ZoomBy(1.0 / 1.1); break;
                 case "FitWindow": SetZoomMode(ZoomMode.FitWindow); break;
@@ -1157,7 +1160,8 @@ namespace MangaMeeyaNext
                     setting.CommandId is "ZoomIn" or "ZoomOut" or "FitWidth" or "FitHeight" or "FitWindow" or "OriginalSize";
                 bool isFirstOrLastPage =
                     setting.CommandId is "FirstPage" or "LastPage";
-                bool isImageCommand = isPageNavigation || isFirstOrLastPage;
+                bool isGoToPageCommand = setting.CommandId == "GoToPage";
+                bool isImageCommand = isPageNavigation || isFirstOrLastPage || isGoToPageCommand;
 
                 var button = new Button
                 {
@@ -1170,6 +1174,7 @@ namespace MangaMeeyaNext
                             "NextPage" => _currentIndex < _imageFiles.Count - 1,
                             "FirstPage" => _currentIndex > 0,
                             "LastPage" => _currentIndex < _imageFiles.Count - 1,
+                            "GoToPage" => _imageFiles.Count > 0,
                             _ => false
                         })),
                     Padding = new Thickness(6, 2, 6, 2),
