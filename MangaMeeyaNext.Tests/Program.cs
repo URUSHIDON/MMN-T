@@ -426,33 +426,51 @@ internal static class Program
         });
 
 
-        await RunAsync("書庫エントリから画像ヘッダー寸法を取得", async () =>
+        await RunAsync("シーク不可ストリームから主要画像形式の寸法を取得", async () =>
         {
+            var fixtures = new (string Name, byte[] Bytes)[]
+            {
+                ("page.png", CreateTinyPngBytes()),
+                ("page.jpg", CreateTinyImageBytes(new JpegBitmapEncoder())),
+                ("page.gif", CreateTinyImageBytes(new GifBitmapEncoder())),
+                ("page.bmp", CreateTinyImageBytes(new BmpBitmapEncoder())),
+                ("page.tif", CreateTinyImageBytes(new TiffBitmapEncoder()))
+            };
             string path = Path.Combine(Path.GetTempPath(), $"mangameeya-archive-header-{Guid.NewGuid():N}.zip");
-            byte[] pngBytes = CreateTinyPngBytes();
             try
             {
                 using (var file = new FileStream(path, FileMode.CreateNew, FileAccess.ReadWrite))
                 using (var zip = new System.IO.Compression.ZipArchive(
                     file, System.IO.Compression.ZipArchiveMode.Create, leaveOpen: false))
                 {
-                    var entry = zip.CreateEntry("page.png");
-                    await using var stream = entry.Open();
-                    await stream.WriteAsync(pngBytes);
+                    foreach (var fixture in fixtures)
+                    {
+                        var entry = zip.CreateEntry(fixture.Name);
+                        await using var stream = entry.Open();
+                        await stream.WriteAsync(fixture.Bytes);
+                    }
                 }
 
                 using var collection = ArchiveImageCollection.Open(path);
-                using Stream imageStream = collection.OpenImageStream(collection.Images[0]);
-                Equal(true, imageStream.CanSeek);
-                var decoder = BitmapDecoder.Create(
-                    imageStream, BitmapCreateOptions.DelayCreation, BitmapCacheOption.None);
-                Equal(2, decoder.Frames[0].PixelWidth);
-                Equal(2, decoder.Frames[0].PixelHeight);
+                foreach (var fixture in fixtures)
+                {
+                    ArchiveImageEntry entry = collection.Images.Single(x => x.EntryPath == fixture.Name);
+                    using Stream imageStream = collection.OpenImageStream(entry);
+                    Equal(false, imageStream.CanSeek);
+                    ImageDimensions? dimensions = ImageHeaderReader.TryReadDimensions(imageStream);
+                    Equal(new ImageDimensions(2, 2), dimensions);
+                }
             }
             finally
             {
                 if (File.Exists(path)) File.Delete(path);
             }
+        });
+
+        Run("切り詰められた画像ヘッダーを安全に拒否", () =>
+        {
+            using var stream = new MemoryStream(new byte[] { 0xFF, 0xD8, 0xFF, 0xC0 });
+            Equal<ImageDimensions?>(null, ImageHeaderReader.TryReadDimensions(stream));
         });
 
         Console.WriteLine($"結果: 成功 {_passed} / 失敗 {_failed}");
@@ -461,11 +479,13 @@ internal static class Program
     }
 
 
-    private static byte[] CreateTinyPngBytes()
+    private static byte[] CreateTinyPngBytes() =>
+        CreateTinyImageBytes(new PngBitmapEncoder());
+
+    private static byte[] CreateTinyImageBytes(BitmapEncoder encoder)
     {
         var source = BitmapSource.Create(
             2, 2, 96, 96, PixelFormats.Bgra32, null, new byte[16], 8);
-        var encoder = new PngBitmapEncoder();
         encoder.Frames.Add(BitmapFrame.Create(source));
         using var stream = new MemoryStream();
         encoder.Save(stream);

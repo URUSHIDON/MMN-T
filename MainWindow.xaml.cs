@@ -558,16 +558,8 @@ namespace MangaMeeyaNext
 
                 using (stream)
                 {
-                    var decoder = BitmapDecoder.Create(
-                        stream, BitmapCreateOptions.DelayCreation, BitmapCacheOption.None);
-
-                    if (decoder.Frames.Count > 0)
-                    {
-                        BitmapFrame frame = decoder.Frames[0];
-                        int width = frame.PixelWidth;
-                        int height = frame.PixelHeight;
-                        isCombined = width > height;
-                    }
+                    ImageDimensions? dimensions = ImageHeaderReader.TryReadDimensions(stream);
+                    isCombined = dimensions is { } size && size.Width > size.Height;
                 }
 
 
