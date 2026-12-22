@@ -14,20 +14,6 @@ namespace MangaMeeyaNext
         private readonly Dictionary<string, string[]> _capturedKeys = new();
         private readonly Dictionary<string, int> _lastFocusedSlot = new();
 
-        private static readonly (string Id, string Name)[] Commands =
-        {
-            ("PreviousPage", "前のページ"),
-            ("NextPage", "次のページ"),
-            ("FirstPage", "最初のページ"),
-            ("LastPage", "最後のページ"),
-            ("ZoomIn", "拡大"),
-            ("ZoomOut", "縮小"),
-            ("FitWindow", "ウィンドウに合わせる"),
-            ("FitWidth", "幅に合わせる"),
-            ("FitHeight", "高さに合わせる"),
-            ("OriginalSize", "原寸表示")
-        };
-
         public KeyConfigSettings? ResultSettings { get; private set; }
 
         private sealed class ActionOption
@@ -37,19 +23,16 @@ namespace MangaMeeyaNext
         }
 
         private static readonly ActionOption[] ActionOptions =
-        {
-            new() { Id = "None", Name = "何もしない" },
-            new() { Id = "PreviousPage", Name = "前のページ" },
-            new() { Id = "NextPage", Name = "次のページ" },
-            new() { Id = "FirstPage", Name = "最初のページ" },
-            new() { Id = "LastPage", Name = "最後のページ" },
-            new() { Id = "ZoomIn", Name = "拡大" },
-            new() { Id = "ZoomOut", Name = "縮小" },
-            new() { Id = "FitWindow", Name = "ウィンドウに合わせる" },
-            new() { Id = "FitWidth", Name = "幅に合わせる" },
-            new() { Id = "FitHeight", Name = "高さに合わせる" },
-            new() { Id = "OriginalSize", Name = "原寸表示" }
-        };
+            new[]
+            {
+                new ActionOption { Id = "None", Name = "何もしない" }
+            }
+            .Concat(CommandCatalog.PointerCommands.Select(command => new ActionOption
+            {
+                Id = command.CommandId,
+                Name = command.DisplayName
+            }))
+            .ToArray();
 
         private static void ConfigureActionCombo(ComboBox combo, string selectedId)
         {
@@ -76,10 +59,10 @@ namespace MangaMeeyaNext
 
         private void BuildKeyboardBindingRows()
         {
-            foreach (var command in Commands)
+            foreach (var command in CommandCatalog.KeyboardCommands)
             {
                 string stored = _settings.KeyboardBindings
-                    .FirstOrDefault(x => x.CommandId == command.Id)?.Gestures ?? "";
+                    .FirstOrDefault(x => x.CommandId == command.CommandId)?.Gestures ?? "";
                 var values = stored.Split(';', StringSplitOptions.TrimEntries)
                     .Take(3).ToArray();
                 var slots = new string[3];
@@ -95,7 +78,7 @@ namespace MangaMeeyaNext
 
                 var label = new TextBlock
                 {
-                    Text = command.Name,
+                    Text = command.DisplayName,
                     VerticalAlignment = VerticalAlignment.Center,
                     Margin = new Thickness(0, 0, 8, 0)
                 };

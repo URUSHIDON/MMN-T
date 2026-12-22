@@ -12,26 +12,14 @@ namespace MangaMeeyaNext
         IconAndText
     }
 
-    public sealed record ToolbarCommandDefinition(
-        string CommandId,
-        string DisplayName,
-        string Icon);
-
     public static class ToolbarCommandCatalog
     {
-        public static IReadOnlyList<ToolbarCommandDefinition> All { get; } =
-            new List<ToolbarCommandDefinition>
-            {
-                new("PreviousPage", "前のページ", "◀"),
-                new("NextPage", "次のページ", "▶"),
-                new("ZoomIn", "拡大", "＋"),
-                new("ZoomOut", "縮小", "－"),
-                new("FitWidth", "幅に合わせる", "↔"),
-                new("FitWindow", "ウィンドウに合わせる", "□")
-            };
+        public static IReadOnlyList<CommandDefinition> All => CommandCatalog.ToolbarCommands;
 
-        public static ToolbarCommandDefinition? Find(string commandId) =>
-            All.FirstOrDefault(command => command.CommandId == commandId);
+        public static CommandDefinition? Find(string commandId) =>
+            CommandCatalog.Find(commandId) is { CanShowInToolbar: true, IsImplemented: true } command
+                ? command
+                : null;
     }
 
     public class ToolbarButtonSetting

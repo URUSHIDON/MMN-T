@@ -1,0 +1,57 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+
+namespace MangaMeeyaNext
+{
+    public sealed record CommandDefinition(
+        string CommandId,
+        string DisplayName,
+        string Category,
+        string Icon,
+        string DefaultKeyGestures,
+        bool CanAssignToKeyboard,
+        bool CanAssignToPointer,
+        bool CanShowInToolbar,
+        bool IsImplemented);
+
+    /// <summary>
+    /// アプリ全体で共有するコマンド定義。
+    /// キー設定・マウス設定・ジェスチャー・ツールバーは、この一覧を参照する。
+    /// </summary>
+    public static class CommandCatalog
+    {
+        private static readonly IReadOnlyList<CommandDefinition> Definitions =
+            Array.AsReadOnly(new[]
+            {
+                new CommandDefinition("PreviousPage", "前のページ", "ページ移動", "◀", "PageUp;Left", true, true, true, true),
+                new CommandDefinition("NextPage", "次のページ", "ページ移動", "▶", "PageDown;Right", true, true, true, true),
+                new CommandDefinition("FirstPage", "最初のページ", "ページ移動", "|◀", "Home", true, true, true, true),
+                new CommandDefinition("LastPage", "最後のページ", "ページ移動", "▶|", "End", true, true, true, true),
+                new CommandDefinition("ZoomIn", "拡大", "表示倍率", "＋", "Add;OemPlus;Shift+OemPlus", true, true, true, true),
+                new CommandDefinition("ZoomOut", "縮小", "表示倍率", "－", "Subtract;OemMinus", true, true, true, true),
+                new CommandDefinition("FitWindow", "ウィンドウに合わせる", "表示倍率", "□", "D0;NumPad0", true, true, true, true),
+                new CommandDefinition("FitWidth", "幅に合わせる", "表示倍率", "↔", "", true, true, true, true),
+                new CommandDefinition("FitHeight", "高さに合わせる", "表示倍率", "↕", "", true, true, true, true),
+                new CommandDefinition("OriginalSize", "原寸表示", "表示倍率", "1:1", "", true, true, true, true)
+            });
+
+        public static IReadOnlyList<CommandDefinition> All => Definitions;
+
+        public static IReadOnlyList<CommandDefinition> KeyboardCommands =>
+            Definitions.Where(x => x.CanAssignToKeyboard && x.IsImplemented).ToArray();
+
+        public static IReadOnlyList<CommandDefinition> PointerCommands =>
+            Definitions.Where(x => x.CanAssignToPointer && x.IsImplemented).ToArray();
+
+        public static IReadOnlyList<CommandDefinition> ToolbarCommands =>
+            Definitions.Where(x => x.CanShowInToolbar && x.IsImplemented).ToArray();
+
+        public static CommandDefinition? Find(string? commandId) =>
+            Definitions.FirstOrDefault(x =>
+                string.Equals(x.CommandId, commandId, StringComparison.Ordinal));
+
+        public static bool IsImplemented(string? commandId) =>
+            Find(commandId)?.IsImplemented == true;
+    }
+}

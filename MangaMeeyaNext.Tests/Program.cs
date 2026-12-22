@@ -110,6 +110,35 @@ internal static class Program
             Equal(true, rejected);
         });
 
+        Run("共通コマンドカタログはIDが一意で、割り当て先ごとの一覧が整合する", () =>
+        {
+            Equal(CommandCatalog.All.Count, CommandCatalog.All.Select(x => x.CommandId).Distinct(StringComparer.Ordinal).Count());
+            Equal(true, CommandCatalog.KeyboardCommands.All(x => x.CanAssignToKeyboard && x.IsImplemented));
+            Equal(true, CommandCatalog.PointerCommands.All(x => x.CanAssignToPointer && x.IsImplemented));
+            Equal(true, CommandCatalog.ToolbarCommands.All(x => x.CanShowInToolbar && x.IsImplemented));
+            Equal(true, CommandCatalog.All.All(x => CommandCatalog.Find(x.CommandId) == x));
+            Equal(10, CommandCatalog.All.Count);
+        });
+
+        Run("キー設定の既定割り当ては共通コマンドカタログから生成", () =>
+        {
+            var defaults = KeyConfigSettings.CreateDefaultBindings();
+            Equal(CommandCatalog.KeyboardCommands.Count, defaults.Count);
+            foreach (var command in CommandCatalog.KeyboardCommands)
+                Equal(command.DefaultKeyGestures,
+                    defaults.Single(x => x.CommandId == command.CommandId).Gestures);
+        });
+
+        Run("ツールバーは実装済み10コマンドを候補として保持できる", () =>
+        {
+            var settings = new ToolbarSettings();
+            settings.Normalize();
+            Equal(10, settings.Buttons.Count);
+            Equal(true, settings.Buttons.All(x => CommandCatalog.Find(x.CommandId)?.CanShowInToolbar == true));
+            Equal(true, settings.Buttons.Where(x => x.CommandId is "FirstPage" or "LastPage" or "FitHeight" or "OriginalSize")
+                .All(x => !x.IsVisible));
+        });
+
         Run("Susieプラグイン拡張子とアーキテクチャの分類", () =>
         {
             Equal(SusiePluginArchitecture.X86, PluginCatalogService.GetArchitecture("sample.spi"));

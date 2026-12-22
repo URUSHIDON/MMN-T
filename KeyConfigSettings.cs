@@ -27,19 +27,14 @@ namespace MangaMeeyaNext
             Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "MangaMeeyaNext");
         private static string ConfigFile => Path.Combine(ConfigDirectory, "keyconfig.json");
 
-        public static List<KeyBindingSetting> CreateDefaultBindings() => new()
-        {
-            new() { CommandId = "PreviousPage", Gestures = "PageUp;Left" },
-            new() { CommandId = "NextPage", Gestures = "PageDown;Right" },
-            new() { CommandId = "FirstPage", Gestures = "Home" },
-            new() { CommandId = "LastPage", Gestures = "End" },
-            new() { CommandId = "ZoomIn", Gestures = "Add;OemPlus;Shift+OemPlus" },
-            new() { CommandId = "ZoomOut", Gestures = "Subtract;OemMinus" },
-            new() { CommandId = "FitWindow", Gestures = "D0;NumPad0" },
-            new() { CommandId = "FitWidth", Gestures = "" },
-            new() { CommandId = "FitHeight", Gestures = "" },
-            new() { CommandId = "OriginalSize", Gestures = "" }
-        };
+        public static List<KeyBindingSetting> CreateDefaultBindings() =>
+            CommandCatalog.KeyboardCommands
+                .Select(command => new KeyBindingSetting
+                {
+                    CommandId = command.CommandId,
+                    Gestures = command.DefaultKeyGestures
+                })
+                .ToList();
 
         public static bool TryParseGesture(string text, out System.Windows.Input.KeyGesture? gesture)
         {
@@ -121,11 +116,11 @@ namespace MangaMeeyaNext
                 return new KeyBindingSetting { CommandId = d.CommandId, Gestures = existing?.Gestures ?? d.Gestures };
             }).ToList();
 
-            var allowed = new HashSet<string>(new[]
-            {
-                "None", "PreviousPage", "NextPage", "FirstPage", "LastPage",
-                "ZoomIn", "ZoomOut", "FitWindow", "FitWidth", "FitHeight", "OriginalSize"
-            });
+            var allowed = new HashSet<string>(
+                CommandCatalog.PointerCommands.Select(command => command.CommandId)
+                    .Append("None"),
+                StringComparer.Ordinal);
+
             if (!allowed.Contains(WheelUpAction)) WheelUpAction = "PreviousPage";
             if (!allowed.Contains(WheelDownAction)) WheelDownAction = "NextPage";
             if (!allowed.Contains(CtrlWheelUpAction)) CtrlWheelUpAction = "ZoomIn";

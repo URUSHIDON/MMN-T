@@ -1022,27 +1022,7 @@ namespace MangaMeeyaNext
                 return;
             }
 
-            switch (commandId)
-            {
-                case "PreviousPage":
-                    MovePage(-1);
-                    break;
-                case "NextPage":
-                    MovePage(1);
-                    break;
-                case "ZoomIn":
-                    ZoomBy(1.1);
-                    break;
-                case "ZoomOut":
-                    ZoomBy(1.0 / 1.1);
-                    break;
-                case "FitWidth":
-                    SetZoomMode(ZoomMode.FitWidth);
-                    break;
-                case "FitWindow":
-                    SetZoomMode(ZoomMode.FitWindow);
-                    break;
-            }
+            ExecuteCommand(commandId);
         }
 
         private void FullScreenMenuItem_Click(object sender, RoutedEventArgs e)
@@ -1174,16 +1154,24 @@ namespace MangaMeeyaNext
                 bool isPageNavigation =
                     setting.CommandId is "PreviousPage" or "NextPage";
                 bool isZoomCommand =
-                    setting.CommandId is "ZoomIn" or "ZoomOut" or "FitWidth" or "FitWindow";
+                    setting.CommandId is "ZoomIn" or "ZoomOut" or "FitWidth" or "FitHeight" or "FitWindow" or "OriginalSize";
+                bool isFirstOrLastPage =
+                    setting.CommandId is "FirstPage" or "LastPage";
+                bool isImageCommand = isPageNavigation || isFirstOrLastPage;
 
                 var button = new Button
                 {
                     Tag = setting.CommandId,
                     ToolTip = definition.DisplayName,
-                    IsEnabled = isZoomCommand || (isPageNavigation && _imageFiles.Count > 0 &&
-                        (setting.CommandId == "PreviousPage"
-                            ? _currentIndex > 0
-                            : _currentIndex < _imageFiles.Count - 1)),
+                    IsEnabled = isZoomCommand || (isImageCommand && _imageFiles.Count > 0 &&
+                        (setting.CommandId switch
+                        {
+                            "PreviousPage" => _currentIndex > 0,
+                            "NextPage" => _currentIndex < _imageFiles.Count - 1,
+                            "FirstPage" => _currentIndex > 0,
+                            "LastPage" => _currentIndex < _imageFiles.Count - 1,
+                            _ => false
+                        })),
                     Padding = new Thickness(6, 2, 6, 2),
                     Margin = new Thickness(1, 0, 1, 0),
                     MinWidth = 28
