@@ -20,7 +20,7 @@
 | フォルダ/作品管理 | FolderTree、BookList、BookRack、BookContents、Bookmark | プレイリスト/お気に入り/履歴/本棚/目次を記載 | 未実装 | 独立リストのデータモデル、しおり/マーカーの共有範囲を決定 |
 | 再生 | 再生/逆再生/停止コマンド、再生リスト形式（時刻/ページ/X/Y/テキスト） | スライドショー・再生シーケンスを検討 | 未実装 | 一定間隔再生と旧テキスト互換を分けて設計 |
 | 画像処理 | AvisynthPluginに20プロファイル例。定義ファイルには回転/反転/補正角、クロップ/自動クリップ、リサイズ方式、複数枚表示、テキスト/ページ番号重畳、トーンカーブ、減色等 | 内蔵処理・拡張APIを検討 | 未実装 | まず回転/反転/色調/クリップ等の内蔵機能を優先。旧Avisynth完全互換は別判断。4枚表示やテキスト重畳も見落とさない |
-| ローダー | jpg/png/gif/jp2/pdf DLL、arc.dll。Susie設定 | ZIP/RARとSusieを優先 | WPF主要ラスター＋ZIP/RAR。Susieは管理/プロトコル基盤のみ | JP2/PDF/LZH/入れ子書庫等は未対応または未検証。形式ごとに採否判断 |
+| ローダー | jpg/png/gif/jp2/pdf DLL、arc.dll。Susie設定 | ZIP/RARとSusieを優先 | WPF主要ラスター＋ZIP/RAR。Susieは管理UIに加え、x86/x64 Bridge・IF API呼び出し・GetPicture DIB転送まで実装。MainWindow/Cache統合は未完了 | JP2/PDF/LZH/入れ子書庫等は未対応または未検証。Susie実プラグイン互換性とアプリ統合は引き続き検証 |
 | ファイル操作 | 保存、印刷、コピー/貼付、切取/削除、Undo/Redo、白紙挿入、クイックセーブ | 安全な編集・保存を検討 | 未実装 | 元ファイル非破壊を原則に、外部編集情報方式を設計 |
 | 外部連携 | `Http`設定、URL、外部プログラム、起動引数、タスクトレイ | コマンドライン/外部プログラム等を検討 | 未実装 | HTTP/URLの具体的用途は資料だけで断定せず、個別調査 |
 | 印刷/複数窓/テキスト | Print、ViewWindow、Text設定 | 仕様に一部のみ記載 | 未実装 | 利用価値と保守コストを確認して採否決定 |
@@ -95,3 +95,8 @@ Next現行値との差：
 - `MangaMeeya v7.4b/再生リスト説明.txt`
 - `MangaMeeya v7.4b/スクリプト説明.txt`
 - `MangaMeeya v7.4b/AvisynthPlugin/定義ファイル説明.txt`
+
+
+## 7. 2026-12-22 実装整合性監査の補足
+
+Susieの実装状態は段階を分けて扱う。x86/x64ブリッジ、名前付きパイプ、IF API（GetPluginInfo/IsSupported/GetPictureInfo/GetPicture）、GetPictureのDIBペイロード転送はCI用ネイティブDLLで確認済み。一方、SusieBridgeProcessManagerの実要求結合テスト、MainWindow/ImageCacheServiceへのローダー統合、実プラグイン互換性は未完了。ブリッジ部品の実装を、アプリから利用可能なSusieローダー完成と混同しない。
