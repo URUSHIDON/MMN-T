@@ -474,7 +474,7 @@ internal sealed class SusiePluginSession : IDisposable
                 {
                     var function = Marshal.GetDelegateForFunctionPointer<GetPictureAnsi>(ansiAddress);
                     result = function(path, new IntPtr(inputOffset), 0,
-                        infoSlot, bitsSlot, ProgressCallback, IntPtr.Zero);
+                        outputSlots, IntPtr.Add(outputSlots, IntPtr.Size), ProgressCallback, IntPtr.Zero);
                 }
                 finally { Marshal.FreeHGlobal(path); }
             }
