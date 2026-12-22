@@ -21,8 +21,10 @@ internal static class Program
                 return await RunWorkerServerAsync(args[1]);
             if (args.Length == 3 && args[0] == "--pipe-plugin-info-client")
                 return await RunPluginInfoClientAsync(args[1], args[2]);
+            if (args.Length == 4 && args[0] == "--pipe-is-supported-client")
+                return await RunIsSupportedClientAsync(args[1], args[2], args[3]);
 
-            Console.Error.WriteLine("使用方法: --probe | --pipe-server <name> | --pipe-client <name> | --worker-server <name> | --pipe-plugin-info-client <name> <pluginPath>");
+            Console.Error.WriteLine("使用方法: --probe | --pipe-server <name> | --pipe-client <name> | --worker-server <name> | --pipe-plugin-info-client <name> <pluginPath> | --pipe-is-supported-client <name> <pluginPath> <filePath>");
             return 2;
         }
         catch (Exception ex)
@@ -97,6 +99,29 @@ internal static class Program
                     };
                 }
             }
+            else if (request.Operation == SusieBridgeOperations.IsSupported)
+            {
+                try
+                {
+                    bool supported = pluginSession.IsSupported(request.PluginPath, request.FilePath!);
+                    response = new SusieBridgeResponse
+                    {
+                        RequestId = request.RequestId,
+                        Success = true,
+                        FileSupported = supported
+                    };
+                }
+                catch (Exception ex)
+                {
+                    response = new SusieBridgeResponse
+                    {
+                        RequestId = request.RequestId,
+                        Success = false,
+                        ErrorCode = GetPluginErrorCode(ex),
+                        ErrorMessage = ex.Message
+                    };
+                }
+            }
             else
             {
                 response = new SusieBridgeResponse
@@ -142,6 +167,27 @@ internal static class Program
         return 0;
     }
 
+    private static async Task<int> RunIsSupportedClientAsync(string pipeName, string pluginPath, string filePath)
+    {
+        await using var pipe = new NamedPipeClientStream(
+            ".", pipeName, PipeDirection.InOut, PipeOptions.Asynchronous);
+        await pipe.ConnectAsync(5000);
+        var request = new SusieBridgeRequest
+        {
+            Operation = SusieBridgeOperations.IsSupported,
+            PluginPath = Path.GetFullPath(pluginPath),
+            FilePath = Path.GetFullPath(filePath)
+        };
+        await SusieBridgeProtocol.WriteRequestAsync(pipe, request);
+        SusieBridgeResponse response = await SusieBridgeProtocol.ReadResponseAsync(pipe);
+        if (response.RequestId != request.RequestId)
+            throw new InvalidDataException("IsSupportedの応答IDが一致しません。");
+        if (!response.Success || !response.FileSupported.HasValue)
+            throw new InvalidOperationException($"{response.ErrorCode}: {response.ErrorMessage}");
+        Console.WriteLine($"Supported={response.FileSupported.Value}");
+        return 0;
+    }
+
     private static async Task<int> RunClientAsync(string pipeName)
     {
         await using var pipe = new NamedPipeClientStream(
@@ -165,6 +211,8 @@ internal sealed class SusiePluginSession : IDisposable
 {
     private delegate int GetPluginInfoAnsi(int infoNumber, IntPtr buffer, int bufferLength);
     private delegate int GetPluginInfoUnicode(int infoNumber, IntPtr buffer, int bufferLength);
+    private delegate int IsSupportedAnsi(IntPtr windowHandle, IntPtr fileName, IntPtr data);
+    private delegate int IsSupportedUnicode(IntPtr windowHandle, IntPtr fileName, IntPtr data);
 
     private IntPtr _module;
     private string? _loadedPath;
@@ -224,6 +272,41 @@ internal sealed class SusiePluginSession : IDisposable
             _loadedPath = null;
             throw;
         }
+    }
+
+    public bool IsSupported(string pluginPath, string filePath)
+    {
+        SusiePluginMetadata metadata = GetPluginInfo(pluginPath);
+        if (metadata.ApiType != "00IN")
+            throw new InvalidOperationException("IsSupportedは画像IF（00IN）プラグイン専用です。");
+
+        string fullPath = Path.GetFullPath(filePath);
+        if (!File.Exists(fullPath))
+            throw new FileNotFoundException("判定対象の画像ファイルが見つかりません。", fullPath);
+
+        if (TryGetExport("IsSupportedW", 12, out IntPtr unicodeAddress))
+        {
+            IntPtr nativePath = Marshal.StringToHGlobalUni(fullPath);
+            try
+            {
+                var function = Marshal.GetDelegateForFunctionPointer<IsSupportedUnicode>(unicodeAddress);
+                return function(IntPtr.Zero, nativePath, IntPtr.Zero) != 0;
+            }
+            finally { Marshal.FreeHGlobal(nativePath); }
+        }
+
+        if (TryGetExport("IsSupported", 12, out IntPtr ansiAddress))
+        {
+            IntPtr nativePath = Marshal.StringToHGlobalAnsi(fullPath);
+            try
+            {
+                var function = Marshal.GetDelegateForFunctionPointer<IsSupportedAnsi>(ansiAddress);
+                return function(IntPtr.Zero, nativePath, IntPtr.Zero) != 0;
+            }
+            finally { Marshal.FreeHGlobal(nativePath); }
+        }
+
+        throw new MissingMethodException("必須API IsSupported / IsSupportedW がエクスポートされていません。");
     }
 
     private bool TryGetExport(string name, int stackBytes, out IntPtr address)

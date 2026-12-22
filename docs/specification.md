@@ -1117,3 +1117,14 @@ GitHub ActionsのWindowsランナーで.NET 10 Windows Desktopターゲットを
 - メタデータ応答の各文字列に長さ上限を設ける。
 - CIではネイティブテスト用IF DLLをビルドし、x64ブリッジから実際にロードしてGetPluginInfoWの4項目を取得する。
 - 現段階で実装したのはDLLロードとプラグイン種別/基本情報取得まで。IsSupported、GetPictureInfo、GetPicture、画像データのIPC転送、ANSI専用プラグインの文字コード実地互換性は次工程。
+
+
+### Susie IsSupported 初回実装（2026-12-22）
+
+- Bridgeは要求されたプラグインDLLを自身のプロセス内でロードし、GetPluginInfoで画像IF（00IN）であることを確認してからIsSupportedを呼び出す。
+- 判定対象は既存ファイルのフルパス。現段階ではメモリ上のファイルデータ判定、書庫AXのIsSupported、相対パスの基準解決は扱わない。
+- IsSupportedWがあればUnicodeパスで優先使用し、未エクスポートの場合はIsSupportedへANSIパスでフォールバックする。x86のstdcall装飾名にも対応する。
+- ウィンドウハンドルと追加データポインターはNULLを渡す。Susie APIの戻り値0は非対応、0以外は対応として扱う。非対応は正常応答（Success=true, FileSupported=false）であり、API呼び出しエラーと区別する。
+- IsSupported / IsSupportedWの両方がない場合、対象ファイルが存在しない場合、画像IF以外の場合はエラー応答とする。
+- CIではネイティブテストDLLのIsSupportedWを実際に呼び、.tstを対応、.jpgを非対応と判定する。
+- 現段階でGetPictureInfo/GetPicture、メモリ入力、画像データIPC転送、メインアプリの画像ローダー統合は未実装。

@@ -167,3 +167,13 @@
 | E-33 | 非Susie DLL・必須API欠落 | 非Susie DLLまたはGetPluginInfoを持たないDLLを登録して情報取得する | 明確なエラー応答となり、メインアプリは終了しない | |
 | E-34 | bit数不一致 | x86ブリッジにx64 DLL、x64ブリッジにx86 DLLを指定する | ロード失敗が個別エラーとなり、ブリッジ/アプリの異常終了を防ぐ | |
 | E-35 | IF/AX種別判定 | 00INと00AMを返すテストDLLで情報取得する | 画像IFと書庫AXを正しく区別する | |
+
+
+### E. Susie IsSupported 実API判定
+
+| ID | テスト項目 | 手順・確認内容 | 期待結果 | 結果 |
+|---|---|---|---|---|
+| E-36 | 対応拡張子の判定 | CIテストIF DLLで.tstファイルをIsSupportedWへ渡す | 正常応答かつFileSupported=true | CI確認待ち |
+| E-37 | 非対応拡張子の判定 | 同じDLLで.jpgファイルを判定する | 正常応答かつFileSupported=false。エラー扱いにしない | CI確認待ち |
+| E-38 | IsSupported入力検証 | ファイルパスなし、存在しないファイル、00AMプラグインを指定する | API呼び出し前に明確なエラー応答となる | 自動テスト/実装確認 |
+| E-39 | ANSIフォールバック | IsSupportedWを持たずIsSupportedのみをエクスポートするテストDLLを用意する | ANSIパスで判定し、結果を取得できる | 今後の追加テスト |

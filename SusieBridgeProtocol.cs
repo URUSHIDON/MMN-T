@@ -45,6 +45,8 @@ public sealed class SusieBridgeResponse
     public string? PluginName { get; init; }
     public string? DefaultExtension { get; init; }
     public string? PluginFormatName { get; init; }
+    /// <summary>IsSupportedの判定結果。falseは正常な「非対応」を表す。</summary>
+    public bool? FileSupported { get; init; }
 }
 
 /// <summary>
@@ -175,6 +177,9 @@ public static class SusieBridgeProtocol
             throw new InvalidDataException("プラグインパスが指定されていません。");
         if ((request.PluginPath?.Length ?? 0) > 32768 || (request.FilePath?.Length ?? 0) > 32768)
             throw new InvalidDataException("パスが長すぎます。");
+        if (request.Operation == SusieBridgeOperations.IsSupported &&
+            string.IsNullOrWhiteSpace(request.FilePath))
+            throw new InvalidDataException("IsSupportedには判定対象ファイルのパスが必要です。");
         if (request.InputOffset < 0 || request.InputLength < 0)
             throw new InvalidDataException("入力オフセットまたはサイズが負数です。");
     }
@@ -196,5 +201,7 @@ public static class SusieBridgeProtocol
             (response.DefaultExtension?.Length ?? 0) > 256 ||
             (response.PluginFormatName?.Length ?? 0) > 4096)
             throw new InvalidDataException("プラグイン情報が長すぎます。");
+        if (response.FileSupported.HasValue && response.Success == false)
+            throw new InvalidDataException("失敗応答にIsSupportedの判定結果は設定できません。");
     }
 }

@@ -18,3 +18,12 @@ extern "C" __declspec(dllexport) int __stdcall GetPluginInfoW(
     memcpy(buffer, values[infoNumber], (length + 1) * sizeof(wchar_t));
     return static_cast<int>(length);
 }
+
+extern "C" __declspec(dllexport) int __stdcall IsSupportedW(
+    HWND, const wchar_t* fileName, void*)
+{
+    if (fileName == nullptr)
+        return 0;
+    const wchar_t* extension = wcsrchr(fileName, L'.');
+    return extension != nullptr && _wcsicmp(extension, L".tst") == 0 ? 1 : 0;
+}

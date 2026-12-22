@@ -73,6 +73,42 @@ internal static class Program
             Equal(response.PluginFormatName, received.PluginFormatName);
         });
 
+
+        await RunAsync("IsSupported応答は対応/非対応のfalseを含めて往復する", async () =>
+        {
+            foreach (bool supported in new[] { true, false })
+            {
+                var response = new SusieBridgeResponse
+                {
+                    RequestId = supported ? "supported" : "unsupported",
+                    Success = true,
+                    FileSupported = supported
+                };
+                using var stream = new MemoryStream();
+                await SusieBridgeProtocol.WriteResponseAsync(stream, response);
+                stream.Position = 0;
+                SusieBridgeResponse received = await SusieBridgeProtocol.ReadResponseAsync(stream);
+                Equal(supported, received.FileSupported);
+                Equal(true, received.Success);
+            }
+        });
+
+        await RunAsync("IsSupported要求は判定対象ファイルパス必須", async () =>
+        {
+            using var stream = new MemoryStream();
+            bool rejected = false;
+            try
+            {
+                await SusieBridgeProtocol.WriteRequestAsync(stream, new SusieBridgeRequest
+                {
+                    Operation = SusieBridgeOperations.IsSupported,
+                    PluginPath = @"C:\\Plugins\\if_sample.spi"
+                });
+            }
+            catch (InvalidDataException) { rejected = true; }
+            Equal(true, rejected);
+        });
+
         await RunAsync("Susieブリッジ応答の制御フレーム往復", async () =>
         {
             var response = new SusieBridgeResponse
