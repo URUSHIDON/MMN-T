@@ -1209,7 +1209,7 @@ GitHub ActionsのWindowsランナーで.NET 10 Windows Desktopターゲットを
 - 受信側は制御フレームを検証してからInputLength分だけを確保し、データを完全受信してから要求を処理する。途中切断は不正要求として拒否する。
 - メモリ入力はGetPictureInfo/GetPictureのみ許可し、ファイルパスなし、正のInputLength必須、InputOffsetは0または未指定とする。上限は512MiB。
 - この段階はBridge間の安全な転送路まで。SusieネイティブAPIへflag=1とメモリポインターを渡す処理、および書庫画像からの実利用は未実装。
-- 自動テストではGetPicture/GetPictureInfoの往復、InputLength不一致・欠落・上限超過・途中切断を検証する（CI実行待ち）。
+- 自動テストではGetPicture/GetPictureInfoの往復、InputLength不一致・欠落・上限超過・途中切断を検証する。GitHub Actions run `51007490509`でReleaseビルド、x86/x64 Bridge配置、ネイティブIF結合テストを含む全工程成功、自動テスト70件成功・0件失敗。
 
 ### 23.4 ペイロード上限の自動テスト（2026-12-22）
 - GitHub Actions run 50971318739で、512MiBを超える画像ペイロード長を制御応答として書き出す際に拒否する自動テストが成功。
