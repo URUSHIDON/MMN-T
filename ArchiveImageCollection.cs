@@ -100,7 +100,7 @@ public sealed class ArchiveImageCollection : IDisposable
 
     /// <summary>
     /// ヘッダー解析用に書庫エントリのストリームを開く。
-    /// 読み取り完了まで書庫アクセスゲートを保持し、呼び出し元がDisposeすると解放する。
+    /// 読み取り完了までヘッダー専用ゲートを保持し、呼び出し元がDisposeすると解放する。
     /// </summary>
     public Stream OpenImageStream(ArchiveImageEntry image)
     {
@@ -230,8 +230,14 @@ public sealed class ArchiveImageCollection : IDisposable
             {
                 if (_disposed) return;
                 _disposed = true;
-                _archive.Dispose();
-                _headerArchive.Dispose();
+                try
+                {
+                    _archive.Dispose();
+                }
+                finally
+                {
+                    _headerArchive.Dispose();
+                }
             }
             finally
             {
