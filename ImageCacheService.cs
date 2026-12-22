@@ -67,7 +67,7 @@ public sealed class ImageCacheService : IDisposable
         cancellationToken.ThrowIfCancellationRequested();
 
         if (_cache.TryGet(cacheKey, out BitmapSource? cached))
-            return cached;
+            return cached!;
 
         var lazy = _inflight.GetOrAdd(
             cacheKey,

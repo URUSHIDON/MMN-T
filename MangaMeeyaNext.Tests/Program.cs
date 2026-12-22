@@ -397,7 +397,7 @@ internal static class Program
         });
 
 
-        await RunAsync("書庫の同期ストリームを閉じると次の読み込みが進む", async () =>
+        await RunAsync("書庫ヘッダー用ストリームを閉じた後も次の読み込みが可能", async () =>
         {
             string path = Path.Combine(Path.GetTempPath(), $"mangameeya-archive-lease-{Guid.NewGuid():N}.zip");
             try

@@ -76,30 +76,13 @@ public sealed class ArchiveImageCollection : IDisposable
     }
 
     /// <summary>
-    /// 画像ヘッダーの確認など、短時間の同期読み取り用ストリームを開く。
-    /// Disposeまで書庫アクセスゲートを保持し、他のエントリ読み込みと競合させない。
+    /// 画像ヘッダー確認用のシーク可能ストリームを返す。
+    /// WPFの遅延デコーダーは非シーク可能な書庫ストリームで寸法を誤認するため、
+    /// 上限検証付きの非同期エントリ読み込みでメモリストリーム化する。
+    /// 呼び出し元は必ずDisposeすること。
     /// </summary>
-    public Stream OpenImageStream(ArchiveImageEntry image)
-    {
-        ArgumentNullException.ThrowIfNull(image);
-        ObjectDisposedException.ThrowIf(_disposed, this);
-        ValidateImageEntry(image);
-        IArchiveEntry entry = _imageEntries[image.Index];
-        ValidateReadableEntry(entry);
-
-        _archiveGate.Wait();
-        try
-        {
-            ObjectDisposedException.ThrowIf(_disposed, this);
-            Stream inner = entry.OpenEntryStream();
-            return new ArchiveEntryLeaseStream(inner, _archiveGate);
-        }
-        catch
-        {
-            _archiveGate.Release();
-            throw;
-        }
-    }
+    public Stream OpenImageStream(ArchiveImageEntry image) =>
+        OpenImageAsync(image).GetAwaiter().GetResult();
 
     private void ValidateImageEntry(ArchiveImageEntry image)
     {
@@ -218,49 +201,3 @@ public sealed record ArchiveImageEntry(
     long UncompressedSize,
     bool IsEncrypted,
     bool IsComplete);
-
-/// <summary>書庫の読み取りゲートをストリームの寿命中保持するラッパー。</summary>
-internal sealed class ArchiveEntryLeaseStream : Stream
-{
-    private readonly Stream _inner;
-    private SemaphoreSlim? _gate;
-
-    public ArchiveEntryLeaseStream(Stream inner, SemaphoreSlim gate)
-    {
-        _inner = inner;
-        _gate = gate;
-    }
-
-    public override bool CanRead => _inner.CanRead;
-    public override bool CanSeek => _inner.CanSeek;
-    public override bool CanWrite => false;
-    public override long Length => _inner.Length;
-    public override long Position { get => _inner.Position; set => _inner.Position = value; }
-    public override void Flush() => _inner.Flush();
-    public override int Read(byte[] buffer, int offset, int count) => _inner.Read(buffer, offset, count);
-    public override int Read(Span<byte> buffer) => _inner.Read(buffer);
-    public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default) =>
-        _inner.ReadAsync(buffer, cancellationToken);
-    public override Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken) =>
-        _inner.ReadAsync(buffer, offset, count, cancellationToken);
-    public override long Seek(long offset, SeekOrigin origin) => _inner.Seek(offset, origin);
-    public override void SetLength(long value) => throw new NotSupportedException();
-    public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
-
-    protected override void Dispose(bool disposing)
-    {
-        if (disposing)
-        {
-            try { _inner.Dispose(); }
-            finally { Interlocked.Exchange(ref _gate, null)?.Release(); }
-        }
-        base.Dispose(disposing);
-    }
-
-    public override async ValueTask DisposeAsync()
-    {
-        try { await _inner.DisposeAsync().ConfigureAwait(false); }
-        finally { Interlocked.Exchange(ref _gate, null)?.Release(); }
-        GC.SuppressFinalize(this);
-    }
-}
