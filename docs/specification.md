@@ -1173,3 +1173,9 @@ GitHub ActionsのWindowsランナーで.NET 10 Windows Desktopターゲットを
 - 画像ペイロードをWPF BitmapSourceへ変換する処理、MainWindow/ImageCacheServiceへの統合は未実装。
 - メモリ入力、書庫エントリの直接入力、進捗UI・キャンセル、ANSI専用DLLでの日本語パス互換性、実プラグインでの多様なDIB（パレット/ビットフィールド/圧縮形式等）の互換性確認は後続工程。
 - 現時点のDIB検証は安全な受け渡しのための基本検証であり、全DIB形式をデコードできることを意味しない。
+
+
+### 23.3 CI検証結果（2026-12-22）
+- GitHub Actions run 50971003508でReleaseビルド、自動テスト、x86/x64ブリッジ発行、ネイティブテストDLLのx86/x64ビルド、既存API、GetPictureInfo、GetPictureの全結合テストが成功。
+- x86/x64の両方でGetPictureWを呼び出し、テストIF DLLから返されたBITMAPINFOHEADERと画素データをBridgeがLocalLockしてコピーし、バイナリIPC経由でクライアントへ渡せることを確認。
+- テスト用2x2 24bit DIBのヘッダー値と画素バイト列が期待値と一致した。これはテスト用DLLによるABI・転送検証であり、市販プラグインや多様なDIB形式の互換性を保証するものではない。

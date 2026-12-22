@@ -204,15 +204,22 @@
 
 | ID | テスト項目 | 手順・確認内容 | 期待結果 | 結果 |
 |---|---|---|---|---|
-| E-48 | x86 GetPicture API | x86ブリッジとx86テストIF DLLで.tstを展開 | GetPictureWの呼び出しが成功し、BITMAPINFOと画素データを取得 | CI確認待ち |
-| E-49 | x64 GetPicture API | x64ブリッジとx64テストIF DLLで.tstを展開 | x64のポインター引数とstdcall ABIが一致 | CI確認待ち |
-| E-50 | DIBヘッダーと画素データ | テストDLLの2x2 24bit DIBを取得して内容を比較 | BITMAPINFOHEADER 40byte、画素データ16byteが完全一致 | CI確認待ち |
-| E-51 | HLOCAL所有権 | GetPicture成功後、Bridge側でLocalLock/Unlock/Free | ハンドルをIPCへ渡さず、コピー後に両ハンドルを解放 | CIテストDLLで確認待ち |
+| E-48 | x86 GetPicture API | x86ブリッジとx86テストIF DLLで.tstを展開 | GetPictureWの呼び出しが成功し、BITMAPINFOと画素データを取得 | CI確認済み（run 50971003508） |
+| E-49 | x64 GetPicture API | x64ブリッジとx64テストIF DLLで.tstを展開 | x64のポインター引数とstdcall ABIが一致 | CI確認済み（run 50971003508） |
+| E-50 | DIBヘッダーと画素データ | テストDLLの2x2 24bit DIBを取得して内容を比較 | BITMAPINFOHEADERと画素データが期待値と一致 | CI確認済み（run 50971003508） |
+| E-51 | HLOCAL所有権 | GetPicture成功後、Bridge側でLocalLock/Unlock/Free | ハンドルをIPCへ渡さず、コピー後に両ハンドルを解放する経路を通過 | CI確認済み（run 50971003508） |
 | E-52 | API失敗時の部分ハンドル | GetPictureがエラーを返しながら片方のHLOCALを返す | 返却済みハンドルを解放し、エラー応答を返す | 今後の追加テスト |
 | E-53 | 不正DIB | 不正なbiSize、幅/高さ、planes、bitCount、biSizeImageを返すテストDLLを使用 | 不正データを転送せず、明確なエラーにする | 今後の追加テスト |
-| E-54 | ペイロード上限 | 512MiB超のHLOCALまたは長さ不整合応答を与える | 大量メモリ確保や転送を行わず拒否 | プロトコル上限テスト追加 |
-| E-55 | ペイロード途中切断 | 制御応答後に片方のデータブロックを途中で切断 | ReadPicturePayloadAsyncがInvalidDataExceptionを返す | 自動テスト追加 |
+| E-54 | ペイロード上限 | 512MiB超の応答ペイロード長を与える | 大量メモリ確保や転送を行わず拒否 | 自動テスト追加・CI確認待ち |
+| E-55 | ペイロード途中切断 | 制御応答後に片方のデータブロックを途中で切断 | ReadPicturePayloadAsyncがInvalidDataExceptionを返す | 自動テスト追加・CI確認済み（run 50971003508） |
 | E-56 | ANSIフォールバック | GetPictureWなし・GetPictureのみのDLLで呼び出す | ANSI APIから画像を取得できる | 今後の追加テスト |
 | E-57 | GetPictureメモリ入力 | InputIsMemory=trueまたはInputLength指定で要求 | 現段階は明示的な未対応エラーとなる | 実装確認 |
 | E-58 | 実プラグイン互換性 | 複数の実在IFプラグインでDIB形式・画像を確認 | 対応形式のDIBを安全に取得できる。未対応形式はクラッシュせずエラーになる | 実機確認待ち |
 | E-59 | 画像表示統合 | 取得したDIBをWPF BitmapSourceへ変換し表示 | 画素形式・上下方向・パレット等を正しく扱い、既存キャッシュに統合 | 後続工程 |
+
+
+### F. GetPicture CI確認
+
+| ID | 確認項目 | 確認内容 | 期待結果 | 結果 |
+|---|---|---|---|---|
+| F-07 | GetPicture x86/x64 DIB転送 | Releaseビルド・自動テスト・x86/x64ネイティブDLL呼び出し・DIBバイナリ転送をCIで確認 | 両アーキテクチャでヘッダーと画素データが一致し、ワークフロー全体が成功 | CI成功（run 50971003508） |

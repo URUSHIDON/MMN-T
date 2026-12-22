@@ -127,6 +127,22 @@ internal static class Program
             Equal(Convert.ToHexString(expected.Bits), Convert.ToHexString(received.Bits));
         });
 
+        await RunAsync("GetPicture画像ペイロード512MiB上限を拒否", async () =>
+        {
+            bool rejected = false;
+            try
+            {
+                using var stream = new MemoryStream();
+                await SusieBridgeProtocol.WriteResponseAsync(stream, new SusieBridgeResponse
+                {
+                    RequestId = "oversized-picture", Success = true,
+                    PayloadLength = SusieBridgeProtocol.MaximumPicturePayloadBytes + 1
+                });
+            }
+            catch (InvalidDataException) { rejected = true; }
+            Equal(true, rejected);
+        });
+
         await RunAsync("GetPicture画像ペイロード途中切断を拒否", async () =>
         {
             var response = new SusieBridgeResponse
