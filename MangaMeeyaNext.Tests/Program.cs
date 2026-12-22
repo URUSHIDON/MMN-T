@@ -1,4 +1,5 @@
 using MangaMeeyaNext;
+using System.Buffers.Binary;
 using System.IO;
 using System.Threading.Tasks;
 using System.Windows.Media;
@@ -14,6 +15,88 @@ internal static class Program
     [STAThread]
     private static async Task Main()
     {
+        await RunAsync("Susieブリッジ要求の制御フレーム往復", async () =>
+        {
+            var request = new SusieBridgeRequest
+            {
+                Operation = SusieBridgeOperations.GetPicture,
+                PluginPath = @"C:\Plugins\if_sample.spi",
+                FilePath = @"C:\Images\sample.jpg",
+                InputOffset = 128,
+                InputLength = 4096
+            };
+            using var stream = new MemoryStream();
+            await SusieBridgeProtocol.WriteRequestAsync(stream, request);
+            stream.Position = 0;
+            SusieBridgeRequest received = await SusieBridgeProtocol.ReadRequestAsync(stream);
+            Equal(request.ProtocolVersion, received.ProtocolVersion);
+            Equal(request.RequestId, received.RequestId);
+            Equal(request.Operation, received.Operation);
+            Equal(request.PluginPath, received.PluginPath);
+            Equal(request.FilePath, received.FilePath);
+            Equal(request.InputOffset, received.InputOffset);
+            Equal(request.InputLength, received.InputLength);
+        });
+
+        await RunAsync("Susieブリッジ応答の制御フレーム往復", async () =>
+        {
+            var response = new SusieBridgeResponse
+            {
+                RequestId = "test-request",
+                Success = false,
+                ErrorCode = "PLUGIN_NOT_FOUND",
+                ErrorMessage = "プラグインを読み込めません。",
+                PayloadLength = 0
+            };
+            using var stream = new MemoryStream();
+            await SusieBridgeProtocol.WriteResponseAsync(stream, response);
+            stream.Position = 0;
+            SusieBridgeResponse received = await SusieBridgeProtocol.ReadResponseAsync(stream);
+            Equal(response.RequestId, received.RequestId);
+            Equal(response.Success, received.Success);
+            Equal(response.ErrorCode, received.ErrorCode);
+            Equal(response.ErrorMessage, received.ErrorMessage);
+            Equal(response.PayloadLength, received.PayloadLength);
+        });
+
+        await RunAsync("Susieブリッジは過大なフレーム長を割り当て前に拒否", async () =>
+        {
+            byte[] header = new byte[sizeof(int)];
+            BinaryPrimitives.WriteInt32LittleEndian(
+                header, SusieBridgeProtocol.MaximumControlMessageBytes + 1);
+            using var stream = new MemoryStream(header);
+            bool rejected = false;
+            try { await SusieBridgeProtocol.ReadRequestAsync(stream); }
+            catch (InvalidDataException) { rejected = true; }
+            Equal(true, rejected);
+        });
+
+        await RunAsync("Susieブリッジは途中切断されたフレームを拒否", async () =>
+        {
+            byte[] truncated = { 8, 0, 0, 0, (byte)'{', (byte)'}' };
+            using var stream = new MemoryStream(truncated);
+            bool rejected = false;
+            try { await SusieBridgeProtocol.ReadRequestAsync(stream); }
+            catch (InvalidDataException) { rejected = true; }
+            Equal(true, rejected);
+        });
+
+        await RunAsync("Susieブリッジは未対応操作を送信前に拒否", async () =>
+        {
+            using var stream = new MemoryStream();
+            bool rejected = false;
+            try
+            {
+                await SusieBridgeProtocol.WriteRequestAsync(stream, new SusieBridgeRequest
+                {
+                    Operation = "execute-arbitrary-code",
+                    PluginPath = @"C:\Plugins\sample.spi"
+                });
+            }
+            catch (InvalidDataException) { rejected = true; }
+            Equal(true, rejected);
+        });
+
         Run("Susieプラグイン拡張子とアーキテクチャの分類", () =>
         {
             Equal(SusiePluginArchitecture.X86, PluginCatalogService.GetArchitecture("sample.spi"));
