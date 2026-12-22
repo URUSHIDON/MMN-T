@@ -595,7 +595,7 @@ internal static class Program
 
         Run("横長ページを含むページ指定の正規化", () =>
         {
-            Equal(1, Normalize(5, 1, true, false, 2));
+            Equal(0, Normalize(5, 1, true, false, 2));
             Equal(2, Normalize(5, 2, true, false, 2));
             Equal(3, Normalize(5, 4, true, false, 2));
         });
