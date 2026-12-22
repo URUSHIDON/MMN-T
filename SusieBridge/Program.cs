@@ -244,9 +244,10 @@ internal sealed class SusiePluginSession : IDisposable
         try
         {
             for (int i = 0; i < capacity; i++) Marshal.WriteInt16(buffer, i * sizeof(char), 0);
-            if (function(infoNumber, buffer, capacity) != 0)
-                throw new InvalidOperationException($"GetPluginInfoW({infoNumber}) が失敗しました。");
-            return Marshal.PtrToStringUni(buffer) ?? "";
+            int length = function(infoNumber, buffer, capacity);
+            if (length <= 0 || length > capacity)
+                throw new InvalidOperationException($"GetPluginInfoW({infoNumber}) が失敗しました。戻り値: {length}");
+            return (Marshal.PtrToStringUni(buffer, length) ?? "").TrimEnd('\\0');
         }
         finally { Marshal.FreeHGlobal(buffer); }
     }
@@ -258,9 +259,10 @@ internal sealed class SusiePluginSession : IDisposable
         try
         {
             for (int i = 0; i < capacity; i++) Marshal.WriteByte(buffer, i, 0);
-            if (function(infoNumber, buffer, capacity) != 0)
-                throw new InvalidOperationException($"GetPluginInfo({infoNumber}) が失敗しました。");
-            return Marshal.PtrToStringAnsi(buffer) ?? "";
+            int length = function(infoNumber, buffer, capacity);
+            if (length <= 0 || length > capacity)
+                throw new InvalidOperationException($"GetPluginInfo({infoNumber}) が失敗しました。戻り値: {length}");
+            return (Marshal.PtrToStringAnsi(buffer, length) ?? "").TrimEnd('\\0');
         }
         finally { Marshal.FreeHGlobal(buffer); }
     }
