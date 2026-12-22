@@ -522,7 +522,7 @@ Nextは64bitプロセスを基本とするため、次の分離構成を採用�
 - 制御フレームの要求/応答、x86/x64ブリッジの発行、名前付きパイプ接続、プラグインDLLのロード、GetPluginInfo、IsSupported、GetPictureInfo、GetPictureのIF API呼び出し、GetPictureのDIBペイロード転送まで実装済み。
 - 画像データ本体はJSON/Base64へ埋め込まず、制御応答の直後にBITMAPINFOブロックと画素データをバイナリ転送する。合計512MiB上限を設ける。
 - CIではx86/x64ブリッジのプロセス起動・名前付きパイプ相互接続、x86/x64のネイティブIFテストDLLを用いたGetPictureInfo/GetPicture、メモリ所有権とペイロード転送を検証する。
-- SusieBridgeProcessManagerのStartPluginAsync/SendAsync/GetPicturePayloadAsyncを通したx64実プロセス結合テストをCIへ追加。起動Ping、IsSupportedのtrue/false、GetPictureInfo、GetPictureペイロード受信、呼び出し元キャンセル、要求タイムアウト、ブリッジ破棄後の再起動・再取得、正常停止を検証する。x86/x64ブリッジ単体のAPI/ABI試験は別のCI工程で継続する。
+- SusieBridgeProcessManagerのStartPluginAsync/SendAsync/GetPicturePayloadAsyncを通したx86/x64実プロセス結合テストをCIへ追加。起動Ping、IsSupportedのtrue/false、GetPictureInfo、GetPictureペイロード受信、呼び出し元キャンセル、要求タイムアウト、ブリッジ破棄後の再起動・再取得、正常停止を検証する。x86/x64ブリッジ単体のAPI/ABI試験は別のCI工程で継続する。
 - ProcessManagerの結合試験はテスト用x64 IF DLLによるもので、実在プラグインとの互換性やMainWindow/ImageCacheServiceへの統合を意味しない。
 
 ブリッジ層の基本機能は実装済みだが、メインアプリからの実行経路・実プラグイン互換性・異常系の結合検証は未完了。
@@ -1221,8 +1221,8 @@ RLE/JPEG/PNG等の圧縮DIB、BI_ALPHABITFIELDS、未知のヘッダーや不正
 
 ## 23.6 SusieBridgeProcessManager結合テスト
 
-- CIのWindows環境で自己完結発行したx64 BridgeとネイティブIFテストDLLを使い、SusieBridgeProcessManager経由の実プロセス結合テストを行う。
+- CIのWindows環境で自己完結発行したx86/x64 Bridgeと各bit数のネイティブIFテストDLLを使い、SusieBridgeProcessManager経由の実プロセス結合テストを行う。
 - StartPluginAsyncによるBridge起動とPing、SendAsyncによるIsSupported（対応/非対応の両結果）およびGetPictureInfo、GetPicturePayloadAsyncによるDIBペイロード受信を確認する。
 - 同一要求経路で呼び出し元キャンセルと要求タイムアウトを発生させ、対象Bridgeプロセス/パイプが破棄されることを確認する。その後の再起動と画像再取得、StopPluginAsyncによる正常停止も確認する。
 - テスト用DLLはタイムアウト試験用ファイル名に対して意図的に待機する。これは異常系を再現するためのCI専用動作であり、通常画像の処理には影響しない。
-- このテストはx64 ProcessManager結合の初期確認である。x86 ProcessManager経由の同等試験、複数プラグイン同時稼働時の相互隔離、実在Susieプラグイン互換性、UI/画像ローダー統合は未確認。
+- このテストはx86/x64のProcessManager結合、同一bit数での複数プラグイン起動と一方の停止後も他方が利用可能なことを確認する。ネイティブクラッシュそのものの隔離、実在Susieプラグイン互換性、UI/画像ローダー統合は未確認。
