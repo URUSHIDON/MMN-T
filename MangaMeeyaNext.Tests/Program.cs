@@ -314,8 +314,8 @@ internal static class Program
             Equal(true, missingPathRejected);
 
             byte[] expected = { 9, 8, 7, 6 };
-            using var stream = new MemoryStream();
-            await SusieBridgeProtocol.WriteRequestAsync(stream, new SusieBridgeRequest
+            using var memoryStream = new MemoryStream();
+            await SusieBridgeProtocol.WriteRequestAsync(memoryStream, new SusieBridgeRequest
             {
                 Operation = SusieBridgeOperations.GetPictureInfo,
                 PluginPath = @"C:\Plugins\if_sample.spi",
@@ -323,8 +323,8 @@ internal static class Program
                 InputLength = expected.Length,
                 InputData = expected
             });
-            stream.Position = 0;
-            SusieBridgeRequest received = await SusieBridgeProtocol.ReadRequestAsync(stream);
+            memoryStream.Position = 0;
+            SusieBridgeRequest received = await SusieBridgeProtocol.ReadRequestAsync(memoryStream);
             Equal(SusieBridgeOperations.GetPictureInfo, received.Operation);
             Equal(Convert.ToHexString(expected), Convert.ToHexString(received.InputData!));
         });
