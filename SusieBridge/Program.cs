@@ -490,8 +490,12 @@ internal sealed class SusiePluginSession : IDisposable
             if (infoHandle == bitsHandle)
                 throw new InvalidDataException("Susie GetPictureが同一のメモリハンドルを2つ返しました。");
 
-            byte[] info = CopyLocalMemory(infoHandle, "BITMAPINFO");
-            byte[] bits = CopyLocalMemory(bitsHandle, "ビットマップ本体");
+            ulong infoSize = GetLocalMemorySize(infoHandle, "BITMAPINFO");
+            ulong bitsSize = GetLocalMemorySize(bitsHandle, "ビットマップ本体");
+            if (infoSize + bitsSize > (ulong)SusieBridgeProtocol.MaximumPicturePayloadBytes)
+                throw new InvalidDataException("GetPictureの合計メモリサイズが512MiBの上限を超えています。");
+            byte[] info = CopyLocalMemory(infoHandle, infoSize, "BITMAPINFO");
+            byte[] bits = CopyLocalMemory(bitsHandle, bitsSize, "ビットマップ本体");
             ValidateDib(info, bits);
             return new SusiePicturePayload(info, bits);
         }
@@ -504,11 +508,16 @@ internal sealed class SusiePluginSession : IDisposable
         }
     }
 
-    private static byte[] CopyLocalMemory(IntPtr handle, string label)
+    private static ulong GetLocalMemorySize(IntPtr handle, string label)
     {
         ulong size = LocalSize(handle).ToUInt64();
         if (size == 0 || size > (ulong)SusieBridgeProtocol.MaximumPicturePayloadBytes)
             throw new InvalidDataException($"Susieが返した{label}のメモリサイズが不正です: {size}");
+        return size;
+    }
+
+    private static byte[] CopyLocalMemory(IntPtr handle, ulong size, string label)
+    {
         IntPtr pointer = LocalLock(handle);
         if (pointer == IntPtr.Zero)
             throw new InvalidDataException($"Susieが返した{label}をLocalLockできません。");
@@ -536,7 +545,9 @@ internal sealed class SusiePluginSession : IDisposable
             throw new InvalidDataException("BITMAPINFOHEADERのbiSizeが不正です。");
         if (width <= 0 || height == 0 || height == int.MinValue || planes != 1)
             throw new InvalidDataException("DIBの幅・高さ・プレーン数が不正です。");
-        if (bitCount is not (1 or 4 or 8 or 16 or 24 or 32 or 48 or 64))
+        bool standardBitCount = bitCount is 1 or 4 or 8 or 16 or 24 or 32 or 48 or 64;
+        bool compressedBitCount = bitCount == 0 && compression is 4 or 5;
+        if (!standardBitCount && !compressedBitCount)
             throw new InvalidDataException($"未対応のDIB色深度です: {bitCount}");
         if (bits.Length == 0 || imageSize > bits.Length)
             throw new InvalidDataException("DIBの画素データサイズが不正です。");
@@ -545,7 +556,7 @@ internal sealed class SusiePluginSession : IDisposable
             ulong rowBits = checked((ulong)width * bitCount);
             ulong stride = checked(((rowBits + 31) / 32) * 4);
             ulong required = checked(stride * (ulong)Math.Abs((long)height));
-            if (required > (ulong)bits.Length)
+            if (required > (ulong)bits.Length || (imageSize != 0 && required > imageSize))
                 throw new InvalidDataException("DIBの画素データが幅・高さに対して不足しています。");
         }
     }
