@@ -460,6 +460,33 @@ namespace MangaMeeyaNext
                 : Path.GetFileName(sourceKey);
         }
 
+        private async void ThumbnailMenuItem_Click(object sender, RoutedEventArgs e) =>
+            await ShowThumbnailsAsync();
+
+        private async Task ShowThumbnailsAsync()
+        {
+            if (_imageFiles.Count == 0) return;
+
+            await EnsureSusiePluginsInitializedAsync();
+            string[] sourceKeys = _imageFiles.ToArray();
+            string[] displayNames = sourceKeys.Select(GetImageDisplayName).ToArray();
+            var dialog = new ThumbnailWindow(
+                displayNames,
+                _currentIndex,
+                (index, token) => GetImageAsync(sourceKeys[index], token))
+            {
+                Owner = this
+            };
+
+            if (dialog.ShowDialog() == true &&
+                dialog.SelectedIndex is int selectedIndex &&
+                selectedIndex >= 0 && selectedIndex < _imageFiles.Count)
+            {
+                _currentIndex = NormalizeDisplayStartIndex(selectedIndex);
+                ShowCurrentImage();
+            }
+        }
+
         private bool IsSupportedImageFile(string path) =>
             SupportedImageExtensions.Contains(Path.GetExtension(path)) ||
             (_activeSusieLoaderMode != SusieLoaderMode.StandardOnly &&
@@ -872,6 +899,7 @@ namespace MangaMeeyaNext
 
         private void UpdatePageStatus()
         {
+            ThumbnailMenuItem.IsEnabled = _imageFiles.Count > 0;
             if (_currentIndex >= 0 && _imageFiles.Count > 0)
             {
                 int end = GetDisplayEndIndex(_currentIndex);
@@ -1153,6 +1181,7 @@ namespace MangaMeeyaNext
                 case "FirstPage": FirstPageMenuItem_Click(this, new RoutedEventArgs()); break;
                 case "LastPage": LastPageMenuItem_Click(this, new RoutedEventArgs()); break;
                 case "GoToPage": GoToPage(); break;
+                case "ShowThumbnails": ThumbnailMenuItem_Click(this, new RoutedEventArgs()); break;
                 case "ZoomIn": ZoomBy(1.1); break;
                 case "ZoomOut": ZoomBy(1.0 / 1.1); break;
                 case "FitWindow": SetZoomMode(ZoomMode.FitWindow); break;
@@ -1332,7 +1361,9 @@ namespace MangaMeeyaNext
                 bool isFirstOrLastPage =
                     setting.CommandId is "FirstPage" or "LastPage";
                 bool isGoToPageCommand = setting.CommandId == "GoToPage";
-                bool isImageCommand = isPageNavigation || isFirstOrLastPage || isGoToPageCommand;
+                bool isThumbnailCommand = setting.CommandId == "ShowThumbnails";
+                bool isImageCommand = isPageNavigation || isFirstOrLastPage ||
+                    isGoToPageCommand || isThumbnailCommand;
 
                 var button = new Button
                 {
@@ -1346,6 +1377,7 @@ namespace MangaMeeyaNext
                             "FirstPage" => _currentIndex > 0,
                             "LastPage" => _currentIndex < _imageFiles.Count - 1,
                             "GoToPage" => _imageFiles.Count > 0,
+                            "ShowThumbnails" => _imageFiles.Count > 0,
                             _ => false
                         })),
                     Padding = new Thickness(6, 2, 6, 2),

@@ -29,6 +29,7 @@ namespace MangaMeeyaNext
                 new CommandDefinition("FirstPage", "最初のページ", "ページ移動", "|◀", "Home", true, true, true, true),
                 new CommandDefinition("LastPage", "最後のページ", "ページ移動", "▶|", "End", true, true, true, true),
                 new CommandDefinition("GoToPage", "ページ番号を指定", "ページ移動", "#", "", true, true, true, true),
+                new CommandDefinition("ShowThumbnails", "サムネイル一覧", "ページ移動", "▦", "", true, true, true, true),
                 new CommandDefinition("ZoomIn", "拡大", "表示倍率", "＋", "Add;OemPlus;Shift+OemPlus", true, true, true, true),
                 new CommandDefinition("ZoomOut", "縮小", "表示倍率", "－", "Subtract;OemMinus", true, true, true, true),
                 new CommandDefinition("FitWindow", "ウィンドウに合わせる", "表示倍率", "□", "D0;NumPad0", true, true, true, true),

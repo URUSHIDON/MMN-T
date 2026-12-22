@@ -69,6 +69,10 @@
 
             <MenuItem Header="_移動">
                 <MenuItem Header="ページ番号を指定..." Click="GoToPageMenuItem_Click"/>
+                <MenuItem x:Name="ThumbnailMenuItem"
+                          Header="サムネイル一覧..."
+                          IsEnabled="False"
+                          Click="ThumbnailMenuItem_Click"/>
                 <MenuItem Header="前のページ" Click="PreviousPageMenuItem_Click"/>
                 <MenuItem Header="次のページ" Click="NextPageMenuItem_Click"/>
                 <MenuItem Header="最初のページ" Click="FirstPageMenuItem_Click"/>
