@@ -14,6 +14,49 @@ internal static class Program
     [STAThread]
     private static async Task Main()
     {
+        Run("Susieプラグイン拡張子とアーキテクチャの分類", () =>
+        {
+            Equal(SusiePluginArchitecture.X86, PluginCatalogService.GetArchitecture("sample.spi"));
+            Equal(SusiePluginArchitecture.X64, PluginCatalogService.GetArchitecture("sample.sph"));
+            Equal(SusiePluginArchitecture.Arm64, PluginCatalogService.GetArchitecture("sample.spha"));
+            Equal(false, PluginCatalogService.IsSusiePluginFile("legacy.PLG"));
+        });
+
+        Run("Susieプラグイン検出・登録解除は元ファイルを削除しない", () =>
+        {
+            string temp = Path.Combine(Path.GetTempPath(), "MangaMeeyaNext.PluginTests." + Guid.NewGuid().ToString("N"));
+            string appBase = Path.Combine(temp, "app");
+            string appPlugins = Path.Combine(appBase, "Plugins");
+            string external = Path.Combine(temp, "external");
+            Directory.CreateDirectory(appPlugins);
+            Directory.CreateDirectory(external);
+            try
+            {
+                File.WriteAllBytes(Path.Combine(appPlugins, "if-test.spi"), Array.Empty<byte>());
+                File.WriteAllBytes(Path.Combine(external, "if-test64.sph"), Array.Empty<byte>());
+                File.WriteAllBytes(Path.Combine(external, "legacy.PLG"), Array.Empty<byte>());
+
+                var settings = new PluginCatalogSettings();
+                PluginCatalogService.RegisterDirectory(settings, external);
+                var catalog = new PluginCatalogService(appBase);
+                catalog.Refresh(settings);
+                Equal(2, settings.Plugins.Count);
+                var x86 = settings.Plugins.Single(p => p.Extension == ".spi");
+                var x64 = settings.Plugins.Single(p => p.Extension == ".sph");
+                Equal(SusiePluginArchitecture.X86, x86.Architecture);
+                Equal(SusiePluginArchitecture.X64, x64.Architecture);
+
+                PluginCatalogService.UnregisterPlugin(settings, x64);
+                catalog.Refresh(settings);
+                Equal(1, settings.Plugins.Count);
+                Equal(true, File.Exists(x64.Path));
+            }
+            finally
+            {
+                Directory.Delete(temp, true);
+            }
+        });
+
         Run("単ページ表示は常に1枚", () =>
             Equal(3, End(6, 3, false, false)));
 
