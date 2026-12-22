@@ -54,8 +54,9 @@ public static class DisplayLayoutPlanner
         if (isLandscape(startIndex))
             return true;
 
-        int nextIndex = startIndex + 1;
-        return nextIndex < pageCount && isLandscape(nextIndex);
+        // 表示単位の開始ページ自体が横長の場合だけ単ページレイアウトにする。
+        // 次ページが横長かどうかは、直前の縦長ページを単独表示にする理由にはならない。
+        return false;
     }
 
     public static int NormalizeStartIndex(
