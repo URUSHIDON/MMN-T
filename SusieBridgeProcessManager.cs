@@ -273,6 +273,68 @@ public sealed class SusieBridgeProcessManager : IAsyncDisposable
         }
     }
 
+    /// <summary>GetPicture要求と画像バイナリ受信を一つの排他トランザクションとして実行する。</summary>
+    public async Task<SusiePicturePayload> GetPicturePayloadAsync(
+        SusiePluginEntry plugin, string filePath, long inputOffset = 0,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(plugin);
+        if (string.IsNullOrWhiteSpace(filePath))
+            throw new ArgumentException("画像ファイルパスが必要です。", nameof(filePath));
+        ThrowIfDisposed();
+
+        string key = Path.GetFullPath(plugin.Path);
+        if (!_workers.TryGetValue(key, out Worker? worker))
+            throw new InvalidOperationException("このプラグインのブリッジは起動していません。");
+
+        await worker.RequestGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            timeout.CancelAfter(_requestTimeout);
+            var request = new SusieBridgeRequest
+            {
+                RequestId = Guid.NewGuid().ToString("N"),
+                Operation = SusieBridgeOperations.GetPicture,
+                PluginPath = key,
+                FilePath = Path.GetFullPath(filePath),
+                InputOffset = inputOffset
+            };
+
+            await SusieBridgeProtocol.WriteRequestAsync(worker.Pipe, request, timeout.Token)
+                .ConfigureAwait(false);
+            SusieBridgeResponse response = await SusieBridgeProtocol.ReadResponseAsync(worker.Pipe, timeout.Token)
+                .ConfigureAwait(false);
+            if (!string.Equals(request.RequestId, response.RequestId, StringComparison.Ordinal))
+                throw new InvalidDataException("Susieブリッジの応答IDが要求IDと一致しません。");
+            if (!response.Success)
+                throw new InvalidOperationException($"{response.ErrorCode}: {response.ErrorMessage}");
+
+            SusiePicturePayload payload = await SusieBridgeProtocol.ReadPicturePayloadAsync(
+                worker.Pipe, response, timeout.Token).ConfigureAwait(false);
+            _failurePolicy.RecordSuccess(key);
+            return payload;
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            _workers.TryRemove(key, out _);
+            await worker.DisposeAsync().ConfigureAwait(false);
+            throw;
+        }
+        catch (Exception ex)
+        {
+            _workers.TryRemove(key, out _);
+            await worker.DisposeAsync().ConfigureAwait(false);
+            if (_failurePolicy.RecordFailure(key)) plugin.IsEnabled = false;
+            plugin.LastError = ex.Message;
+            throw;
+        }
+        finally
+        {
+            worker.RequestGate.Release();
+        }
+    }
+
     public async Task StopPluginAsync(SusiePluginEntry plugin)
     {
         ArgumentNullException.ThrowIfNull(plugin);

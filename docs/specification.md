@@ -1191,3 +1191,8 @@ GitHub ActionsのWindowsランナーで.NET 10 Windows Desktopターゲットを
 Susie GetPictureのBITMAPINFOと画素データは、SusieDibDecoderでWPF BitmapSourceへ変換する。初期対応形式は非圧縮BI_RGBの1/4/8/16/24/32bit、および16/32bit BI_BITFIELDS。1/4/8bitはRGBQUADパレットを解釈し、下から上の通常DIBは行順を反転してWPFの上から下の画素配列へ変換する。BITFIELDSはマスクを検証してBGRA32へ展開する。
 
 RLE/JPEG/PNG等の圧縮DIB、BI_ALPHABITFIELDS、未知のヘッダーや不正なマスクは初期段階では明示的に拒否する。画像寸法・画素数・必要バイト数を検証し、変換後のBitmapSourceはFreezeしてキャッシュから安全に共有する。SusieBridgeとの実接続および既存画像読み込み経路への統合は別工程とする。
+
+
+## Susie GetPictureペイロード受信クライアント
+
+`SusieBridgeProcessManager.GetPicturePayloadAsync`は、GetPicture要求、制御応答のRequestId検証、画像情報ブロックと画素データの完全受信を単一のプラグイン単位排他トランザクションとして実行する。制御応答が成功であることと、宣言された2ブロックの合計長が一致することを確認してからペイロードを返す。応答待ちとバイナリ受信には同一の要求タイムアウトを適用する。タイムアウト・切断・不正データ時は破損した可能性のあるブリッジを破棄し、既存の連続障害ポリシーへ記録する。利用側で`SusieDibDecoder`へ渡してWPF画像へ変換する。メイン表示・キャッシュへの接続は後続工程とする。

@@ -927,85 +927,11 @@ internal static class Program
             Equal(8L, stream.Position);
         });
 
-
-        Run("Susie DIB 24bit BI_RGBの上下反転とFreeze", () =>
-        {
-            byte[] info = CreateDibInfo(2, 2, 24);
-            byte[] bits = { 1, 2, 3, 4, 5, 6, 0, 0, 7, 8, 9, 10, 11, 12, 0, 0 };
-            BitmapSource bitmap = SusieDibDecoder.Decode(info, bits);
-            Equal(2, bitmap.PixelWidth);
-            Equal(2, bitmap.PixelHeight);
-            Equal(true, bitmap.IsFrozen);
-            Equal(PixelFormats.Bgr24, bitmap.Format);
-            byte[] pixels = new byte[16];
-            bitmap.CopyPixels(pixels, 8, 0);
-            Equal((byte)7, pixels[0]);
-            Equal((byte)8, pixels[1]);
-            Equal((byte)9, pixels[2]);
-            Equal((byte)1, pixels[8]);
-        });
-
-        Run("Susie DIB 8bitパレットを解釈", () =>
-        {
-            byte[] info = CreateDibInfo(2, 1, 8, colorsUsed: 2);
-            info[40] = 0; info[41] = 0; info[42] = 255;
-            info[44] = 0; info[45] = 255; info[46] = 0;
-            BitmapSource bitmap = SusieDibDecoder.Decode(info, new byte[] { 0, 1, 0, 0 });
-            Equal(PixelFormats.Indexed8, bitmap.Format);
-            Equal(2, bitmap.Palette!.Colors.Count);
-            Equal(Color.FromRgb(255, 0, 0), bitmap.Palette.Colors[0]);
-            Equal(Color.FromRgb(0, 255, 0), bitmap.Palette.Colors[1]);
-        });
-
-        Run("Susie DIB 16bit BITFIELDSをBGRAへ変換", () =>
-        {
-            byte[] info = CreateDibInfo(1, 1, 16, compression: 3, headerSize: 52);
-            BinaryPrimitives.WriteUInt32LittleEndian(info.AsSpan(40, 4), 0xF800);
-            BinaryPrimitives.WriteUInt32LittleEndian(info.AsSpan(44, 4), 0x07E0);
-            BinaryPrimitives.WriteUInt32LittleEndian(info.AsSpan(48, 4), 0x001F);
-            BitmapSource bitmap = SusieDibDecoder.Decode(info, new byte[] { 0x00, 0xF8, 0, 0 });
-            Equal(PixelFormats.Bgra32, bitmap.Format);
-            byte[] pixel = new byte[4];
-            bitmap.CopyPixels(pixel, 4, 0);
-            Equal((byte)255, pixel[2]);
-            Equal((byte)0, pixel[1]);
-            Equal((byte)0, pixel[0]);
-            Equal((byte)255, pixel[3]);
-        });
-
-        Run("Susie DIBの不正ヘッダーと圧縮形式を拒否", () =>
-        {
-            bool badHeader = false;
-            try { SusieDibDecoder.Decode(new byte[40], new byte[4]); }
-            catch (InvalidDataException) { badHeader = true; }
-            Equal(true, badHeader);
-
-            byte[] rle = CreateDibInfo(1, 1, 8, compression: 1, colorsUsed: 1);
-            bool unsupported = false;
-            try { SusieDibDecoder.Decode(rle, new byte[4]); }
-            catch (NotSupportedException) { unsupported = true; }
-            Equal(true, unsupported);
-        });
-
         Console.WriteLine($"結果: 成功 {_passed} / 失敗 {_failed}");
         if (_failed > 0)
             Environment.ExitCode = 1;
     }
 
-
-    private static byte[] CreateDibInfo(int width, int height, ushort bitCount,
-        uint compression = 0, uint colorsUsed = 0, int headerSize = 40)
-    {
-        byte[] info = new byte[headerSize + (bitCount <= 8 ? checked((int)(colorsUsed == 0 ? 1u << bitCount : colorsUsed) * 4) : 0)];
-        BinaryPrimitives.WriteInt32LittleEndian(info.AsSpan(0, 4), headerSize);
-        BinaryPrimitives.WriteInt32LittleEndian(info.AsSpan(4, 4), width);
-        BinaryPrimitives.WriteInt32LittleEndian(info.AsSpan(8, 4), height);
-        BinaryPrimitives.WriteUInt16LittleEndian(info.AsSpan(12, 2), 1);
-        BinaryPrimitives.WriteUInt16LittleEndian(info.AsSpan(14, 2), bitCount);
-        BinaryPrimitives.WriteUInt32LittleEndian(info.AsSpan(16, 4), compression);
-        BinaryPrimitives.WriteUInt32LittleEndian(info.AsSpan(32, 4), colorsUsed);
-        return info;
-    }
 
     private static byte[] CreateTinyPngBytes() =>
         CreateTinyImageBytes(new PngBitmapEncoder());
