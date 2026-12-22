@@ -1184,3 +1184,10 @@ GitHub ActionsのWindowsランナーで.NET 10 Windows Desktopターゲットを
 ### 23.4 ペイロード上限の自動テスト（2026-12-22）
 - GitHub Actions run 50971318739で、512MiBを超える画像ペイロード長を制御応答として書き出す際に拒否する自動テストが成功。
 - 画像本体を確保・転送する前に制御応答の長さを検証する。
+
+
+## Susie DIBからWPF画像への変換（初期対応）
+
+Susie GetPictureのBITMAPINFOと画素データは、SusieDibDecoderでWPF BitmapSourceへ変換する。初期対応形式は非圧縮BI_RGBの1/4/8/16/24/32bit、および16/32bit BI_BITFIELDS。1/4/8bitはRGBQUADパレットを解釈し、下から上の通常DIBは行順を反転してWPFの上から下の画素配列へ変換する。BITFIELDSはマスクを検証してBGRA32へ展開する。
+
+RLE/JPEG/PNG等の圧縮DIB、BI_ALPHABITFIELDS、未知のヘッダーや不正なマスクは初期段階では明示的に拒否する。画像寸法・画素数・必要バイト数を検証し、変換後のBitmapSourceはFreezeしてキャッシュから安全に共有する。SusieBridgeとの実接続および既存画像読み込み経路への統合は別工程とする。
