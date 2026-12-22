@@ -105,8 +105,8 @@ public sealed class ImageCacheService : IDisposable
         if (_disposed) return;
         _disposed = true;
         _shutdown.Cancel();
-        _shutdown.Dispose();
-        // 実行中のデコード処理がReleaseするためSemaphoreSlimは破棄しない。
+        // 実行中のデコード処理がCancellationTokenを参照する可能性があるため、
+        // CancellationTokenSourceとSemaphoreSlimはタスク完了後のGCに任せる。
     }
 }
 

@@ -246,7 +246,8 @@ namespace MangaMeeyaNext
                     return;
 
                 bool landscapeImage = _spreadMode && IsLandscapeImage(_currentIndex);
-                bool singlePage = displayPaths.Length == 1;
+                bool singlePage = DisplayLayoutPlanner.IsSinglePageDisplay(
+                    _imageFiles.Count, _currentIndex, _spreadMode, _coverAlone, IsLandscapeImage);
 
                 if (singlePage)
                 {
@@ -260,6 +261,7 @@ namespace MangaMeeyaNext
                 }
                 else
                 {
+                    // 最後の奇数ページは片側を空白にして見開きレイアウトを維持する。
                     CurrentImage.Visibility = Visibility.Collapsed;
                     LeftPageImage.Source = _rightToLeft ? second : first;
                     RightPageImage.Source = _rightToLeft ? first : second;

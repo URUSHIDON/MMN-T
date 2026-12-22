@@ -42,6 +42,27 @@ public static class DisplayLayoutPlanner
         return nextIndex;
     }
 
+    public static bool IsSinglePageDisplay(
+        int pageCount,
+        int startIndex,
+        bool spreadMode,
+        bool coverAlone,
+        Func<int, bool> isLandscape)
+    {
+        ArgumentNullException.ThrowIfNull(isLandscape);
+        if (startIndex < 0 || startIndex >= pageCount)
+            return true;
+
+        if (!spreadMode || (coverAlone && startIndex == 0))
+            return true;
+
+        if (isLandscape(startIndex))
+            return true;
+
+        int nextIndex = startIndex + 1;
+        return nextIndex < pageCount && isLandscape(nextIndex);
+    }
+
     public static int NormalizeStartIndex(
         int pageCount,
         int pageIndex,

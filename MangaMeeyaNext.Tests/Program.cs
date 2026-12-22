@@ -35,8 +35,19 @@ internal static class Program
         Run("横長画像の後ろは次の表示単位", () =>
             Equal(3, DisplayLayoutPlanner.FindNextStartIndex(5, 2, true, false, IsLandscape(2))));
 
-        Run("奇数枚の末尾は単独表示単位", () =>
-            Equal(4, End(5, 4, true, false)));
+        Run("奇数枚の末尾は空白を伴う見開きレイアウト", () =>
+        {
+            Equal(4, End(5, 4, true, false));
+            Equal(false, DisplayLayoutPlanner.IsSinglePageDisplay(5, 4, true, false, _ => false));
+        });
+
+        Run("表紙・結合見開き・直前ページは単ページレイアウト", () =>
+        {
+            Equal(true, DisplayLayoutPlanner.IsSinglePageDisplay(5, 0, true, true, _ => false));
+            Equal(true, DisplayLayoutPlanner.IsSinglePageDisplay(5, 2, true, false, IsLandscape(2)));
+            Equal(true, DisplayLayoutPlanner.IsSinglePageDisplay(5, 1, true, false, IsLandscape(2)));
+            Equal(false, DisplayLayoutPlanner.IsSinglePageDisplay(5, 1, true, false, _ => false));
+        });
 
         Run("見開き中のページ指定は表示単位先頭へ正規化", () =>
         {
