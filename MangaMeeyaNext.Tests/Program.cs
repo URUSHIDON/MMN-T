@@ -357,6 +357,45 @@ internal static class Program
             }
         });
 
+
+        await RunAsync("別の書庫のエントリを誤って読み込まない", async () =>
+        {
+            string firstPath = Path.Combine(Path.GetTempPath(), $"mangameeya-owner-a-{Guid.NewGuid():N}.zip");
+            string secondPath = Path.Combine(Path.GetTempPath(), $"mangameeya-owner-b-{Guid.NewGuid():N}.zip");
+            try
+            {
+                foreach (string path in new[] { firstPath, secondPath })
+                {
+                    using var file = new FileStream(path, FileMode.CreateNew, FileAccess.ReadWrite);
+                    using var zip = new System.IO.Compression.ZipArchive(
+                        file, System.IO.Compression.ZipArchiveMode.Create, leaveOpen: false);
+                    var entry = zip.CreateEntry("same.png");
+                    await using var stream = entry.Open();
+                    await stream.WriteAsync(new byte[] { 1 });
+                }
+
+                using var first = ArchiveImageCollection.Open(firstPath);
+                using var second = ArchiveImageCollection.Open(secondPath);
+                bool rejected = false;
+                try { using var ignored = await second.OpenImageAsync(first.Images[0]); }
+                catch (ArgumentException) { rejected = true; }
+                Equal(true, rejected);
+            }
+            finally
+            {
+                if (File.Exists(firstPath)) File.Delete(firstPath);
+                if (File.Exists(secondPath)) File.Delete(secondPath);
+            }
+        });
+
+        Run("書庫画像の展開上限はメモリストリームの範囲内", () =>
+        {
+            bool rejected = false;
+            try { using var ignored = ArchiveImageCollection.Open("invalid.zip", (long)int.MaxValue + 1); }
+            catch (ArgumentOutOfRangeException) { rejected = true; }
+            Equal(true, rejected);
+        });
+
         Console.WriteLine($"結果: 成功 {_passed} / 失敗 {_failed}");
         if (_failed > 0)
             Environment.ExitCode = 1;

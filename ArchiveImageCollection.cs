@@ -18,7 +18,7 @@ public sealed class ArchiveImageCollection : IDisposable
     private readonly IArchiveEntry[] _imageEntries;
     private readonly SemaphoreSlim _archiveGate = new(1, 1);
     private readonly long _maximumImageBytes;
-    private bool _disposed;
+    private volatile bool _disposed;
 
     private ArchiveImageCollection(string archivePath, IArchive archive, long maximumImageBytes)
     {
@@ -56,8 +56,10 @@ public sealed class ArchiveImageCollection : IDisposable
         ArgumentException.ThrowIfNullOrWhiteSpace(archivePath);
         if (!IsSupportedArchive(archivePath))
             throw new NotSupportedException("対応していない書庫形式です。ZIPまたはRARを指定してください。");
-        if (maximumImageBytes <= 0)
-            throw new ArgumentOutOfRangeException(nameof(maximumImageBytes));
+        if (maximumImageBytes <= 0 || maximumImageBytes > int.MaxValue)
+            throw new ArgumentOutOfRangeException(
+                nameof(maximumImageBytes),
+                "メモリストリームで扱える範囲（1～2,147,483,647 bytes）を指定してください。");
 
         IArchive? archive = null;
         try
@@ -86,7 +88,7 @@ public sealed class ArchiveImageCollection : IDisposable
         cancellationToken.ThrowIfCancellationRequested();
 
         if (image.Index < 0 || image.Index >= _imageEntries.Length ||
-            !string.Equals(_imageEntries[image.Index].Key, image.EntryPath, StringComparison.Ordinal))
+            !ReferenceEquals(Images[image.Index], image))
             throw new ArgumentException("この書庫に属さない画像エントリです。", nameof(image));
 
         IArchiveEntry entry = _imageEntries[image.Index];
