@@ -31,6 +31,7 @@ namespace MangaMeeyaNext
         private CancellationTokenSource? _prefetchCts;
         private int _displayRequestId;
         private int _lastNavigationDirection = 1;
+        private string[] _displayedImagePaths = Array.Empty<string>();
         private KeyConfigSettings _keyConfig;
         private GestureSettings _gestureSettings;
         private bool _gestureInProgress;
@@ -172,6 +173,8 @@ namespace MangaMeeyaNext
                     _displayRequestId++;
                     _displayLoadCts?.Cancel();
                     _prefetchCts?.Cancel();
+                    _prefetchCts = null;
+                    _displayedImagePaths = Array.Empty<string>();
                     _imageCache.SetPinnedPaths(Array.Empty<string>());
                     _imageFiles.Clear();
                     _currentIndex = -1;
@@ -221,13 +224,16 @@ namespace MangaMeeyaNext
             CancellationTokenSource? previousRequest = _displayLoadCts;
             _displayLoadCts = requestCts;
             previousRequest?.Cancel();
+            _prefetchCts?.Cancel();
+            _prefetchCts = null;
 
             int displayEnd = GetDisplayEndIndex(_currentIndex);
             var displayPaths = _imageFiles
                 .Skip(_currentIndex)
                 .Take(displayEnd - _currentIndex + 1)
                 .ToArray();
-            _imageCache.SetPinnedPaths(displayPaths);
+            // 新しい画像の読み込みが完了するまでは、画面に残っている旧画像も保護する。
+            _imageCache.SetPinnedPaths(_displayedImagePaths.Concat(displayPaths));
 
             UpdatePageStatus();
             FileStatusText.Text = displayPaths.Length == 1
@@ -273,6 +279,8 @@ namespace MangaMeeyaNext
                 }
 
                 ImagePlaceholder.Visibility = Visibility.Collapsed;
+                _displayedImagePaths = displayPaths;
+                _imageCache.SetPinnedPaths(_displayedImagePaths);
                 UpdateImageScale();
                 SchedulePrefetch();
             }
@@ -286,6 +294,8 @@ namespace MangaMeeyaNext
                 CurrentImage.Source = LeftPageImage.Source = RightPageImage.Source = null;
                 CurrentImage.Visibility = LeftPageImage.Visibility = RightPageImage.Visibility = Visibility.Collapsed;
                 SpreadImagePanel.Visibility = Visibility.Collapsed;
+                _displayedImagePaths = Array.Empty<string>();
+                _imageCache.SetPinnedPaths(Array.Empty<string>());
                 ImagePlaceholder.Text =
                     $"画像を読み込めません\n{Path.GetFileName(displayPaths[0])}\n{ex.Message}";
                 ImagePlaceholder.Visibility = Visibility.Visible;
@@ -1137,6 +1147,8 @@ namespace MangaMeeyaNext
             _settings.CoverAlone = _coverAlone;
             _displayLoadCts?.Cancel();
             _prefetchCts?.Cancel();
+            _prefetchCts = null;
+            _imageCache.SetPinnedPaths(Array.Empty<string>());
             _imageCache.Dispose();
 
             try
