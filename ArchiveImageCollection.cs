@@ -20,7 +20,9 @@ public sealed class ArchiveImageCollection : IDisposable
     private readonly long _maximumImageBytes;
     private volatile bool _disposed;
 
-    private ArchiveImageCollection(string archivePath, IArchive archive, long maximumImageBytes)
+    private ArchiveImageCollection(
+        string archivePath, IArchive archive, long maximumImageBytes,
+        Func<string, bool>? isSupportedImage)
     {
         ArchivePath = Path.GetFullPath(archivePath);
         _archive = archive;
@@ -28,7 +30,7 @@ public sealed class ArchiveImageCollection : IDisposable
         _imageEntries = archive.Entries
             .Where(entry => !entry.IsDirectory &&
                 !string.IsNullOrWhiteSpace(entry.Key) &&
-                IsSupportedImage(entry.Key))
+                (isSupportedImage?.Invoke(entry.Key) ?? IsSupportedImage(entry.Key)))
             .ToArray();
 
         Images = Array.AsReadOnly(_imageEntries
@@ -51,7 +53,8 @@ public sealed class ArchiveImageCollection : IDisposable
 
     public static ArchiveImageCollection Open(
         string archivePath,
-        long maximumImageBytes = DefaultMaximumImageBytes)
+        long maximumImageBytes = DefaultMaximumImageBytes,
+        Func<string, bool>? isSupportedImage = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(archivePath);
         if (!IsSupportedArchive(archivePath))
@@ -66,7 +69,7 @@ public sealed class ArchiveImageCollection : IDisposable
         {
             archive = ArchiveFactory.OpenArchive(
                 Path.GetFullPath(archivePath), ReaderOptions.ForFilePath);
-            return new ArchiveImageCollection(archivePath, archive, maximumImageBytes);
+            return new ArchiveImageCollection(archivePath, archive, maximumImageBytes, isSupportedImage);
         }
         catch
         {

@@ -150,6 +150,30 @@ public sealed class ImageCacheService : IDisposable
         return DecodeBitmap(stream);
     }
 
+    public static Task<BitmapSource> DecodeMemoryAsync(
+        ReadOnlyMemory<byte> imageData,
+        CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        if (imageData.IsEmpty)
+            throw new InvalidDataException("画像データが空です。");
+
+        Stream stream;
+        if (MemoryMarshal.TryGetArray(imageData, out ArraySegment<byte> segment) &&
+            segment.Array is not null)
+        {
+            stream = new MemoryStream(
+                segment.Array, segment.Offset, segment.Count, writable: false);
+        }
+        else
+        {
+            stream = new MemoryStream(imageData.ToArray(), writable: false);
+        }
+
+        using (stream)
+            return Task.FromResult(DecodeBitmap(stream));
+    }
+
     private static BitmapSource DecodeBitmap(Stream stream)
     {
         BitmapDecoder decoder = BitmapDecoder.Create(

@@ -324,6 +324,111 @@ public sealed class SusieImageLoaderService : IAsyncDisposable
         }
     }
 
+    /// <summary>メモリ上の画像データを標準デコーダー/Susie IFの順序設定に従って展開する。</summary>
+    public async Task<BitmapSource> LoadImageAsync(
+        ReadOnlyMemory<byte> imageData,
+        string extension,
+        Func<CancellationToken, Task<BitmapSource>> standardDecoder,
+        SusieLoaderMode mode,
+        CancellationToken cancellationToken = default)
+    {
+        if (imageData.IsEmpty)
+            throw new ArgumentException("画像データが空です。", nameof(imageData));
+        ArgumentException.ThrowIfNullOrWhiteSpace(extension);
+        ArgumentNullException.ThrowIfNull(standardDecoder);
+        cancellationToken.ThrowIfCancellationRequested();
+
+        if (mode == SusieLoaderMode.StandardOnly)
+            return await standardDecoder(cancellationToken).ConfigureAwait(false);
+
+        using (await _operationGate.EnterReadAsync(cancellationToken).ConfigureAwait(false))
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            await InitializeCoreAsync(cancellationToken).ConfigureAwait(false);
+
+            if (mode == SusieLoaderMode.SusieOnly)
+                return await LoadWithSusieAsync(imageData, extension, cancellationToken).ConfigureAwait(false);
+
+            if (mode == SusieLoaderMode.StandardFirst)
+            {
+                Exception standardError;
+                try { return await standardDecoder(cancellationToken).ConfigureAwait(false); }
+                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
+                catch (Exception ex) { standardError = ex; }
+
+                try
+                {
+                    return await LoadWithSusieAsync(imageData, extension, cancellationToken).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
+                catch (Exception susieError)
+                {
+                    throw new InvalidOperationException(
+                        $"標準ローダーとSusieローダーの両方でメモリ画像を読み込めませんでした。標準: {standardError.Message} / Susie: {susieError.Message}",
+                        new AggregateException(standardError, susieError));
+                }
+            }
+
+            if (mode == SusieLoaderMode.SusieFirst)
+            {
+                try
+                {
+                    return await LoadWithSusieAsync(imageData, extension, cancellationToken).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
+                catch { return await standardDecoder(cancellationToken).ConfigureAwait(false); }
+            }
+
+            return await standardDecoder(cancellationToken).ConfigureAwait(false);
+        }
+    }
+
+    private async Task<BitmapSource> LoadWithSusieAsync(
+        ReadOnlyMemory<byte> imageData,
+        string extension,
+        CancellationToken cancellationToken)
+    {
+        string requestedExtension = NormalizeExtension(extension);
+        if (requestedExtension.Length == 0)
+            throw new NotSupportedException("Susieメモリ入力の画像拡張子を判定できません。");
+
+        var errors = new List<string>();
+        SusiePluginEntry[] snapshot = Volatile.Read(ref _plugins);
+        foreach (SusiePluginEntry plugin in snapshot)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (!plugin.IsEnabled || !plugin.IsPresent ||
+                !ParseExtensions(plugin.DefaultExtension).Contains(
+                    requestedExtension, StringComparer.OrdinalIgnoreCase) ||
+                !_bridge.ActivePluginPaths.Contains(
+                    Path.GetFullPath(plugin.Path), StringComparer.OrdinalIgnoreCase))
+                continue;
+
+            try
+            {
+                SusiePicturePayload payload = await _bridge.GetPicturePayloadAsync(
+                    plugin, imageData, cancellationToken).ConfigureAwait(false);
+                BitmapSource bitmap = SusieDibDecoder.Decode(payload);
+                plugin.LastError = "";
+                return bitmap;
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                plugin.LastError = ex.Message;
+                errors.Add($"{plugin.FileName}: {ex.Message}");
+            }
+        }
+
+        string detail = errors.Count == 0
+            ? $"拡張子 .{requestedExtension} に対応する有効なSusie画像IFプラグインがありません。"
+            : string.Join(" / ", errors);
+        throw new NotSupportedException(detail);
+    }
+
     private async Task<BitmapSource> LoadWithSusieAsync(
         string filePath, CancellationToken cancellationToken)
     {

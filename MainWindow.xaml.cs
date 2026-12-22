@@ -274,7 +274,8 @@ namespace MangaMeeyaNext
             ArchiveImageCollection? opened = null;
             try
             {
-                opened = await Task.Run(() => ArchiveImageCollection.Open(archivePath));
+                opened = await Task.Run(() => ArchiveImageCollection.Open(
+                    archivePath, isSupportedImage: IsSupportedImageFile));
                 if (requestId != _sourceOpenRequestId)
                 {
                     opened.Dispose();
@@ -361,10 +362,25 @@ namespace MangaMeeyaNext
         {
             if (_archiveImageSources.TryGetValue(sourceKey, out ArchiveImageSource? source))
             {
-                return _imageCache.GetAsync(
+                return _imageCache.GetDecodedAsync(
                     sourceKey,
-                    async token => await source.Collection
-                        .OpenImageAsync(source.Entry, token).ConfigureAwait(false),
+                    async token =>
+                    {
+                        using MemoryStream imageStream = await source.Collection
+                            .OpenImageAsync(source.Entry, token).ConfigureAwait(false);
+                        if (!imageStream.TryGetBuffer(out ArraySegment<byte> segment) ||
+                            segment.Array is null)
+                            throw new InvalidDataException("書庫画像データをメモリ入力として参照できません。");
+
+                        var imageData = new ReadOnlyMemory<byte>(
+                            segment.Array, segment.Offset, checked((int)imageStream.Length));
+                        return await _susieLoader.LoadImageAsync(
+                            imageData,
+                            Path.GetExtension(source.Entry.EntryPath),
+                            standardToken => ImageCacheService.DecodeMemoryAsync(imageData, standardToken),
+                            _settings.SusieLoaderMode,
+                            token).ConfigureAwait(false);
+                    },
                     cancellationToken);
             }
 

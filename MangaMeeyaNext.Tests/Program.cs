@@ -885,11 +885,18 @@ internal static class Program
                 using var collection = ArchiveImageCollection.Open(path);
                 using var cache = new ImageCacheService(1024 * 1024);
                 string cacheKey = $"archive://{Guid.NewGuid():N}/{collection.Images[0].EntryPath}";
-                async Task<Stream> OpenEntry(CancellationToken token) =>
-                    await collection.OpenImageAsync(collection.Images[0], token);
+                async Task<BitmapSource> DecodeEntry(CancellationToken token)
+                {
+                    using MemoryStream imageStream = await collection.OpenImageAsync(collection.Images[0], token);
+                    if (!imageStream.TryGetBuffer(out ArraySegment<byte> segment) || segment.Array is null)
+                        throw new InvalidDataException("書庫画像データのメモリ領域を取得できません。");
+                    var imageData = new ReadOnlyMemory<byte>(
+                        segment.Array, segment.Offset, checked((int)imageStream.Length));
+                    return await ImageCacheService.DecodeMemoryAsync(imageData, token);
+                }
 
-                BitmapSource first = await cache.GetAsync(cacheKey, OpenEntry);
-                BitmapSource second = await cache.GetAsync(cacheKey, OpenEntry);
+                BitmapSource first = await cache.GetDecodedAsync(cacheKey, DecodeEntry);
+                BitmapSource second = await cache.GetDecodedAsync(cacheKey, DecodeEntry);
                 Equal(true, ReferenceEquals(first, second));
                 Equal(true, first.IsFrozen);
                 Equal(2, first.PixelWidth);
@@ -1314,6 +1321,54 @@ internal static class Program
             Equal(2, susieImage.PixelWidth);
             Equal(2, susieImage.PixelHeight);
             Equal(true, susieImage.IsFrozen);
+
+            BitmapSource memorySusieImage = await loader.LoadImageAsync(
+                new ReadOnlyMemory<byte>(memoryInput),
+                ".tst",
+                _ => throw new InvalidOperationException("SusieOnlyでは標準デコーダーを呼び出しません。"),
+                SusieLoaderMode.SusieOnly);
+            Equal(2, memorySusieImage.PixelWidth);
+            Equal(2, memorySusieImage.PixelHeight);
+            Equal(true, memorySusieImage.IsFrozen);
+
+            // ZIPエントリの独自拡張子を列挙し、エントリのメモリをSusie IFへ直接渡す。
+            string memoryArchivePath = Path.Combine(tempDirectory, "susie-memory-input.zip");
+            try
+            {
+                using (var archiveFile = new FileStream(
+                    memoryArchivePath, FileMode.CreateNew, FileAccess.ReadWrite))
+                using (var zip = new System.IO.Compression.ZipArchive(
+                    archiveFile, System.IO.Compression.ZipArchiveMode.Create, leaveOpen: false))
+                {
+                    var entry = zip.CreateEntry("chapter/page.tst");
+                    await using var entryStream = entry.Open();
+                    await entryStream.WriteAsync(memoryInput);
+                }
+
+                using var collection = ArchiveImageCollection.Open(
+                    memoryArchivePath,
+                    isSupportedImage: entryPath => Path.GetExtension(entryPath)
+                        .Equals(".tst", StringComparison.OrdinalIgnoreCase));
+                Equal(1, collection.Images.Count);
+                using MemoryStream archiveImageStream = await collection.OpenImageAsync(collection.Images[0]);
+                if (!archiveImageStream.TryGetBuffer(out ArraySegment<byte> archiveSegment) ||
+                    archiveSegment.Array is null)
+                    throw new InvalidDataException("ZIPエントリのメモリ領域を取得できません。");
+                var archiveImageData = new ReadOnlyMemory<byte>(
+                    archiveSegment.Array, archiveSegment.Offset, checked((int)archiveImageStream.Length));
+                BitmapSource archiveSusieImage = await loader.LoadImageAsync(
+                    archiveImageData,
+                    Path.GetExtension(collection.Images[0].EntryPath),
+                    _ => throw new InvalidOperationException("SusieOnlyでは標準デコーダーを呼び出しません。"),
+                    SusieLoaderMode.SusieOnly);
+                Equal(2, archiveSusieImage.PixelWidth);
+                Equal(2, archiveSusieImage.PixelHeight);
+                Equal(true, archiveSusieImage.IsFrozen);
+            }
+            finally
+            {
+                if (File.Exists(memoryArchivePath)) File.Delete(memoryArchivePath);
+            }
 
             BitmapSource fallbackImage = await loader.LoadImageAsync(
                 supportedFile,

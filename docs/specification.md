@@ -887,7 +887,7 @@ ZIPにはルート直下と`MangaMeeya v7.4b/`配下に同名ファイル群が�
 - [アプリ統合済] SusieImageLoaderService、通常ディスク画像のMainWindow/ImageCacheService経路、4方式のローダー選択、プラグインリロード、終了時Bridge破棄、Bridge実行ファイルのビルド出力配置。
 - [CI検証済] x86/x64テスト用ネイティブIF DLLによるローダーサービス結合、Releaseビルド、Bridge出力配置確認。
 - [Windows実機確認待ち] 実在Susieプラグインによる画像表示、実ファイル形式の互換性、リロード/終了時の実プロセス挙動。
-- [未完了] 書庫エントリのSusieメモリ入力、AX書庫API、ネイティブクラッシュそのものの隔離検証。
+- [未完了] AX書庫API、ネイティブクラッシュそのものの隔離検証。Susieメモリ入力の書庫画像経路は実装済みだが、実在プラグイン互換性・Windows実機確認は継続。
 
 ## Phase 4：サムネイル・ファイルブラウズ
 - サムネイル一覧・表紙サムネイル。
@@ -1110,7 +1110,7 @@ GitHub ActionsのWindowsランナーで.NET 10 Windows Desktopターゲットを
 - ファイルを開くダイアログで画像ファイルとZIP/RARを選択できる。
 - ドラッグ＆ドロップでもフォルダ・画像ファイル・ZIP/RARを受け付ける。
 - 書庫内画像は仮想キーで表し、画像ファイルの実パスと区別する。
-- 書庫画像のデコードはImageCacheServiceのストリーム入力経路を使用し、通常フォルダ画像と同じLRU・先読み・表示中ピン留めを利用する。
+- 書庫エントリはMemoryStreamへ展開後、拡張子に応じて標準デコーダーまたはSusieメモリ入力へ渡す。ImageCacheService.GetDecodedAsyncを通し、通常フォルダ画像と同じLRU・先読み・表示中ピン留めを利用する。
 - 書庫内画像はエントリパスの自然順で並べる。
 - 書庫の横長画像判定はシーク不要のImageHeaderReaderを使い、画像全体の展開を行わない。大きなsolid RARでもヘッダー読み取り時の応答性を実機で確認する。
 - 表示状態・ページ数・シーク・見開き判定・ページ送りは既存の共通ロジックを利用する。
@@ -1150,7 +1150,7 @@ GitHub ActionsのWindowsランナーで.NET 10 Windows Desktopターゲットを
 - IsSupported / IsSupportedWの両方がない場合、対象ファイルが存在しない場合、画像IF以外の場合はエラー応答とする。
 - CIではネイティブテストDLLのIsSupportedWを実際に呼び、.tstを対応、.jpgを非対応と判定する。
 - クライアントが名前付きパイプを閉じた際のEOFはBridgeワーカーの正常終了として扱い、切断後に次の制御フレームを待ち続けて異常終了しない。
-- GetPictureInfo/GetPictureのディスク入力と画像DIBのIPC転送、通常ディスク画像のMainWindow/ImageCacheService統合は実装済み。メモリ入力のIPCペイロード転送路は実装済みだが、Susie APIへのflag=1メモリ入力と書庫画像への統合は未実装。
+- GetPictureInfo/GetPictureのディスク入力・メモリ入力と画像DIBのIPC転送、通常ディスク画像および書庫画像のMainWindow/ImageCacheService統合は実装済み。
 
 
 ## 22. Susie GetPictureInfo（初期実装）
@@ -1159,7 +1159,7 @@ GitHub ActionsのWindowsランナーで.NET 10 Windows Desktopターゲットを
 - 画像IF（API種別00IN）のGetPictureInfoをブリッジ内から呼び出す。
 - ディスク上のファイルパスを入力とし、Unicode版GetPictureInfoWを優先。未エクスポートの場合はANSI版GetPictureInfoへフォールバックする。
 - ファイル入力フラグは0。len引数には読み込み開始オフセットを渡す（通常0、MacBinary等のオフセットに対応）。
-- Susie APIへのメモリ入力（flag=1）に対応。Bridgeが受信した生バイト列をBridgeプロセス内のアンマネージドバッファへコピーし、GetPictureInfo/GetPictureへデータ長とflag=1を渡す。バッファはネイティブAPI呼び出し完了まで保持し、終了後に解放する。書庫画像へのローダー統合は後続工程。
+- Susie APIへのメモリ入力（flag=1）に対応。Bridgeが受信した生バイト列をBridgeプロセス内のアンマネージドバッファへコピーし、GetPictureInfo/GetPictureへデータ長とflag=1を渡す。バッファはネイティブAPI呼び出し完了まで保持し、終了後に解放する。書庫エントリは拡張子で対応プラグインを絞り込み、Susieメモリ入力ローダー経由で画像キャッシュへ登録する。
 - 戻り値0を成功、それ以外をAPIエラーとする。
 - left/top/width/height/x_density/y_density/colorDepthを取得する。hInfoはブリッジ内で解放し、IPCへハンドルを渡さない。
 - PictureInfoは1バイトpack。32bitは26バイト、64bitは32バイトで、64bitはhInfo直前に2バイトの調整領域を持つ。
@@ -1167,7 +1167,7 @@ GitHub ActionsのWindowsランナーで.NET 10 Windows Desktopターゲットを
 - API未実装プラグインは明示的な未対応エラーとし、ブリッジを異常終了させない。
 
 ### 22.2 未対応・今後の拡張
-- Bridge IPCのメモリ入力ペイロード転送路、およびSusie GetPictureInfo/GetPictureへのflag=1・データ長・Bridge内メモリポインター渡しは実装済み。書庫エントリ画像からのローダー利用は未実装。GetPictureのディスクファイル入力とDIB転送も実装済み。
+- Bridge IPCのメモリ入力ペイロード転送路、Susie GetPictureInfo/GetPictureへのflag=1・データ長・Bridge内メモリポインター渡し、書庫エントリからのSusieメモリ入力ローダー利用は実装済み。GetPictureのディスクファイル入力とDIB転送も実装済み。
 - ANSI版のみのプラグインで、日本語等のパスが現在のWindowsコードページで表現できない場合の互換性は別途検証する。
 - x86/x64ネイティブテストDLLで構造体配置と呼び出し規約を検証する。メモリ入力のGetPictureInfo/GetPictureもflag=1・入力長・DIB返却を確認済み（CI run `51009154124`）。実際のSusieプラグインとの互換性は実機テストで確認する。
 
@@ -1182,7 +1182,7 @@ GitHub ActionsのWindowsランナーで.NET 10 Windows Desktopターゲットを
 
 ### 23.1 対応範囲
 - 画像IF（00IN）の必須API GetPictureを呼び出す。GetPictureWがあれば優先し、なければANSI版GetPictureを使用する。
-- ディスクファイル入力（flag=0）とメモリ入力（flag=1）に対応。ディスク入力では読み込み開始オフセット（MacBinary等）をLONG_PTRで渡す。メモリ入力ではInputIsMemory/InputLengthに続く生バイト列をBridgeへ転送し、Bridge内アンマネージドバッファをAPI呼び出し完了まで保持する。書庫エントリ画像へのローダー統合は未対応。
+- ディスクファイル入力（flag=0）とメモリ入力（flag=1）に対応。ディスク入力では読み込み開始オフセット（MacBinary等）をLONG_PTRで渡す。メモリ入力ではInputIsMemory/InputLengthに続く生バイト列をBridgeへ転送し、Bridge内アンマネージドバッファをAPI呼び出し完了まで保持する。書庫エントリからのSusieメモリ入力もMainWindowの表示・キャッシュ経路へ統合済み。
 - 進捗コールバックはstdcallのダミー関数を渡し、常に0（継続）を返す。キャンセル連携は後続工程。
 - 出力HLOCAL*の2つのハンドル（BITMAPINFOブロックと画素データ）を受け取り、LocalSize/LocalLockでサイズ確認とコピーを行う。ハンドルそのものはIPCへ渡さない。
 - コピー後、LocalUnlock/LocalFreeをBridge側で実行する。API失敗時や片方だけ返された場合も、返却済みハンドルを可能な限り解放する。
@@ -1193,7 +1193,7 @@ GitHub ActionsのWindowsランナーで.NET 10 Windows Desktopターゲットを
 
 ### 23.2 未対応・制約
 - SusieDibDecoderによるWPF BitmapSource変換はSusieImageLoaderService・ImageCacheServiceを通じて通常ディスク画像のMainWindow表示経路へ統合済み。
-- 書庫エントリからのSusieメモリ入力ローダー統合、進捗UI・キャンセル、ANSI専用DLLでの日本語パス互換性、実プラグインでの多様なDIB（パレット/ビットフィールド/圧縮形式等）の互換性確認は後続工程。
+- 進捗UI・キャンセル、ANSI専用DLLでの日本語パス互換性、実プラグインでの多様なDIB（パレット/ビットフィールド/圧縮形式等）の互換性確認は後続工程。
 - 現時点のDIB検証は安全な受け渡しのための基本検証であり、全DIB形式をデコードできることを意味しない。
 
 
@@ -1216,7 +1216,7 @@ GitHub ActionsのWindowsランナーで.NET 10 Windows Desktopターゲットを
 - GetPictureInfo/GetPictureの第1引数にBridge内アンマネージドバッファを渡し、第2引数に入力データ長、第3引数にflag=1を渡す。
 - メモリ入力ではファイルパスを渡さず、InputLengthと受信したバイト配列の長さ一致、0より大きいサイズ、512MiB上限、InputOffset=0を検証する。
 - 入力バッファはネイティブAPI呼び出しが戻るまで保持し、その後Bridge側で必ず解放する。プロセス間でポインター値を渡さない。
-- x86/x64ネイティブテストIF DLLは特定の7バイト入力を検証し、メモリ入力時のGetPictureInfoは320x240、GetPictureは既知の2x2 DIBを返す。GitHub Actions run `51009154124`でReleaseビルド、x86/x64 Bridge配置、ネイティブIF結合テストを含む全工程成功、自動テスト70件成功・0件失敗。実プラグインとの互換性と書庫画像ローダー統合は別途確認する。
+- x86/x64ネイティブテストIF DLLは特定の7バイト入力を検証し、メモリ入力時のGetPictureInfoは320x240、GetPictureは既知の2x2 DIBを返す。GitHub Actions run `51009154124`でReleaseビルド、x86/x64 Bridge配置、ネイティブIF結合テストを含む全工程成功、自動テスト70件成功・0件失敗。書庫エントリからのメモリ入力ローダー結合も後続のE-97/F-16で確認する。
 
 ### 23.4 ペイロード上限の自動テスト（2026-12-22）
 - GitHub Actions run 50971318739で、512MiBを超える画像ペイロード長を制御応答として書き出す際に拒否する自動テストが成功。
@@ -1265,7 +1265,7 @@ RLE/JPEG/PNG等の圧縮DIB、BI_ALPHABITFIELDS、未知のヘッダーや不正
 
 - 通常のディスク画像ファイルはSusieImageLoaderServiceを通し、settings.jsonの4方式を適用する。StandardFirstを既定とし、標準WPFデコードが失敗した場合だけSusie IFを試す。
 - Susie画像もImageCacheService.GetDecodedAsyncを使い、通常画像と同じ共有読み込み、同時デコード数制限、LRU、ピン留め、先読みを利用する。
-- 書庫画像は現段階で従来のストリーム→WPFデコード経路を維持し、Susieメモリ入力には接続しない。
+- 書庫画像はエントリをMemoryStreamへ展開し、標準デコーダーまたはSusieメモリ入力ローダーを選択する。拡張子は標準対応形式に加えて有効なSusieプラグインの対応拡張子も列挙対象とする。
 - 起動時にプラグインカタログを更新し、StandardOnly以外ではMainWindow読み込み後に有効プラグインを検証・起動する。プラグイン管理画面の「リロード」はカタログ再スキャン後、実行中Bridgeを停止して再起動する。
 - プラグインの設定変更は実行中ローダーのスナップショットへ即時反映せず、明示的なリロードで反映する。プラグインDLLは引き続きBridgeプロセス内だけでロードする。
 - MainWindow終了時は画像キャッシュを停止し、SusieBridgeProcessManagerを非同期で破棄してからウィンドウを閉じる。
@@ -1285,7 +1285,7 @@ RLE/JPEG/PNG等の圧縮DIB、BI_ALPHABITFIELDS、未知のヘッダーや不正
 
 - **UI実装済み：** プラグイン管理画面で登録・有効/無効・優先順位を操作できる。ローダー優先順位の専用設定UIは未実装で、`settings.json`の値を使う。
 - **基盤実装済み：** x86/x64 Bridge、Susie IF API、DIB受信・変換、SusieImageLoaderService、ImageCacheServiceの任意デコーダー経路。
-- **アプリ本体への統合済み：** 通常のディスク画像はMainWindowからローダーサービスを経由し、標準/ Susie優先順位設定を適用する。Susie画像は通常画像と同じキャッシュ・先読み経路を使う。書庫画像は従来のWPFストリーム経路のままで、Susieメモリ入力は未統合。
+- **アプリ本体への統合済み：** 通常のディスク画像と書庫画像はMainWindowからローダーサービスを経由し、標準/Susie優先順位設定を適用する。書庫画像はプラグイン対応拡張子も列挙し、メモリ入力でSusie GetPictureを呼び出す。両方とも通常画像と同じキャッシュ・先読み経路を使う。
 - **CI検証済み：** Releaseビルド、x86/x64 Bridge出力配置、テスト用ネイティブIF DLLによるサービス結合。直近CI run `50999458183`。
 - **Windows実機確認待ち：** 実在プラグインによる実画像表示、Susie専用拡張子の列挙とファイル選択UI、管理画面リロード・終了時の実プロセス挙動。
 - **CI検証済みのローダー試験：** x86/x64のサービス結合テストで4種類すべてのローダーモード、`SusieFirst`のSusie優先成功と標準フォールバック、初期化失敗プラグインの後続プラグイン継続を確認する。失敗プラグインと正常プラグインを別DLLパスで起動し、失敗側のエラー状態と正常側での画像デコード成功を検証する（CI run `50999458183`）。実在プラグイン互換性・Windows実機表示は別途未確認。
