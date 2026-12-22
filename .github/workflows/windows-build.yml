@@ -138,7 +138,7 @@ jobs:
           $testFile = Join-Path $env:RUNNER_TEMP "susie-picture-info.tst"
           Set-Content -Path $testFile -Value "test" -NoNewline
           foreach ($arch in @("x86", "x64")) {
-            $bridge = (Resolve-Path "artifacts/bridge-$arch/SusieBridge.exe").Path
+            $bridge = (Resolve-Path "bin/Release/net10.0-windows/SusieBridge/$arch/SusieBridge.exe").Path
             $plugin = (Resolve-Path "artifacts/susie-test-if-$arch.dll").Path
             $pipe = "MangaMeeyaNext-$([guid]::NewGuid().ToString('N'))"
             $server = Start-Process -FilePath $bridge -ArgumentList @("--worker-server", $pipe) -PassThru -NoNewWindow
@@ -162,7 +162,7 @@ jobs:
           $testFile = Join-Path $env:RUNNER_TEMP "susie-picture.tst"
           Set-Content -Path $testFile -Value "test" -NoNewline
           foreach ($arch in @("x86", "x64")) {
-            $bridge = (Resolve-Path "artifacts/bridge-$arch/SusieBridge.exe").Path
+            $bridge = (Resolve-Path "bin/Release/net10.0-windows/SusieBridge/$arch/SusieBridge.exe").Path
             $plugin = (Resolve-Path "artifacts/susie-test-if-$arch.dll").Path
             $pipe = "MangaMeeyaNext-$([guid]::NewGuid().ToString('N'))"
             $server = Start-Process -FilePath $bridge -ArgumentList @("--worker-server", $pipe) -PassThru -NoNewWindow
