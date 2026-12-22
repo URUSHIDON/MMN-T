@@ -1276,14 +1276,21 @@ internal static class Program
 
             Task<BitmapSource> queuedLoad = loader.LoadImageAsync(
                 supportedFile,
-                _ => Task.FromResult(BitmapSource.Create(
-                    1, 1, 96, 96, PixelFormats.Bgra32, null, new byte[4], 4)),
+                _ =>
+                {
+                    BitmapSource bitmap = BitmapSource.Create(
+                        1, 1, 96, 96, PixelFormats.Bgra32, null, new byte[4], 4);
+                    bitmap.Freeze();
+                    return Task.FromResult(bitmap);
+                },
                 SusieLoaderMode.StandardFirst);
             await Task.Delay(50);
             Equal(false, queuedLoad.IsCompleted);
 
-            releaseDecoder.SetResult(BitmapSource.Create(
-                1, 1, 96, 96, PixelFormats.Bgra32, null, new byte[4], 4));
+            BitmapSource releasedBitmap = BitmapSource.Create(
+                1, 1, 96, 96, PixelFormats.Bgra32, null, new byte[4], 4);
+            releasedBitmap.Freeze();
+            releaseDecoder.SetResult(releasedBitmap);
             BitmapSource completedInFlight = await inFlightLoad;
             await reloadTask;
             BitmapSource completedQueued = await queuedLoad;
