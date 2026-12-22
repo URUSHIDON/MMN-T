@@ -24,3 +24,6 @@ jobs:
 
       - name: Releaseビルド
         run: dotnet build MangaMeeyaNext.csproj --configuration Release --no-restore
+
+      - name: 表示単位ロジックの自動テスト
+        run: dotnet run --project MangaMeeyaNext.Tests/MangaMeeyaNext.Tests.csproj --configuration Release

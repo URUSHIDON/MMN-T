@@ -8,4 +8,7 @@
     <UseWPF>true</UseWPF>
   </PropertyGroup>
 
+  <ItemGroup>
+    <Compile Remove="MangaMeeyaNext.Tests/**/*.cs" />
+  </ItemGroup>
 </Project>

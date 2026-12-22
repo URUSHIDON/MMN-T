@@ -314,53 +314,21 @@ namespace MangaMeeyaNext
         /// 現在位置から始まる表示単位の最終インデックスを返す。
         /// 横長画像、および横長画像の直前ページは単独表示にする。
         /// </summary>
-        private int GetDisplayEndIndex(int startIndex)
-        {
-            if (startIndex < 0 || startIndex >= _imageFiles.Count) return startIndex;
-            if (!_spreadMode) return startIndex;
-            if (_coverAlone && startIndex == 0) return startIndex;
-            if (IsLandscapeImage(startIndex)) return startIndex;
+        private int GetDisplayEndIndex(int startIndex) =>
+            DisplayLayoutPlanner.GetDisplayEndIndex(
+                _imageFiles.Count, startIndex, _spreadMode, _coverAlone, IsLandscapeImage);
 
-            int nextIndex = startIndex + 1;
-            if (nextIndex >= _imageFiles.Count) return startIndex;
-            if (IsLandscapeImage(nextIndex)) return startIndex;
+        private int FindPreviousDisplayStartIndex(int currentIndex) =>
+            DisplayLayoutPlanner.FindPreviousStartIndex(
+                _imageFiles.Count, currentIndex, _spreadMode, _coverAlone, IsLandscapeImage);
 
-            return nextIndex;
-        }
+        private int FindLastDisplayStartIndex() =>
+            DisplayLayoutPlanner.FindLastStartIndex(
+                _imageFiles.Count, _spreadMode, _coverAlone, IsLandscapeImage);
 
-        private int FindPreviousDisplayStartIndex(int currentIndex)
-        {
-            if (currentIndex <= 0) return -1;
-            if (!_spreadMode) return currentIndex - 1;
-
-            int previousStart = -1;
-            int index = 0;
-            while (index < currentIndex)
-            {
-                previousStart = index;
-                int end = GetDisplayEndIndex(index);
-                index = Math.Max(index + 1, end + 1);
-            }
-
-            return previousStart;
-        }
-
-        private int FindLastDisplayStartIndex()
-        {
-            if (_imageFiles.Count == 0) return -1;
-            if (!_spreadMode) return _imageFiles.Count - 1;
-
-            int lastStart = 0;
-            int index = 0;
-            while (index < _imageFiles.Count)
-            {
-                lastStart = index;
-                int end = GetDisplayEndIndex(index);
-                index = Math.Max(index + 1, end + 1);
-            }
-
-            return lastStart;
-        }
+        private int NormalizeDisplayStartIndex(int pageIndex) =>
+            DisplayLayoutPlanner.NormalizeStartIndex(
+                _imageFiles.Count, pageIndex, _spreadMode, _coverAlone, IsLandscapeImage);
 
         private enum ZoomMode
         {
@@ -486,17 +454,7 @@ namespace MangaMeeyaNext
         {
             if (_imageFiles.Count == 0) return;
             int target = Math.Clamp((int)Math.Round(e.NewValue) - 1, 0, _imageFiles.Count - 1);
-            if (_spreadMode)
-            {
-                int index = 0;
-                while (index < target)
-                {
-                    int end = GetDisplayEndIndex(index);
-                    int next = Math.Max(index + 1, end + 1);
-                    if (target < next) { target = index; break; }
-                    index = next;
-                }
-            }
+            target = NormalizeDisplayStartIndex(target);
             if (target != _currentIndex)
             {
                 _currentIndex = target;
@@ -511,17 +469,7 @@ namespace MangaMeeyaNext
             if (dialog.ShowDialog() == true)
             {
                 _currentIndex = dialog.SelectedPage - 1;
-                if (_spreadMode)
-                {
-                    int index = 0;
-                    while (index < _currentIndex)
-                    {
-                        int end = GetDisplayEndIndex(index);
-                        int next = Math.Max(index + 1, end + 1);
-                        if (_currentIndex < next) { _currentIndex = index; break; }
-                        index = next;
-                    }
-                }
+                _currentIndex = NormalizeDisplayStartIndex(_currentIndex);
                 ShowCurrentImage();
             }
         }
@@ -786,23 +734,7 @@ namespace MangaMeeyaNext
             if (_currentIndex >= 0)
             {
                 // 表示モード変更後も、現在位置を含む表示単位の先頭へそろえる。
-                if (_spreadMode)
-                {
-                    int target = _currentIndex;
-                    int index = 0;
-                    while (index < target)
-                    {
-                        int end = GetDisplayEndIndex(index);
-                        int next = Math.Max(index + 1, end + 1);
-                        if (target < next)
-                        {
-                            target = index;
-                            break;
-                        }
-                        index = next;
-                    }
-                    _currentIndex = Math.Min(target, _imageFiles.Count - 1);
-                }
+                _currentIndex = NormalizeDisplayStartIndex(_currentIndex);
                 ShowCurrentImage();
             }
         }
