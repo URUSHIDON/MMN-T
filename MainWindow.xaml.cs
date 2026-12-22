@@ -274,8 +274,9 @@ namespace MangaMeeyaNext
                     LeftPageImage.Visibility = Visibility.Visible;
                     RightPageImage.Visibility = Visibility.Visible;
                     SpreadImagePanel.Visibility = Visibility.Visible;
-                    FileStatusText.Text =
-                        $"{Path.GetFileName(displayPaths[0])} / {Path.GetFileName(displayPaths[1])}";
+                    FileStatusText.Text = second == null
+                        ? Path.GetFileName(displayPaths[0])
+                        : $"{Path.GetFileName(displayPaths[0])} / {Path.GetFileName(displayPaths[1])}";
                 }
 
                 ImagePlaceholder.Visibility = Visibility.Collapsed;
