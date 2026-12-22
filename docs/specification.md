@@ -525,7 +525,7 @@ Nextは64bitプロセスを基本とするため、次の分離構成を採用�
 - SusieBridgeProcessManagerのStartPluginAsync/SendAsync/GetPicturePayloadAsyncを通したx86/x64実プロセス結合テストをCIへ追加。起動Ping、IsSupportedのtrue/false、GetPictureInfo、GetPictureペイロード受信、同一プラグインへの並行要求の直列化、複数プラグインの分離、呼び出し元キャンセル、要求タイムアウト、ブリッジ破棄後の再起動・再取得、正常停止を検証する。x86/x64ブリッジ単体のAPI/ABI試験は別のCI工程で継続する。
 - ProcessManagerの結合試験はテスト用x64 IF DLLによるもので、実在プラグインとの互換性やMainWindow/ImageCacheServiceへの統合を意味しない。
 
-ブリッジ層の基本機能は実装済みだが、メインアプリからの実行経路・実プラグイン互換性・異常系の結合検証は未完了。
+ブリッジ層とSusieBridgeProcessManagerのx86/x64結合テストは実装済み。キャンセル・タイムアウト時の破棄と再起動も検証対象に含む。ネイティブクラッシュ隔離、実プラグイン互換性、メインアプリからの実行経路は未確認。
 
 ### Susie ABIの具体的な呼び出し要件と注意点（調査整理）
 
@@ -573,7 +573,7 @@ Windows x64はWOW64によりx86アプリケーションを実行できる一方�
 - `PluginCatalogService` がプラグインファイルを検出し、拡張子から対象アーキテクチャを分類する。
 - `PluginCatalogSettings` が登録フォルダ、登録解除対象、有効状態、優先順位を保存する。
 - 管理画面から外部フォルダ登録、リロード、有効・無効切替、登録解除、優先順位変更、詳細表示を行う。
-- プラグイン管理UIは検出・登録・有効状態・優先順位を管理する。別層のBridgeはIF DLLロード、基本API呼び出し、画像DIB転送を実装済み。SusieBridgeProcessManagerはプラグインごとの個別プロセス管理、名前付きパイプ割当て、要求直列化、タイムアウト・障害処理を実装し、x64実プロセス結合テストをCIに追加した。管理UIからの実行経路とMainWindow/ImageCacheServiceへの画像ローダー統合は未完了。
+- プラグイン管理UIは検出・登録・有効状態・優先順位を管理する。別層のBridgeはIF DLLロード、基本API呼び出し、画像DIB転送を実装済み。SusieBridgeProcessManagerはプラグインごとの個別プロセス管理、名前付きパイプ割当て、要求直列化、タイムアウト・障害処理を実装し、x86/x64実プロセス結合テストをCIに追加した。管理UIからの実行経路とMainWindow/ImageCacheServiceへの画像ローダー統合は未完了。
 
 仕様参照先：
 - https://toro.d.dooo.jp/dlsphapi.html
@@ -848,7 +848,7 @@ ZIPにはルート直下と`MangaMeeya v7.4b/`配下に同名ファイル群が�
 
 - 直前コミット `48a7c7e` の差分で削除されていたのは `SusieDibDecoder.cs` と `MangaMeeyaNext.Tests/Program.cs` 内のDIBテスト74行。いずれも `93f70a1` で復元済み。該当コミット差分上、ほかのファイル削除は確認されなかった。
 - DIBデコーダー本体と既存テストは復元後のCI run 50978688016でReleaseビルド・自動テスト成功を確認。
-- Susieのブリッジ層は、プロセス・名前付きパイプ・IF API呼び出し・GetPictureペイロード転送まで実装されている。一方、SusieBridgeProcessManagerの実要求結合テストとMainWindow/ImageCacheServiceへの接続は未完了。管理画面から実プラグインを読み込める状態ではない。
+- Susieのブリッジ層は、プロセス・名前付きパイプ・IF API呼び出し・GetPictureペイロード転送まで実装されている。SusieBridgeProcessManagerのx86/x64実要求結合テストも追加済み。MainWindow/ImageCacheServiceへの接続は未完了であり、管理画面から画像ローダー経由で実プラグインを利用できる状態ではない。
 - キーボード/マウス/ジェスチャー/ツールバーは初期実装済みだが、コマンドカタログは11種類。原版175コマンドやサイドボタン、ダブルクリック、長押し等を含む完全再現ではない。
 - キャッシュの容量・先読み設定値は `settings.json` に保存されるが、これらを編集する専用の一般ユーザー向け設定画面は未実装。JSON直接編集で変更する段階。
 - ログ管理、ZIPログ出力、エラー詳細の開閉状態保存、設定バックアップ/世代管理/インポート・エクスポート、ウィンドウ位置復元は合意・設計項目であり、現行mainで実装済みとは扱わない。
@@ -881,7 +881,8 @@ ZIPにはルート直下と`MangaMeeya v7.4b/`配下に同名ファイル群が�
 - [未実装] パスワード入力、不足ボリュームUI、エラー表示・再試行。
 - [実装済] Susieプラグイン検出・管理UI・優先順位・カタログ再スキャン操作。
 - [実装済・CI確認済] x86/x64ブリッジプロセス、名前付きパイプ、IFのGetPluginInfo/IsSupported/GetPictureInfo/GetPicture、GetPicture DIBペイロード転送。
-- [未完了] SusieBridgeProcessManagerの結合テスト、MainWindow/ImageCacheServiceへのローダー統合、実プラグイン互換性確認、クラッシュ/タイムアウトのアプリ統合検証。
+- [実装・CI結合確認済] SusieBridgeProcessManagerのx86/x64実プロセス結合（起動、IF要求、DIB受信、同一プラグイン要求直列化、複数プラグイン分離、キャンセル/タイムアウト後の再起動）。
+- [未完了] MainWindow/ImageCacheServiceへのローダー統合、実プラグイン互換性確認、ネイティブクラッシュ隔離の結合検証。
 
 ## Phase 4：サムネイル・ファイルブラウズ
 - サムネイル一覧・表紙サムネイル。
