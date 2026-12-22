@@ -16,22 +16,38 @@ public sealed class ArchiveImageCollection : IDisposable
 
     private readonly IArchive _archive;
     private readonly IArchiveEntry[] _imageEntries;
+    // ページ判定用のヘッダー読み取りは、画像本体の展開と別Archive/別ゲートで行う。
+    // UIスレッド上の寸法判定が、大きな書庫画像のバックグラウンド展開待ちにならないようにする。
+    private readonly IArchive _headerArchive;
+    private readonly IArchiveEntry[] _headerImageEntries;
     private readonly SemaphoreSlim _archiveGate = new(1, 1);
+    private readonly SemaphoreSlim _headerArchiveGate = new(1, 1);
     private readonly long _maximumImageBytes;
     private volatile bool _disposed;
 
     private ArchiveImageCollection(
-        string archivePath, IArchive archive, long maximumImageBytes,
-        Func<string, bool>? isSupportedImage)
+        string archivePath, IArchive archive, IArchive headerArchive,
+        long maximumImageBytes, Func<string, bool>? isSupportedImage)
     {
         ArchivePath = Path.GetFullPath(archivePath);
         _archive = archive;
+        _headerArchive = headerArchive;
         _maximumImageBytes = maximumImageBytes;
         _imageEntries = archive.Entries
             .Where(entry => !entry.IsDirectory &&
                 !string.IsNullOrWhiteSpace(entry.Key) &&
                 (isSupportedImage?.Invoke(entry.Key) ?? IsSupportedImage(entry.Key)))
             .ToArray();
+        _headerImageEntries = headerArchive.Entries
+            .Where(entry => !entry.IsDirectory &&
+                !string.IsNullOrWhiteSpace(entry.Key) &&
+                (isSupportedImage?.Invoke(entry.Key) ?? IsSupportedImage(entry.Key)))
+            .ToArray();
+
+        if (_imageEntries.Length != _headerImageEntries.Length ||
+            !_imageEntries.Select(entry => entry.Key)
+                .SequenceEqual(_headerImageEntries.Select(entry => entry.Key), StringComparer.Ordinal))
+            throw new InvalidDataException("書庫のヘッダー読み取り用カタログが一致しません。");
 
         Images = Array.AsReadOnly(_imageEntries
             .Select((entry, index) => new ArchiveImageEntry(
@@ -65,14 +81,18 @@ public sealed class ArchiveImageCollection : IDisposable
                 "メモリストリームで扱える範囲（1～2,147,483,647 bytes）を指定してください。");
 
         IArchive? archive = null;
+        IArchive? headerArchive = null;
         try
         {
-            archive = ArchiveFactory.OpenArchive(
-                Path.GetFullPath(archivePath), ReaderOptions.ForFilePath);
-            return new ArchiveImageCollection(archivePath, archive, maximumImageBytes, isSupportedImage);
+            string fullPath = Path.GetFullPath(archivePath);
+            archive = ArchiveFactory.OpenArchive(fullPath, ReaderOptions.ForFilePath);
+            headerArchive = ArchiveFactory.OpenArchive(fullPath, ReaderOptions.ForFilePath);
+            return new ArchiveImageCollection(
+                fullPath, archive, headerArchive, maximumImageBytes, isSupportedImage);
         }
         catch
         {
+            headerArchive?.Dispose();
             archive?.Dispose();
             throw;
         }
@@ -87,19 +107,21 @@ public sealed class ArchiveImageCollection : IDisposable
         ArgumentNullException.ThrowIfNull(image);
         ObjectDisposedException.ThrowIf(_disposed, this);
         ValidateImageEntry(image);
-        IArchiveEntry entry = _imageEntries[image.Index];
+        IArchiveEntry entry = _headerImageEntries[image.Index];
         ValidateReadableEntry(entry);
 
-        _archiveGate.Wait();
+        // 画像本体の展開が保持する _archiveGate とは独立しているため、
+        // ページ寸法判定が先読み/表示画像の展開完了を同期的に待たない。
+        _headerArchiveGate.Wait();
         try
         {
             ObjectDisposedException.ThrowIf(_disposed, this);
             Stream inner = entry.OpenEntryStream();
-            return new ArchiveEntryLeaseStream(inner, _archiveGate);
+            return new ArchiveEntryLeaseStream(inner, _headerArchiveGate);
         }
         catch
         {
-            _archiveGate.Release();
+            _headerArchiveGate.Release();
             throw;
         }
     }
@@ -203,9 +225,18 @@ public sealed class ArchiveImageCollection : IDisposable
         _archiveGate.Wait();
         try
         {
-            if (_disposed) return;
-            _disposed = true;
-            _archive.Dispose();
+            _headerArchiveGate.Wait();
+            try
+            {
+                if (_disposed) return;
+                _disposed = true;
+                _archive.Dispose();
+                _headerArchive.Dispose();
+            }
+            finally
+            {
+                _headerArchiveGate.Release();
+            }
         }
         finally
         {
