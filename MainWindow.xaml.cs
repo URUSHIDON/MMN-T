@@ -1416,16 +1416,14 @@ namespace MangaMeeyaNext
             shutdownStage.Restart();
             try
             {
-                await _susieLoader.DisposeAsync();
-            }
-            finally
-            {
-                ShutdownTimingDiagnostics.RecordElapsed("Susieローダー破棄", shutdownStage);
-            }
-
-            try
-            {
-                await Task.CompletedTask;
+                try
+                {
+                    await _susieLoader.DisposeAsync();
+                }
+                finally
+                {
+                    ShutdownTimingDiagnostics.RecordElapsed("Susieローダー破棄", shutdownStage);
+                }
             }
             catch (Exception ex)
             {
@@ -1439,13 +1437,16 @@ namespace MangaMeeyaNext
             shutdownStage.Restart();
             try
             {
-                _settings.Save();
-                _keyConfig.Save();
-                _gestureSettings.Save();
-            }
-            finally
-            {
-                ShutdownTimingDiagnostics.RecordElapsed("設定保存", shutdownStage);
+                try
+                {
+                    _settings.Save();
+                    _keyConfig.Save();
+                    _gestureSettings.Save();
+                }
+                finally
+                {
+                    ShutdownTimingDiagnostics.RecordElapsed("設定保存", shutdownStage);
+                }
             }
             catch (Exception ex)
             {
