@@ -34,11 +34,6 @@ public static class DisplayLayoutPlanner
         if (nextIndex >= pageCount || isLandscape(nextIndex))
             return startIndex;
 
-        // 次の次が結合見開き画像なら、その直前ページも単独にする。
-        // そのページを前の見開きへ巻き込まないよう、ここで組み合わせを切る。
-        if (nextIndex + 1 < pageCount && isLandscape(nextIndex + 1))
-            return startIndex;
-
         return nextIndex;
     }
 
@@ -59,8 +54,9 @@ public static class DisplayLayoutPlanner
         if (isLandscape(startIndex))
             return true;
 
-        int nextIndex = startIndex + 1;
-        return nextIndex < pageCount && isLandscape(nextIndex);
+        // 表示単位の開始ページ自体が横長の場合だけ単ページレイアウトにする。
+        // 次ページが横長かどうかは、直前の縦長ページを単独表示にする理由にはならない。
+        return false;
     }
 
     public static int NormalizeStartIndex(

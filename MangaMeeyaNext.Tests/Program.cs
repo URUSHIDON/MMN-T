@@ -555,15 +555,22 @@ internal static class Program
         Run("横長の結合見開き画像は単独", () =>
             Equal(2, End(5, 2, true, false, 2)));
 
-        Run("横長画像の直前ページを前の見開きへ巻き込まない", () =>
+        Run("横長画像の直前2ページは通常の見開き", () =>
         {
-            Equal(0, End(5, 0, true, false, 2));
-            Equal(1, End(5, 1, true, false, 2));
-            Equal(2, End(5, 2, true, false, 2));
+            Equal(1, End(5, 0, true, false, 4));
+            Equal(3, End(5, 2, true, false, 4));
+            Equal(false, DisplayLayoutPlanner.IsSinglePageDisplay(5, 2, true, false, IsLandscape(4)));
+            Equal(false, DisplayLayoutPlanner.IsSinglePageDisplay(5, 3, true, false, IsLandscape(4)));
         });
 
-        Run("横長画像の後ろは次の表示単位", () =>
-            Equal(3, DisplayLayoutPlanner.FindNextStartIndex(5, 2, true, false, IsLandscape(2))));
+        Run("横長画像だけを単独表示してページ送りする", () =>
+        {
+            Equal(4, End(5, 4, true, false, 4));
+            Equal(true, DisplayLayoutPlanner.IsSinglePageDisplay(5, 4, true, false, IsLandscape(4)));
+            Equal(2, DisplayLayoutPlanner.FindNextStartIndex(5, 0, true, false, IsLandscape(4)));
+            Equal(4, DisplayLayoutPlanner.FindNextStartIndex(5, 2, true, false, IsLandscape(4)));
+            Equal(2, DisplayLayoutPlanner.FindPreviousStartIndex(5, 4, true, false, IsLandscape(4)));
+        });
 
         Run("奇数枚の末尾は空白を伴う見開きレイアウト", () =>
         {
@@ -571,11 +578,11 @@ internal static class Program
             Equal(false, DisplayLayoutPlanner.IsSinglePageDisplay(5, 4, true, false, _ => false));
         });
 
-        Run("表紙・結合見開き・直前ページは単ページレイアウト", () =>
+        Run("表紙・結合見開き画像は単ページレイアウト", () =>
         {
             Equal(true, DisplayLayoutPlanner.IsSinglePageDisplay(5, 0, true, true, _ => false));
             Equal(true, DisplayLayoutPlanner.IsSinglePageDisplay(5, 2, true, false, IsLandscape(2)));
-            Equal(true, DisplayLayoutPlanner.IsSinglePageDisplay(5, 1, true, false, IsLandscape(2)));
+            Equal(false, DisplayLayoutPlanner.IsSinglePageDisplay(5, 1, true, false, IsLandscape(2)));
             Equal(false, DisplayLayoutPlanner.IsSinglePageDisplay(5, 1, true, false, _ => false));
         });
 
@@ -588,7 +595,7 @@ internal static class Program
 
         Run("横長ページを含むページ指定の正規化", () =>
         {
-            Equal(1, Normalize(5, 1, true, false, 2));
+            Equal(0, Normalize(5, 1, true, false, 2));
             Equal(2, Normalize(5, 2, true, false, 2));
             Equal(3, Normalize(5, 4, true, false, 2));
         });
