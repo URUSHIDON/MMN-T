@@ -287,7 +287,7 @@
 | E-81 | キャッシュ共通化 | GetDecodedAsyncで同じキーを複数回要求する | デコードは一度だけ実行され、結果は通常画像と同じLRUキャッシュに保持される | 自動テスト実装済み・CI成功（68件中） |
 
 
-| F-10 | Susie画像ローダーサービス結合 | x86/x64テストIF DLLでサービス初期化、画像IF確認、IsSupported、GetPicture、DIB変換、StandardFirstフォールバック、共通キャッシュ登録を実行 | 両bit数でSusie画像をBitmapSourceへ変換でき、標準ローダーとの優先順位と共通キャッシュが機能する | CI成功（run 50992111990、68件成功/0件失敗） |
+| F-10 | Susie画像ローダーサービス結合 | x86/x64テストIF DLLでサービス初期化、画像IF確認、IsSupported、GetPicture、DIB変換、StandardFirstフォールバック、共通キャッシュ登録を実行 | 両bit数でSusie画像をBitmapSourceへ変換でき、標準ローダーとの優先順位と共通キャッシュが機能する | CI成功（run 50997199485、68件成功/0件失敗） |
 
 
 ### E. MainWindow Susie画像表示統合（CI/実機確認）
@@ -302,10 +302,10 @@
 | E-87 | 書庫画像の既存経路維持 | ZIP/RAR内の標準対応画像を開く | 書庫画像は従来のストリーム経路で表示し、Susieメモリ入力未対応による影響を受けない | ソース経路維持を確認・Windows実機確認待ち |
 
 
-| E-88 | Susie専用拡張子の列挙 | テストIFの既定拡張子.tstを登録し、フォルダ走査・ファイル選択・ドロップ候補へ追加 | Susieが宣言した拡張子の画像ファイルを一覧へ含め、最終的な可否はIsSupportedで判定する | サービス側の拡張子判定CI成功（run 50992111990）。MainWindowのフォルダ列挙・ファイル選択・ドロップ判定はソース統合済み・Windows実機確認待ち |
+| E-88 | Susie専用拡張子の列挙 | テストIFの既定拡張子.tstを登録し、フォルダ走査・ファイル選択・ドロップ候補へ追加 | Susieが宣言した拡張子の画像ファイルを一覧へ含め、最終的な可否はIsSupportedで判定する | サービス側の拡張子判定CI成功（run 50997199485）。MainWindowのフォルダ列挙・ファイル選択・ドロップ判定はソース統合済み・Windows実機確認待ち |
 
 
-| F-11 | MainWindow統合・Bridge配置 | ReleaseビルドでMainWindow統合後のコンパイルと、出力先のx86/x64 Bridge、既存SusieネイティブIF結合テストを確認 | アプリと両Bridgeがビルドされ、x86/x64の既存API結合テストが成功する | CI成功（run 50992111990、68件成功/0件失敗） |
+| F-11 | MainWindow統合・Bridge配置 | ReleaseビルドでMainWindow統合後のコンパイルと、出力先のx86/x64 Bridge、既存SusieネイティブIF結合テストを確認 | アプリと両Bridgeがビルドされ、x86/x64の既存API結合テストが成功する | CI成功（run 50997199485、68件成功/0件失敗） |
 
 
 ### Susie統合の確認範囲

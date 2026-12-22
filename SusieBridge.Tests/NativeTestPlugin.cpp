@@ -4,17 +4,6 @@
 extern "C" __declspec(dllexport) int __stdcall GetPluginInfoW(
     int infoNumber, wchar_t* buffer, int bufferLength)
 {
-    HMODULE module = nullptr;
-    if (GetModuleHandleExW(
-            GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
-            reinterpret_cast<LPCWSTR>(&GetPluginInfoW), &module))
-    {
-        wchar_t modulePath[MAX_PATH] = {};
-        if (GetModuleFileNameW(module, modulePath, MAX_PATH) > 0 &&
-            wcsstr(modulePath, L"bad-plugin") != nullptr)
-            return -1; // 初期化失敗プラグインの継続試験用
-    }
-
     const wchar_t* values[] = {
         L"00IN",
         L"MangaMeeyaNext CI Test IF",
