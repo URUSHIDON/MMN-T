@@ -207,17 +207,14 @@ namespace MangaMeeyaNext
             try
             {
                 BitmapSource first = LoadBitmap(_imageFiles[_currentIndex]);
-                bool cover = _spreadMode && _coverAlone && _currentIndex == 0;
-                bool landscapeImage = _spreadMode && !cover &&
-                    IsLandscapeImage(_currentIndex);
+                bool landscapeImage = _spreadMode && IsLandscapeImage(_currentIndex);
 
-                // 横長画像は、見開きモード中でも1ページとして中央に表示する。
-                // 次の画像が横長の場合も、通常ページと組み合わせず単独表示にする。
-                bool nextIsLandscape = _spreadMode && !cover &&
-                    !landscapeImage && _currentIndex + 1 < _imageFiles.Count &&
-                    IsLandscapeImage(_currentIndex + 1);
+                // 表示単位の判定はページ移動・ページ指定・ステータス表示と同じ計算結果を使う。
+                // これにより横長画像の直前ページを含む例外条件でも表示内容が食い違わない。
+                bool singlePage = !_spreadMode ||
+                    GetDisplayEndIndex(_currentIndex) == _currentIndex;
 
-                if (!_spreadMode || cover || landscapeImage || nextIsLandscape)
+                if (singlePage)
                 {
                     CurrentImage.Source = first;
                     CurrentImage.Visibility = Visibility.Visible;
