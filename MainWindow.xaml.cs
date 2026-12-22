@@ -576,30 +576,51 @@ namespace MangaMeeyaNext
             UpdatePageStatus();
             FileStatusText.Text = displayPaths.Length == 1
                 ? GetImageDisplayName(displayPaths[0])
-                : $"{Path.GetFileName(displayPaths[0])} / {GetImageDisplayName(displayPaths[^1])}";
+                : $"{GetImageDisplayName(displayPaths[0])} / {GetImageDisplayName(displayPaths[^1])}";
             CacheStatusText.Text = "先読み: 表示画像を読み込み中…";
 
             try
             {
-                BitmapSource first = await GetImageAsync(displayPaths[0], requestCts.Token);
-                BitmapSource? second = displayPaths.Length > 1
-                    ? await GetImageAsync(displayPaths[1], requestCts.Token)
-                    : null;
-
-                if (requestCts.IsCancellationRequested || requestId != _displayRequestId)
-                    return;
-
                 bool landscapeImage = _spreadMode && IsLandscapeImage(_currentIndex);
                 bool singlePage = DisplayLayoutPlanner.IsSinglePageDisplay(
                     _imageFiles.Count, _currentIndex, _spreadMode, _coverAlone, IsLandscapeImage);
+
+                BitmapSource? first;
+                BitmapSource? second = null;
+                Exception? firstError = null;
+                Exception? secondError = null;
+
+                if (singlePage)
+                {
+                    // 単ページは従来どおり、失敗したページ全体をエラー表示する。
+                    first = await GetImageAsync(displayPaths[0], requestCts.Token);
+                }
+                else
+                {
+                    // 見開きの左右は独立して読み込み、一方の失敗で正常側を失わない。
+                    SpreadImageLoadResult<BitmapSource> result =
+                        await SpreadImageLoadCoordinator.LoadAsync(
+                            GetImageAsync,
+                            displayPaths[0],
+                            displayPaths.Length > 1 ? displayPaths[1] : null,
+                            requestCts.Token);
+                    first = result.FirstImage;
+                    firstError = result.FirstError;
+                    second = result.SecondImage;
+                    secondError = result.SecondError;
+                }
+
+                if (requestCts.IsCancellationRequested || requestId != _displayRequestId)
+                    return;
 
                 if (singlePage)
                 {
                     CurrentImage.Source = first;
                     CurrentImage.Visibility = Visibility.Visible;
                     LeftPageImage.Visibility = RightPageImage.Visibility = Visibility.Collapsed;
+                    LeftPageErrorPanel.Visibility = RightPageErrorPanel.Visibility = Visibility.Collapsed;
                     SpreadImagePanel.Visibility = Visibility.Collapsed;
-                    FileStatusText.Text = Path.GetFileName(displayPaths[0]);
+                    FileStatusText.Text = GetImageDisplayName(displayPaths[0]);
                     if (landscapeImage)
                         FileStatusText.Text += "（横長画像・単ページ表示）";
                 }
@@ -609,12 +630,39 @@ namespace MangaMeeyaNext
                     CurrentImage.Visibility = Visibility.Collapsed;
                     LeftPageImage.Source = _rightToLeft ? second : first;
                     RightPageImage.Source = _rightToLeft ? first : second;
+                    // 失敗・空白側に前のページのサイズが残らないよう、いったん自動サイズへ戻す。
+                    if (LeftPageImage.Source is null)
+                    {
+                        LeftPageImage.Width = double.NaN;
+                        LeftPageImage.Height = double.NaN;
+                    }
+                    if (RightPageImage.Source is null)
+                    {
+                        RightPageImage.Width = double.NaN;
+                        RightPageImage.Height = double.NaN;
+                    }
+
+                    Exception? leftError = _rightToLeft ? secondError : firstError;
+                    Exception? rightError = _rightToLeft ? firstError : secondError;
+                    LeftPageErrorText.Text = leftError?.Message ?? "";
+                    RightPageErrorText.Text = rightError?.Message ?? "";
+                    LeftPageErrorPanel.Visibility = leftError is null
+                        ? Visibility.Collapsed : Visibility.Visible;
+                    RightPageErrorPanel.Visibility = rightError is null
+                        ? Visibility.Collapsed : Visibility.Visible;
+
                     LeftPageImage.Visibility = Visibility.Visible;
                     RightPageImage.Visibility = Visibility.Visible;
                     SpreadImagePanel.Visibility = Visibility.Visible;
-                    FileStatusText.Text = second == null
-                        ? Path.GetFileName(displayPaths[0])
-                        : $"{Path.GetFileName(displayPaths[0])} / {GetImageDisplayName(displayPaths[1])}";
+
+                    string firstStatus = GetImageDisplayName(displayPaths[0]) +
+                        (firstError is null ? "" : "（読み込み失敗）");
+                    string secondStatus = displayPaths.Length > 1
+                        ? GetImageDisplayName(displayPaths[1]) +
+                          (secondError is null ? "" : "（読み込み失敗）")
+                        : "";
+                    FileStatusText.Text = secondStatus.Length == 0
+                        ? firstStatus : $"{firstStatus} / {secondStatus}";
                 }
 
                 ImagePlaceholder.Visibility = Visibility.Collapsed;
@@ -632,13 +680,14 @@ namespace MangaMeeyaNext
                 if (requestId != _displayRequestId) return;
                 CurrentImage.Source = LeftPageImage.Source = RightPageImage.Source = null;
                 CurrentImage.Visibility = LeftPageImage.Visibility = RightPageImage.Visibility = Visibility.Collapsed;
+                LeftPageErrorPanel.Visibility = RightPageErrorPanel.Visibility = Visibility.Collapsed;
                 SpreadImagePanel.Visibility = Visibility.Collapsed;
                 _displayedImagePaths = Array.Empty<string>();
                 _imageCache.SetPinnedPaths(Array.Empty<string>());
                 ImagePlaceholder.Text =
-                    $"画像を読み込めません\n{Path.GetFileName(displayPaths[0])}\n{ex.Message}";
+                    $"画像を読み込めません\n{GetImageDisplayName(displayPaths[0])}\n{ex.Message}";
                 ImagePlaceholder.Visibility = Visibility.Visible;
-                FileStatusText.Text = Path.GetFileName(displayPaths[0]);
+                FileStatusText.Text = GetImageDisplayName(displayPaths[0]);
                 CacheStatusText.Text = "先読み: 読み込みエラー";
             }
             finally
@@ -838,14 +887,19 @@ namespace MangaMeeyaNext
             {
                 var l = LeftPageImage.Source as BitmapSource;
                 var r = RightPageImage.Source as BitmapSource;
-                double w = (l?.Width ?? 0) + (r?.Width ?? 0);
-                double h = Math.Max(l?.Height ?? 0, r?.Height ?? 0);
+                // 片側が未読込（エラーまたは最終ページの空白）の場合も、反対側と同じ幅の枠として見開き全体を計算する。
+                double referenceWidth = l?.Width ?? r?.Width ?? 0;
+                double referenceHeight = Math.Max(l?.Height ?? 0, r?.Height ?? 0);
+                double leftWidth = l?.Width ?? referenceWidth;
+                double rightWidth = r?.Width ?? referenceWidth;
+                double w = leftWidth + rightWidth;
+                double h = Math.Max(l?.Height ?? referenceHeight, r?.Height ?? referenceHeight);
                 if (w <= 0 || h <= 0) return;
                 double sx = vw / w, sy = vh / h;
                 double z = _zoomMode switch { ZoomMode.FitWindow => Math.Min(sx, sy), ZoomMode.FitWidth => sx, ZoomMode.FitHeight => sy, ZoomMode.OriginalSize => 1, ZoomMode.Custom => _customZoom, _ => 1 };
-                // 片側が空白の最終見開きでも左右のページ枠を維持し、見開き全体を中央配置する。
-                double pageWidth = (l?.Width ?? r!.Width) * z;
-                double pageHeight = (l?.Height ?? r!.Height) * z;
+                // 左右どちらかが空白でも、残ったページを見開き時と同じページ幅で配置する。
+                double pageWidth = referenceWidth * z;
+                double pageHeight = referenceHeight * z;
                 LeftPageImage.Width = pageWidth;
                 RightPageImage.Width = pageWidth;
                 LeftPageImage.Height = l != null ? l.Height*z : pageHeight;

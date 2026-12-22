@@ -140,16 +140,60 @@
                             HorizontalAlignment="Center"
                             VerticalAlignment="Center"
                             Visibility="Collapsed">
-                    <Image x:Name="LeftPageImage"
-                           Stretch="Uniform"
-                           VerticalAlignment="Center"
-                           Visibility="Visible"
-                           SnapsToDevicePixels="True"/>
-                    <Image x:Name="RightPageImage"
-                           Stretch="Uniform"
-                           VerticalAlignment="Center"
-                           Visibility="Visible"
-                           SnapsToDevicePixels="True"/>
+                    <Grid x:Name="LeftPageCell">
+                        <Image x:Name="LeftPageImage"
+                               Stretch="Uniform"
+                               VerticalAlignment="Center"
+                               Visibility="Visible"
+                               SnapsToDevicePixels="True"/>
+                        <Border x:Name="LeftPageErrorPanel"
+                                Visibility="Collapsed"
+                                Background="#FF333333"
+                                BorderBrush="#FF777777"
+                                BorderThickness="1"
+                                Padding="12"
+                                MinWidth="140"
+                                MinHeight="180">
+                            <StackPanel VerticalAlignment="Center">
+                                <TextBlock Text="画像を読み込めません"
+                                           Foreground="#FFFFD0D0"
+                                           FontWeight="SemiBold"
+                                           TextAlignment="Center"
+                                           Margin="0,0,0,8"/>
+                                <TextBlock x:Name="LeftPageErrorText"
+                                           Foreground="White"
+                                           TextWrapping="Wrap"
+                                           TextAlignment="Center"/>
+                            </StackPanel>
+                        </Border>
+                    </Grid>
+                    <Grid x:Name="RightPageCell">
+                        <Image x:Name="RightPageImage"
+                               Stretch="Uniform"
+                               VerticalAlignment="Center"
+                               Visibility="Visible"
+                               SnapsToDevicePixels="True"/>
+                        <Border x:Name="RightPageErrorPanel"
+                                Visibility="Collapsed"
+                                Background="#FF333333"
+                                BorderBrush="#FF777777"
+                                BorderThickness="1"
+                                Padding="12"
+                                MinWidth="140"
+                                MinHeight="180">
+                            <StackPanel VerticalAlignment="Center">
+                                <TextBlock Text="画像を読み込めません"
+                                           Foreground="#FFFFD0D0"
+                                           FontWeight="SemiBold"
+                                           TextAlignment="Center"
+                                           Margin="0,0,0,8"/>
+                                <TextBlock x:Name="RightPageErrorText"
+                                           Foreground="White"
+                                           TextWrapping="Wrap"
+                                           TextAlignment="Center"/>
+                            </StackPanel>
+                        </Border>
+                    </Grid>
                 </StackPanel>
                 <Canvas x:Name="GestureOverlay" IsHitTestVisible="False" Visibility="Collapsed">
                     <Polyline x:Name="GestureTrail" Stroke="#FF6CCBFF" StrokeThickness="3" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"/>

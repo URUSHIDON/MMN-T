@@ -1,6 +1,7 @@
 using MangaMeeyaNext;
 using System.Buffers.Binary;
 using System.IO;
+using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
@@ -15,6 +16,96 @@ internal static class Program
     [STAThread]
     private static async Task Main()
     {
+        await RunAsync("見開きの先頭画像が失敗しても後続画像を取得する", async () =>
+        {
+            SpreadImageLoadResult<string> result = await SpreadImageLoadCoordinator.LoadAsync(
+                (path, _) => path == "broken"
+                    ? Task.FromException<string>(new InvalidDataException("先頭画像が破損"))
+                    : Task.FromResult(path),
+                "broken", "healthy");
+            Equal<string?>(null, result.FirstImage);
+            Equal("先頭画像が破損", result.FirstError?.Message);
+            Equal("healthy", result.SecondImage);
+            Equal<Exception?>(null, result.SecondError);
+        });
+
+        await RunAsync("見開きの後続画像が失敗しても先頭画像を保持する", async () =>
+        {
+            SpreadImageLoadResult<string> result = await SpreadImageLoadCoordinator.LoadAsync(
+                (path, _) => path == "broken"
+                    ? Task.FromException<string>(new InvalidDataException("後続画像が破損"))
+                    : Task.FromResult(path),
+                "healthy", "broken");
+            Equal("healthy", result.FirstImage);
+            Equal<Exception?>(null, result.FirstError);
+            Equal<string?>(null, result.SecondImage);
+            Equal("後続画像が破損", result.SecondError?.Message);
+        });
+
+        await RunAsync("見開きの両画像が失敗した場合は両方のエラーを保持する", async () =>
+        {
+            SpreadImageLoadResult<string> result = await SpreadImageLoadCoordinator.LoadAsync(
+                (path, _) => Task.FromException<string>(new InvalidDataException(path)),
+                "broken-left", "broken-right");
+            Equal<string?>(null, result.FirstImage);
+            Equal("broken-left", result.FirstError?.Message);
+            Equal<string?>(null, result.SecondImage);
+            Equal("broken-right", result.SecondError?.Message);
+        });
+
+        await RunAsync("見開きの単独末尾ページは2枚目を読み込まない", async () =>
+        {
+            int calls = 0;
+            SpreadImageLoadResult<string> result = await SpreadImageLoadCoordinator.LoadAsync(
+                (path, _) =>
+                {
+                    calls++;
+                    return Task.FromResult(path);
+                },
+                "last-page", null);
+            Equal(1, calls);
+            Equal("last-page", result.FirstImage);
+            Equal<Exception?>(null, result.FirstError);
+            Equal<string?>(null, result.SecondImage);
+            Equal<Exception?>(null, result.SecondError);
+        });
+
+        await RunAsync("見開き読み込みはキャンセルを呼び出し元へ伝播する", async () =>
+        {
+            using var cancellation = new CancellationTokenSource();
+            cancellation.Cancel();
+            bool canceled = false;
+            try
+            {
+                await SpreadImageLoadCoordinator.LoadAsync(
+                    (path, token) => Task.FromResult(path),
+                    "first", "second", cancellation.Token);
+            }
+            catch (OperationCanceledException) { canceled = true; }
+            Equal(true, canceled);
+        });
+
+        await RunAsync("見開きの先頭読み込み中にキャンセルされたら2枚目を開始しない", async () =>
+        {
+            using var cancellation = new CancellationTokenSource();
+            int calls = 0;
+            bool canceled = false;
+            try
+            {
+                await SpreadImageLoadCoordinator.LoadAsync(
+                    (path, token) =>
+                    {
+                        calls++;
+                        cancellation.Cancel();
+                        return Task.FromResult(path);
+                    },
+                    "first", "second", cancellation.Token);
+            }
+            catch (OperationCanceledException) { canceled = true; }
+            Equal(true, canceled);
+            Equal(1, calls);
+        });
+
         if (Environment.GetEnvironmentVariable("MMN_SUSIE_INTEGRATION") == "1")
             await RunAsync("SusieBridgeProcessManagerの実プロセス結合テスト", RunSusieProcessManagerIntegrationAsync);
         Run("Susieローダー優先順位の既定値は標準ローダー優先", () =>
