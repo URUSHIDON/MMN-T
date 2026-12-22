@@ -1,4 +1,3 @@
-using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.IO.Pipes;
 using System.Security.Cryptography;
@@ -10,6 +9,7 @@ public sealed class SusieBridgeFailurePolicy
 {
     private readonly int _maximumFailures;
     private readonly TimeSpan _window;
+    private readonly object _sync = new();
     private readonly Dictionary<string, Queue<DateTimeOffset>> _failures = new(StringComparer.OrdinalIgnoreCase);
     private readonly HashSet<string> _disabled = new(StringComparer.OrdinalIgnoreCase);
 
@@ -21,30 +21,42 @@ public sealed class SusieBridgeFailurePolicy
         if (_window <= TimeSpan.Zero) throw new ArgumentOutOfRangeException(nameof(window));
     }
 
-    public bool IsDisabled(string pluginPath) => _disabled.Contains(Normalize(pluginPath));
+    public bool IsDisabled(string pluginPath)
+    {
+        lock (_sync) return _disabled.Contains(Normalize(pluginPath));
+    }
 
     public bool RecordFailure(string pluginPath, DateTimeOffset? now = null)
     {
         string key = Normalize(pluginPath);
-        if (_disabled.Contains(key)) return true;
-        DateTimeOffset timestamp = now ?? DateTimeOffset.UtcNow;
-        if (!_failures.TryGetValue(key, out Queue<DateTimeOffset>? history))
-            _failures[key] = history = new Queue<DateTimeOffset>();
-        while (history.Count > 0 && timestamp - history.Peek() > _window)
-            history.Dequeue();
-        history.Enqueue(timestamp);
-        if (history.Count < _maximumFailures) return false;
-        _disabled.Add(key);
-        return true;
+        lock (_sync)
+        {
+            if (_disabled.Contains(key)) return true;
+            DateTimeOffset timestamp = now ?? DateTimeOffset.UtcNow;
+            if (!_failures.TryGetValue(key, out Queue<DateTimeOffset>? history))
+                _failures[key] = history = new Queue<DateTimeOffset>();
+            while (history.Count > 0 && timestamp - history.Peek() > _window)
+                history.Dequeue();
+            history.Enqueue(timestamp);
+            if (history.Count < _maximumFailures) return false;
+            _disabled.Add(key);
+            return true;
+        }
     }
 
-    public void RecordSuccess(string pluginPath) => _failures.Remove(Normalize(pluginPath));
+    public void RecordSuccess(string pluginPath)
+    {
+        lock (_sync) _failures.Remove(Normalize(pluginPath));
+    }
 
     public void Reset(string pluginPath)
     {
         string key = Normalize(pluginPath);
-        _failures.Remove(key);
-        _disabled.Remove(key);
+        lock (_sync)
+        {
+            _failures.Remove(key);
+            _disabled.Remove(key);
+        }
     }
 
     private static string Normalize(string path) =>
