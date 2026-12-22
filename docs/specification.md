@@ -456,10 +456,10 @@ NextではZIP・RARを重要対応対象とする。LZH等はライセンス・�
 - 書庫内画像のキーは書庫インスタンスごとの仮想キーとし、実ファイルパスとキャッシュキーを混同しない。
 - 横長画像判定はImageHeaderReaderでPNG/JPEG/GIF/BMP/TIFFのヘッダーを直接解析する。シーク不可の書庫ストリームに対応し、画像全体のメモリ展開を避ける。JPEGマーカー数・TIFF IFDエントリ数に上限を設け、ヘッダー走査は最大16MiBに制限する。切り詰めデータや異常に遠いIFDオフセットは安全に判定失敗として扱う。BigTIFF、特殊TIFFの寸法オフセット形式など未対応ケースは通常ページ扱いとなる可能性がある。
 - 書庫切替時は旧表示・先読みをキャンセルし、既に開始済みのデコード処理が完了してから旧書庫を破棄する。
-- SusieプラグインのDLLロード・SPI関数呼び出し・画像デコードは未実装。制御メッセージのフレーム基盤を追加した段階。
+- Susie IFプラグインのDLLロード、GetPluginInfo/IsSupported/GetPictureInfo/GetPicture呼び出し、GetPictureのDIBペイロード転送、WPF BitmapSourceへの変換基盤まで実装済み。SusieBridgeProcessManagerを介した実プロセス結合テストも追加した。MainWindow/ImageCacheServiceへのローダー統合は未実装。
 - RAR4/RAR5、solid、分割書庫、暗号化書庫の対応範囲は、実際のサンプルで追加検証が必要。パスワード入力・複数ボリューム不足時のUI処理は未実装。ZIP/RARの書庫切替・画像表示・高速ページ送り・フォルダへの切替・終了時のファイル解放は実機テスト対象。
 
-## 9.3 Susieプラグイン [合意]
+## 9.3 Susieプラグイン [合意・管理基盤/IFブリッジ初期実装済]
 
 - アプリ内`Plugins`フォルダを自動検出。
 - 外部フォルダの手動登録。
@@ -510,7 +510,7 @@ Nextは64bitプロセスを基本とするため、次の分離構成を採用�
 6. IFとAXは別の機能契約として扱う。画像ローダーとアーカイバの優先順位を混同しない。
 7. プラグイン呼び出しのスレッド安全性は一律に仮定しない。初期実装はプラグイン単位で直列化し、後で安全性を確認したものだけ並列化を検討する。
 
-### Susieブリッジ制御プロトコル基盤（初期実装）
+### Susieブリッジ制御プロトコル・IF API実装
 
 - SusieBridgeProtocolを追加し、名前付きパイプ等のストリーム上で使用する制御フレーム形式を定義した。
 - フレームは4バイトlittle-endianの本文長とUTF-8 JSON本文で構成する。
@@ -522,7 +522,8 @@ Nextは64bitプロセスを基本とするため、次の分離構成を採用�
 - 制御フレームの要求/応答、x86/x64ブリッジの発行、名前付きパイプ接続、プラグインDLLのロード、GetPluginInfo、IsSupported、GetPictureInfo、GetPictureのIF API呼び出し、GetPictureのDIBペイロード転送まで実装済み。
 - 画像データ本体はJSON/Base64へ埋め込まず、制御応答の直後にBITMAPINFOブロックと画素データをバイナリ転送する。合計512MiB上限を設ける。
 - CIではx86/x64ブリッジのプロセス起動・名前付きパイプ相互接続、x86/x64のネイティブIFテストDLLを用いたGetPictureInfo/GetPicture、メモリ所有権とペイロード転送を検証する。
-- ただしSusieBridgeProcessManagerのStartPluginAsync/SendAsync/GetPicturePayloadAsyncを通した結合テストは未完了。MainWindow/ImageCacheServiceへのローダー統合も未実装であり、実際のSusieプラグインとの互換性は未検証。
+- SusieBridgeProcessManagerのStartPluginAsync/SendAsync/GetPicturePayloadAsyncを通したx64実プロセス結合テストをCIへ追加。起動Ping、IsSupportedのtrue/false、GetPictureInfo、GetPictureペイロード受信、呼び出し元キャンセル、要求タイムアウト、ブリッジ破棄後の再起動・再取得、正常停止を検証する。x86/x64ブリッジ単体のAPI/ABI試験は別のCI工程で継続する。
+- ProcessManagerの結合試験はテスト用x64 IF DLLによるもので、実在プラグインとの互換性やMainWindow/ImageCacheServiceへの統合を意味しない。
 
 ブリッジ層の基本機能は実装済みだが、メインアプリからの実行経路・実プラグイン互換性・異常系の結合検証は未完了。
 
@@ -565,14 +566,14 @@ Windows x64はWOW64によりx86アプリケーションを実行できる一方�
 - `SusieBridgeFailurePolicy` はプラグインごとに失敗を追跡し、既定で1分間に3回の起動/IPC失敗でそのプラグインを無効化する。成功時は連続失敗履歴を解除する。明示的な再有効化では履歴をリセットする。
 - 現段階では自動再起動スケジューラ、前回起動時のクラッシュ記録の永続化、管理画面への状態連携は未実装。呼び出し元による再起動要求は失敗回数の上限で抑止する。
 - ブリッジの停止・障害処理・登録解除ではSPIファイルを削除・変更しない。
-- 常駐サーバーは現段階でPingのみ成功応答し、SPI関数操作には未対応。SPI DLLロード・ABI呼び出し・画像/書庫データ転送は次工程。
+- Bridge常駐サーバーはPingに加え、GetPluginInfo/IsSupported/GetPictureInfo/GetPictureを実行する。GetPictureはBITMAPINFOと画素データを制御応答に続けてバイナリ転送する。書庫AX API（GetArchiveInfo/GetFileInfo/GetFile）は未実装。
 - 自動テストはパイプ名のプラグイン間分離、失敗回数のプラグイン単位管理、成功時リセット、時間窓を検証する。実プロセスのクラッシュ隔離は別途テストする。
 ### 初期プラグイン管理基盤
 
 - `PluginCatalogService` がプラグインファイルを検出し、拡張子から対象アーキテクチャを分類する。
 - `PluginCatalogSettings` が登録フォルダ、登録解除対象、有効状態、優先順位を保存する。
 - 管理画面から外部フォルダ登録、リロード、有効・無効切替、登録解除、優先順位変更、詳細表示を行う。
-- この段階ではプラグインDLLのロード、API呼び出し、画像デコード、書庫展開は行わない。制御フレーム基盤とx86/x64ブリッジの起動・異bit数IPCスモークテストまで実装済み。プラグインごとの個別プロセス管理、名前付きパイプの割当て、ABI呼び出し・データ転送・タイムアウト・再起動/自動無効化制御は次工程。
+- プラグイン管理UIは検出・登録・有効状態・優先順位を管理する。別層のBridgeはIF DLLロード、基本API呼び出し、画像DIB転送を実装済み。SusieBridgeProcessManagerはプラグインごとの個別プロセス管理、名前付きパイプ割当て、要求直列化、タイムアウト・障害処理を実装し、x64実プロセス結合テストをCIに追加した。管理UIからの実行経路とMainWindow/ImageCacheServiceへの画像ローダー統合は未完了。
 
 仕様参照先：
 - https://toro.d.dooo.jp/dlsphapi.html
@@ -1131,7 +1132,7 @@ GitHub ActionsのWindowsランナーで.NET 10 Windows Desktopターゲットを
 - DLLロード失敗、bit数不一致、必須API欠落、不正なAPI種別をエラー応答へ変換し、通常のAPI失敗ではブリッジのメッセージループを維持する。アクセス違反等のネイティブクラッシュはプロセス境界で隔離する。
 - メタデータ応答の各文字列に長さ上限を設ける。
 - CIではネイティブテスト用IF DLLをビルドし、x64ブリッジから実際にロードしてGetPluginInfoWの4項目を取得する。
-- 現段階で実装したのはDLLロードとプラグイン種別/基本情報取得まで。IsSupported、GetPictureInfo、GetPicture、画像データのIPC転送、ANSI専用プラグインの文字コード実地互換性は次工程。
+- DLLロードとプラグイン種別/基本情報取得に加え、IsSupported、GetPictureInfo、GetPicture、画像DIBのIPC転送を実装済み。x86/x64ネイティブテストDLLで各APIをCI検証する。ANSI専用プラグインの日本語パス互換性と実プラグイン互換性は未検証。
 
 
 ### Susie IsSupported 初回実装（2026-12-22）
@@ -1160,7 +1161,7 @@ GitHub ActionsのWindowsランナーで.NET 10 Windows Desktopターゲットを
 - API未実装プラグインは明示的な未対応エラーとし、ブリッジを異常終了させない。
 
 ### 22.2 未対応・今後の拡張
-- メモリ入力、書庫エントリのメモリ入力、GetPictureによる実画像展開は未実装。
+- メモリ入力および書庫エントリのメモリ入力は未実装。GetPictureによるディスクファイルからの実画像展開とDIB転送は実装済み。
 - ANSI版のみのプラグインで、日本語等のパスが現在のWindowsコードページで表現できない場合の互換性は別途検証する。
 - x86/x64ネイティブテストDLLで構造体配置と呼び出し規約を検証する。実際のSusieプラグインとの互換性は実機テストで確認する。
 
@@ -1185,7 +1186,7 @@ GitHub ActionsのWindowsランナーで.NET 10 Windows Desktopターゲットを
 - 実画像の最終寸法・色深度はGetPictureから得られるDIBを基準とし、GetPictureInfoの情報は参考値に留める。
 
 ### 23.2 未対応・制約
-- 画像ペイロードをWPF BitmapSourceへ変換する処理、MainWindow/ImageCacheServiceへの統合は未実装。
+- SusieDibDecoderによるWPF BitmapSourceへの変換基盤は実装済み。MainWindow/ImageCacheServiceへのローダー統合は未実装。
 - メモリ入力、書庫エントリの直接入力、進捗UI・キャンセル、ANSI専用DLLでの日本語パス互換性、実プラグインでの多様なDIB（パレット/ビットフィールド/圧縮形式等）の互換性確認は後続工程。
 - 現時点のDIB検証は安全な受け渡しのための基本検証であり、全DIB形式をデコードできることを意味しない。
 
@@ -1215,4 +1216,13 @@ RLE/JPEG/PNG等の圧縮DIB、BI_ALPHABITFIELDS、未知のヘッダーや不正
 
 ## 23.5 DIBデコーダー実装状態の補足（2026-12-22）
 
-直前のGetPictureペイロード受信コミットで`SusieDibDecoder.cs`と対応する自動テストが誤って削除されたため、本コミットで復元する。DIB変換機能の実装範囲は上記「Susie DIBからWPF画像への変換（初期対応）」のとおり。復元後のCIでReleaseビルドと自動テストを再確認する。メイン画像ローダー・キャッシュへの統合は未実装であり、別工程とする。
+過去コミットで`SusieDibDecoder.cs`と対応テストが誤削除されたが、`93f70a1`で復元済み。復元後のCI run 50978688016でReleaseビルドと自動テスト成功を確認済み。SusieDibDecoderの対応形式は上記「Susie DIBからWPF画像への変換（初期対応）」に記載。メイン画像ローダー・キャッシュへの統合は未実装であり、別工程とする。
+
+
+## 23.6 SusieBridgeProcessManager結合テスト
+
+- CIのWindows環境で自己完結発行したx64 BridgeとネイティブIFテストDLLを使い、SusieBridgeProcessManager経由の実プロセス結合テストを行う。
+- StartPluginAsyncによるBridge起動とPing、SendAsyncによるIsSupported（対応/非対応の両結果）およびGetPictureInfo、GetPicturePayloadAsyncによるDIBペイロード受信を確認する。
+- 同一要求経路で呼び出し元キャンセルと要求タイムアウトを発生させ、対象Bridgeプロセス/パイプが破棄されることを確認する。その後の再起動と画像再取得、StopPluginAsyncによる正常停止も確認する。
+- テスト用DLLはタイムアウト試験用ファイル名に対して意図的に待機する。これは異常系を再現するためのCI専用動作であり、通常画像の処理には影響しない。
+- このテストはx64 ProcessManager結合の初期確認である。x86 ProcessManager経由の同等試験、複数プラグイン同時稼働時の相互隔離、実在Susieプラグイン互換性、UI/画像ローダー統合は未確認。

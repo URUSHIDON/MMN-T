@@ -242,9 +242,27 @@
 
 | ID | テスト項目 | 手順・確認内容 | 期待結果 | 結果 |
 |---|---|---|---|---|
-| E-67 | GetPicture要求とバイナリ一括受信 | 起動済みブリッジへ画像取得要求を送り、制御応答と2つのデータブロックを受信 | 同一RequestIdを確認し、InfoBlockとBitsを完全受信する | ブリッジ単体のx86/x64ネイティブIF転送はCI成功（run 50978688016）。ProcessManager経由は未確認 |
+| E-67 | GetPicture要求とバイナリ一括受信 | SusieBridgeProcessManager.GetPicturePayloadAsyncで画像取得要求を送り、制御応答と2つのデータブロックを受信 | 同一RequestIdを確認し、InfoBlockとBitsを完全受信する | x64 ProcessManager結合テストをCIへ追加。実行結果確認待ち |
 | E-68 | 要求中の同一プラグイン排他 | 画像取得中に同じプラグインへ別要求を発行 | 制御応答とバイナリ本体が混線せず、要求単位で完了する | 今後の統合テスト |
-| E-69 | 受信中断・タイムアウト | バイナリ途中切断または要求タイムアウトを発生させる | ブリッジを破棄し、障害ポリシーへ記録して不完全データを返さない | プロトコルテスト済・統合確認待ち |
+| E-69 | 受信中断・タイムアウト | ProcessManager経由で呼び出し元キャンセルと要求タイムアウトを発生させる | 不完全データを返さず、対象ブリッジだけを破棄して障害を記録する | x64 ProcessManager結合テストをCIへ追加。実行結果確認待ち |
 
 
 **補足（2026-12-22）：** 直前コミットでDIBデコーダーと対応自動テストが誤って削除されたため、本コミットで復元する。E-60〜E-63は復元後のCI成功をもって再確認済みに更新する。
+
+
+### E. SusieBridgeProcessManager結合テスト
+
+| ID | テスト項目 | 手順・確認内容 | 期待結果 | 結果 |
+|---|---|---|---|---|
+| E-70 | Bridge起動とPing | CI用x64テストIF DLLを登録したSusiePluginEntryでStartPluginAsyncを呼ぶ | Bridgeプロセスが起動し、Ping応答とActivePluginPaths登録を確認できる | CI追加・実行結果確認待ち |
+| E-71 | SendAsyncのIF API要求 | ProcessManager経由でIsSupportedの対応/非対応、GetPictureInfoを実行 | 応答IDが一致し、対応/非対応を正常結果として区別し、画像情報を取得できる | CI追加・実行結果確認待ち |
+| E-72 | GetPicturePayloadAsync | ProcessManager経由でGetPictureを実行し、DIBペイロードを受信 | InfoBlock/Bitsの長さと画素データが期待値に一致する | CI追加・実行結果確認待ち |
+| E-73 | 呼び出し元キャンセル | GetPicture処理中にCancellationTokenをキャンセルする | 待機中の要求を中断し、対象Bridgeを破棄。他プラグインの状態を変更しない | CI追加・実行結果確認待ち |
+| E-74 | 要求タイムアウトと再起動 | テストDLLを意図的に待機させて要求タイムアウト後、同じプラグインを再起動する | 不完全ペイロードを返さずBridgeを破棄し、再起動後は正常画像を取得できる | CI追加・実行結果確認待ち |
+| E-75 | 正常停止 | StopPluginAsyncを呼び、ActivePluginPathsを確認する | Bridgeプロセス/パイプが解放され、対象プラグインが一覧から消える | CI追加・実行結果確認待ち |
+
+### F. SusieBridgeProcessManager CI確認
+
+| ID | 確認項目 | 確認内容 | 期待結果 | 結果 |
+|---|---|---|---|---|
+| F-08 | ProcessManager実プロセス結合 | Releaseビルド後、自己完結x64 BridgeとネイティブIFテストDLLを使ってE-70〜E-75を実行 | 起動・API要求・DIB受信・キャンセル・タイムアウト・再起動・停止が成功 | CI追加・実行結果確認待ち |
