@@ -161,7 +161,7 @@ internal static class Program
                 {
                     picturePayload = pluginSession.GetPicture(
                         request.PluginPath, request.FilePath!, request.InputOffset ?? 0,
-                        request.InputLength, request.InputIsMemory);
+                        request.InputLength, request.InputIsMemory, request.InputData);
                     response = new SusieBridgeResponse
                     {
                         RequestId = request.RequestId, Success = true,
