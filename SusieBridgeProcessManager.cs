@@ -75,9 +75,11 @@ public sealed class SusieBridgeProcessManager : IAsyncDisposable
         public required Process Process { get; init; }
         public required NamedPipeClientStream Pipe { get; init; }
         public required SemaphoreSlim RequestGate { get; init; }
+        private int _disposeStarted;
 
         public async ValueTask DisposeAsync()
         {
+            if (Interlocked.Exchange(ref _disposeStarted, 1) != 0) return;
             await Pipe.DisposeAsync().ConfigureAwait(false);
             try
             {
@@ -252,6 +254,8 @@ public sealed class SusieBridgeProcessManager : IAsyncDisposable
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
+            _workers.TryRemove(key, out _);
+            await worker.DisposeAsync().ConfigureAwait(false);
             throw;
         }
         catch (Exception ex)
@@ -276,7 +280,11 @@ public sealed class SusieBridgeProcessManager : IAsyncDisposable
         try
         {
             if (_workers.TryRemove(key, out Worker? worker))
-                await worker.DisposeAsync().ConfigureAwait(false);
+            {
+                await worker.RequestGate.WaitAsync().ConfigureAwait(false);
+                try { await worker.DisposeAsync().ConfigureAwait(false); }
+                finally { worker.RequestGate.Release(); }
+            }
         }
         finally { _lifecycleGate.Release(); }
     }
@@ -322,8 +330,12 @@ public sealed class SusieBridgeProcessManager : IAsyncDisposable
             if (_disposed) return;
             _disposed = true;
             foreach (var pair in _workers.ToArray())
-                if (_workers.TryRemove(pair.Key, out Worker? worker))
-                    await worker.DisposeAsync().ConfigureAwait(false);
+            {
+                if (!_workers.TryRemove(pair.Key, out Worker? worker)) continue;
+                await worker.RequestGate.WaitAsync().ConfigureAwait(false);
+                try { await worker.DisposeAsync().ConfigureAwait(false); }
+                finally { worker.RequestGate.Release(); }
+            }
         }
         finally { _lifecycleGate.Release(); }
     }
