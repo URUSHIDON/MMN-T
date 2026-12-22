@@ -312,7 +312,7 @@
 
 
 
-| F-15 | Susieネイティブメモリ入力 | x86/x64テストIF DLLでGetPictureInfo/GetPictureのflag=1呼び出し、データ長、返却DIBを確認 | 両アーキテクチャでメモリ入力データが正しく渡り、DIBが返る。Releaseビルドと全自動テスト成功 | 自動テスト追加・CI実行待ち |
+| F-15 | Susieネイティブメモリ入力 | x86/x64テストIF DLLでGetPictureInfo/GetPictureのflag=1呼び出し、データ長、返却DIBを確認 | 両アーキテクチャでメモリ入力データが正しく渡り、DIBが返る。Releaseビルドと全自動テスト成功 | CI成功（run 51009154124、70件成功/0件失敗） |
 
 | F-14 | Bridgeメモリ入力ペイロードIPC | GetPicture/GetPictureInfoの生データ転送、InputLength検証、512MiB上限、途中切断テストを実行 | x86/x64の既存Bridgeを含むReleaseビルドと全自動テストが成功 | CI成功（run 51007490509、70件成功/0件失敗） |
 
@@ -333,7 +333,7 @@
 | E-90 | リロード待機中の新規読み込み | E-89のリロード待機中に別の画像読み込みを開始する | 新規読み込みはリロード完了まで待機し、旧プラグイン一覧を参照しない | CI成功（run 51001984759） |
 | E-91 | リロード後の置換プラグイン | E-89/E-90完了後にSusieOnlyで画像を開く | 新しいプラグイン一覧のBridgeで画像をデコードできる | CI成功（run 51001984759） |
 | E-92 | 読み込み中の終了・破棄競合 | Bridge起動済みローダーで画像読み込み中にDisposeAsyncを要求し、終了待機中に新しい読み込みも開始する | 進行中の読み込み完了後にBridge/パイプを解放し、待機中の新規要求は破棄後にObjectDisposedException等で拒否する。二重Disposeも安全 | CI成功（run 51005441074、x86/x64、68件成功/0件失敗） |
-| E-95 | GetPictureInfoメモリ入力 | x86/x64ネイティブIF DLLへ7バイトのメモリデータを渡す | flag=1、length=7で呼び出され、テストDLLが320x240を返す。Bridge内バッファはAPI復帰後に解放 | 初回CIでGetPictureディスパッチ引数不足、再CIでネイティブテストDLLのmemoryInput宣言漏れを検出。両方修正済み・再CI待ち |
+| E-95 | GetPictureInfoメモリ入力 | x86/x64ネイティブIF DLLへ7バイトのメモリデータを渡す | flag=1、length=7で呼び出され、テストDLLが320x240を返す。Bridge内バッファはAPI復帰後に解放 | CI成功（run 51009154124） |
 | E-96 | GetPictureメモリ入力 | x86/x64ネイティブIF DLLへ7バイトのメモリデータを渡す | flag=1、length=7で呼び出され、既知の2x2 DIBが返り、通常のペイロード転送と同じ結果になる | 初回CIでGetPictureディスパッチ引数不足を検出、修正済み・再CI待ち |
 | E-94 | Bridgeメモリ入力ペイロード転送 | GetPicture/GetPictureInfo要求にInputIsMemoryと生データを付けて送受信し、長さ不一致・上限超過・途中切断も試す | JSON制御フレーム直後の生データをInputLength分だけ受信し、欠落・不正・512MiB超過は割り当て/利用前に拒否する | CI成功（run 51007490509、70件成功/0件失敗） |
 | E-93 | Bridge再起動を挟む連続タイムアウト | 同一プラグインでGetPictureを3回タイムアウトさせ、その都度Bridgeを再起動する | 起動Pingでは障害履歴が消えず、3回目で当該プラグインだけがセッション内無効化され、別プラグインは継続動作する | CI成功（run 51006090273、x86/x64、68件成功/0件失敗） |
