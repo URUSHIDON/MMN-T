@@ -99,12 +99,12 @@
 | E-20 | Pingのプラグインパス省略 | pluginPath=nullのPing要求フレームを受信する | パス長検証で例外にならず、Ping要求として受理される | 自動テスト |
 | E-21 | x86/x64ブリッジ実行 | CIで生成したx86/x64ブリッジをWindows x64上で起動し、プロセスbit数を確認 | x86は4byte、x64は8byteのポインター幅で実行される | CI確認 |
 | E-22 | 異bit数間の名前付きパイプ | x86サーバー↔x64クライアント、x64サーバー↔x86クライアントでPingを往復 | 双方向とも要求IDと成功応答が一致する | CI確認 |
-| E-23 | ブリッジ異常終了・応答停止 | SusieBridgeProcessManager経由でブリッジを強制終了/応答停止させる | 対象プラグインのブリッジだけが破棄され、タイムアウト・異常終了を個別エラーとして扱う | 管理クラス結合テスト待ち |
+| E-23 | ブリッジ異常終了・応答停止 | SusieBridgeProcessManager経由でブリッジを外部から強制終了/応答停止させる | 対象プラグインのブリッジだけが破棄され、タイムアウト・異常終了を個別エラーとして扱う | キャンセル/要求タイムアウト/再起動はCI成功（run 50981316040）。外部強制終了・ネイティブクラッシュの隔離は未確認 |
 | E-24 | SPI返却メモリの所有権 | IFのGetPictureで返却HLOCALをブリッジ内でLock・コピー・Unlock・Freeする | ハンドルをIPCへ渡さず、解放後も受信したDIBデータが一致する | CI成功（run 50978688016、x86/x64テストIF） |
 | E-25 | ANSI/W APIの選択 | W APIあり/なしのテストプラグインでIF APIを呼び出す | W APIを優先し、未実装時はANSI経路または明示的な非対応扱いとなる | W API経路はCI成功。ANSI専用DLLのフォールバック試験待ち |
 | E-26 | IF/AX呼び出し系列 | テスト用IFとAXプラグインで基本API順序を確認 | IFはGetPluginInfo/IsSupported/GetPictureInfo/GetPictureを実行し、AXは別契約として扱う | IFの基本APIはCI成功。AX APIは未実装 |
-| E-27 | プラグインごとの個別プロセス | SusieBridgeProcessManagerから同じbit数のプラグインA/Bを起動し、一方を停止して他方へ要求する | プラグインごとに別のブリッジプロセスと接続が作成され、一方の停止後も他方が利用できる | x86/x64 ProcessManager結合テストに追加。実行結果確認待ち |
-| E-28 | 名前付きパイプの分離・要求ID | x86/x64間のPingと、Susie IF要求の応答IDを確認 | 双方向IPCとIF要求の要求IDが一致する | x86/x64 ProcessManager結合テストに追加。実行結果確認待ち |
+| E-27 | プラグインごとの個別プロセス | SusieBridgeProcessManagerから同じbit数のプラグインA/Bを起動し、一方を停止して他方へ要求する | プラグインごとに別のブリッジプロセスと接続が作成され、一方の停止後も他方が利用できる | CI成功（run 50981316040） |
+| E-28 | 名前付きパイプの分離・要求ID | x86/x64間のPingと、Susie IF要求の応答IDを確認 | 双方向IPCとIF要求の要求IDが一致する | CI成功（run 50981316040） |
 | E-29 | 1プラグインのクラッシュ隔離 | プラグインAのブリッジを異常終了させ、Bの処理を継続 | Aだけがエラーとなり、Bとメインアプリは処理を継続できる | ProcessManager結合テスト待ち |
 | E-30 | タイムアウト・再起動上限 | 自動テストでA/Bの失敗履歴、成功リセット、1分間の上限回数を確認 | 既定3回/1分でAだけが無効化され、Bは影響を受けない。自動再起動スケジューラは別途実装 | 失敗ポリシー自動テスト済 |
 | E-31 | 自動無効化とSPIファイル保護 | クラッシュ記録のあるAを再起動し、通知・再有効化・登録解除を確認 | Aは一時無効化され、手動再有効化が可能。登録解除/無効化でもSPIファイルは削除・変更されない | 永続記録・UI連携は実装後 |
@@ -242,9 +242,9 @@
 
 | ID | テスト項目 | 手順・確認内容 | 期待結果 | 結果 |
 |---|---|---|---|---|
-| E-67 | GetPicture要求とバイナリ一括受信 | SusieBridgeProcessManager.GetPicturePayloadAsyncで画像取得要求を送り、制御応答と2つのデータブロックを受信 | 同一RequestIdを確認し、InfoBlockとBitsを完全受信する | x86/x64 ProcessManager結合テストに追加。実行結果確認待ち |
-| E-68 | 要求中の同一プラグイン排他 | GetPictureのバイナリ転送中に同じプラグインへIsSupported要求を発行 | 制御応答とバイナリ本体が混線せず、要求単位で完了する | x86/x64 ProcessManager結合テストに追加。実行結果確認待ち |
-| E-69 | 受信中断・タイムアウト | ProcessManager経由で呼び出し元キャンセルと要求タイムアウトを発生させる | 不完全データを返さず、対象ブリッジだけを破棄して障害を記録する | x86/x64 ProcessManager結合テストに追加。実行結果確認待ち |
+| E-67 | GetPicture要求とバイナリ一括受信 | SusieBridgeProcessManager.GetPicturePayloadAsyncで画像取得要求を送り、制御応答と2つのデータブロックを受信 | 同一RequestIdを確認し、InfoBlockとBitsを完全受信する | CI成功（run 50981316040） |
+| E-68 | 要求中の同一プラグイン排他 | GetPictureのバイナリ転送中に同じプラグインへIsSupported要求を発行 | 制御応答とバイナリ本体が混線せず、要求単位で完了する | CI成功（run 50981316040） |
+| E-69 | 受信中断・タイムアウト | ProcessManager経由で呼び出し元キャンセルと要求タイムアウトを発生させる | 不完全データを返さず、対象ブリッジだけを破棄して障害を記録する | CI成功（run 50981316040） |
 
 
 **補足（2026-12-22）：** 直前コミットでDIBデコーダーと対応自動テストが誤って削除されたため、本コミットで復元する。E-60〜E-63は復元後のCI成功をもって再確認済みに更新する。
@@ -254,15 +254,15 @@
 
 | ID | テスト項目 | 手順・確認内容 | 期待結果 | 結果 |
 |---|---|---|---|---|
-| E-70 | Bridge起動とPing | CI用x64テストIF DLLを登録したSusiePluginEntryでStartPluginAsyncを呼ぶ | Bridgeプロセスが起動し、Ping応答とActivePluginPaths登録を確認できる | CI追加・実行結果確認待ち |
-| E-71 | SendAsyncのIF API要求 | ProcessManager経由でIsSupportedの対応/非対応、GetPictureInfoを実行 | 応答IDが一致し、対応/非対応を正常結果として区別し、画像情報を取得できる | CI追加・実行結果確認待ち |
-| E-72 | GetPicturePayloadAsync | ProcessManager経由でGetPictureを実行し、DIBペイロードを受信 | InfoBlock/Bitsの長さと画素データが期待値に一致する | CI追加・実行結果確認待ち |
-| E-73 | 呼び出し元キャンセル | GetPicture処理中にCancellationTokenをキャンセルする | 待機中の要求を中断し、対象Bridgeを破棄。他プラグインの状態を変更しない | CI追加・実行結果確認待ち |
-| E-74 | 要求タイムアウトと再起動 | テストDLLを意図的に待機させて要求タイムアウト後、同じプラグインを再起動する | 不完全ペイロードを返さずBridgeを破棄し、再起動後は正常画像を取得できる | CI追加・実行結果確認待ち |
-| E-75 | 正常停止 | StopPluginAsyncを呼び、ActivePluginPathsを確認する | Bridgeプロセス/パイプが解放され、対象プラグインが一覧から消える | CI追加・実行結果確認待ち |
+| E-70 | Bridge起動とPing | CI用x64テストIF DLLを登録したSusiePluginEntryでStartPluginAsyncを呼ぶ | Bridgeプロセスが起動し、Ping応答とActivePluginPaths登録を確認できる | CI成功（run 50981316040） |
+| E-71 | SendAsyncのIF API要求 | ProcessManager経由でIsSupportedの対応/非対応、GetPictureInfoを実行 | 応答IDが一致し、対応/非対応を正常結果として区別し、画像情報を取得できる | CI成功（run 50981316040） |
+| E-72 | GetPicturePayloadAsync | ProcessManager経由でGetPictureを実行し、DIBペイロードを受信 | InfoBlock/Bitsの長さと画素データが期待値に一致する | CI成功（run 50981316040） |
+| E-73 | 呼び出し元キャンセル | GetPicture処理中にCancellationTokenをキャンセルする | 待機中の要求を中断し、対象Bridgeを破棄。他プラグインの状態を変更しない | CI成功（run 50981316040） |
+| E-74 | 要求タイムアウトと再起動 | テストDLLを意図的に待機させて要求タイムアウト後、同じプラグインを再起動する | 不完全ペイロードを返さずBridgeを破棄し、再起動後は正常画像を取得できる | CI成功（run 50981316040） |
+| E-75 | 正常停止 | StopPluginAsyncを呼び、ActivePluginPathsを確認する | Bridgeプロセス/パイプが解放され、対象プラグインが一覧から消える | CI成功（run 50981316040） |
 
 ### F. SusieBridgeProcessManager CI確認
 
 | ID | 確認項目 | 確認内容 | 期待結果 | 結果 |
 |---|---|---|---|---|
-| F-08 | ProcessManager実プロセス結合 | Releaseビルド後、自己完結x86/x64 Bridgeと各bit数のネイティブIFテストDLLを使ってE-70〜E-75を実行 | 両bit数で起動・API要求・DIB受信・同一プラグイン要求直列化・複数プラグイン分離・キャンセル・タイムアウト・再起動・停止が成功 | CI追加・実行結果確認待ち |
+| F-08 | ProcessManager実プロセス結合 | Releaseビルド後、自己完結x86/x64 Bridgeと各bit数のネイティブIFテストDLLを使ってE-70〜E-75を実行 | 両bit数で起動・API要求・DIB受信・同一プラグイン要求直列化・複数プラグイン分離・キャンセル・タイムアウト・再起動・停止が成功 | CI成功（run 50981316040） |

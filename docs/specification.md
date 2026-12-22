@@ -456,7 +456,7 @@ NextではZIP・RARを重要対応対象とする。LZH等はライセンス・�
 - 書庫内画像のキーは書庫インスタンスごとの仮想キーとし、実ファイルパスとキャッシュキーを混同しない。
 - 横長画像判定はImageHeaderReaderでPNG/JPEG/GIF/BMP/TIFFのヘッダーを直接解析する。シーク不可の書庫ストリームに対応し、画像全体のメモリ展開を避ける。JPEGマーカー数・TIFF IFDエントリ数に上限を設け、ヘッダー走査は最大16MiBに制限する。切り詰めデータや異常に遠いIFDオフセットは安全に判定失敗として扱う。BigTIFF、特殊TIFFの寸法オフセット形式など未対応ケースは通常ページ扱いとなる可能性がある。
 - 書庫切替時は旧表示・先読みをキャンセルし、既に開始済みのデコード処理が完了してから旧書庫を破棄する。
-- Susie IFプラグインのDLLロード、GetPluginInfo/IsSupported/GetPictureInfo/GetPicture呼び出し、GetPictureのDIBペイロード転送、WPF BitmapSourceへの変換基盤まで実装済み。SusieBridgeProcessManagerを介した実プロセス結合テストも追加した。MainWindow/ImageCacheServiceへのローダー統合は未実装。
+- Susie IFプラグインのDLLロード、GetPluginInfo/IsSupported/GetPictureInfo/GetPicture呼び出し、GetPictureのDIBペイロード転送、WPF BitmapSourceへの変換基盤まで実装済み。SusieBridgeProcessManagerを介したx86/x64実プロセス結合テストはCI成功（run 50981316040）。MainWindow/ImageCacheServiceへのローダー統合は未実装。
 - RAR4/RAR5、solid、分割書庫、暗号化書庫の対応範囲は、実際のサンプルで追加検証が必要。パスワード入力・複数ボリューム不足時のUI処理は未実装。ZIP/RARの書庫切替・画像表示・高速ページ送り・フォルダへの切替・終了時のファイル解放は実機テスト対象。
 
 ## 9.3 Susieプラグイン [合意・管理基盤/IFブリッジ初期実装済]
@@ -573,7 +573,7 @@ Windows x64はWOW64によりx86アプリケーションを実行できる一方�
 - `PluginCatalogService` がプラグインファイルを検出し、拡張子から対象アーキテクチャを分類する。
 - `PluginCatalogSettings` が登録フォルダ、登録解除対象、有効状態、優先順位を保存する。
 - 管理画面から外部フォルダ登録、リロード、有効・無効切替、登録解除、優先順位変更、詳細表示を行う。
-- プラグイン管理UIは検出・登録・有効状態・優先順位を管理する。別層のBridgeはIF DLLロード、基本API呼び出し、画像DIB転送を実装済み。SusieBridgeProcessManagerはプラグインごとの個別プロセス管理、名前付きパイプ割当て、要求直列化、タイムアウト・障害処理を実装し、x86/x64実プロセス結合テストをCIに追加した。管理UIからの実行経路とMainWindow/ImageCacheServiceへの画像ローダー統合は未完了。
+- プラグイン管理UIは検出・登録・有効状態・優先順位を管理する。別層のBridgeはIF DLLロード、基本API呼び出し、画像DIB転送を実装済み。SusieBridgeProcessManagerはプラグインごとの個別プロセス管理、名前付きパイプ割当て、要求直列化、タイムアウト・障害処理を実装し、x86/x64実プロセス結合テストがCI成功（run 50981316040）。管理UIからの実行経路とMainWindow/ImageCacheServiceへの画像ローダー統合は未完了。
 
 仕様参照先：
 - https://toro.d.dooo.jp/dlsphapi.html
@@ -1222,8 +1222,8 @@ RLE/JPEG/PNG等の圧縮DIB、BI_ALPHABITFIELDS、未知のヘッダーや不正
 
 ## 23.6 SusieBridgeProcessManager結合テスト
 
-- CIのWindows環境で自己完結発行したx86/x64 Bridgeと各bit数のネイティブIFテストDLLを使い、SusieBridgeProcessManager経由の実プロセス結合テストを行う。
+- CIのWindows環境で自己完結発行したx86/x64 Bridgeと各bit数のネイティブIFテストDLLを使い、SusieBridgeProcessManager経由の実プロセス結合テストを行う。GitHub Actions run 50981316040でReleaseビルドを含む全工程が成功。
 - StartPluginAsyncによるBridge起動とPing、SendAsyncによるIsSupported（対応/非対応の両結果）およびGetPictureInfo、GetPicturePayloadAsyncによるDIBペイロード受信を確認する。
 - 同一要求経路で呼び出し元キャンセルと要求タイムアウトを発生させ、対象Bridgeプロセス/パイプが破棄されることを確認する。その後の再起動と画像再取得、StopPluginAsyncによる正常停止も確認する。
 - テスト用DLLはタイムアウト試験用ファイル名に対して意図的に待機する。これは異常系を再現するためのCI専用動作であり、通常画像の処理には影響しない。
-- このテストはx86/x64のProcessManager結合、同一bit数での複数プラグイン起動と一方の停止後も他方が利用可能なこと、およびGetPictureのバイナリ転送中に同一プラグインへ発行した別要求が直列化されることを確認する。ネイティブクラッシュそのものの隔離、実在Susieプラグイン互換性、UI/画像ローダー統合は未確認。
+- CI run 50981316040でx86/x64両方のProcessManager結合、同一bit数での複数プラグイン起動と一方の停止後も他方が利用可能なこと、およびGetPictureのバイナリ転送中に同一プラグインへ発行した別要求が直列化されることを確認した。ネイティブクラッシュそのものの隔離、実在Susieプラグイン互換性、UI/画像ローダー統合は未確認。
