@@ -84,6 +84,24 @@
                 <MenuItem Header="マウスジェスチャー設定..."
                           Click="GestureConfigMenuItem_Click"/>
                 <Separator/>
+                <MenuItem Header="Susie読み込み方式（次回起動時に反映）">
+                    <MenuItem x:Name="SusieStandardOnlyMenuItem"
+                              Header="標準ローダーのみ"
+                              IsCheckable="True"
+                              Click="SusieStandardOnlyMenuItem_Click"/>
+                    <MenuItem x:Name="SusieStandardFirstMenuItem"
+                              Header="標準ローダー優先（失敗時にSusie）"
+                              IsCheckable="True"
+                              Click="SusieStandardFirstMenuItem_Click"/>
+                    <MenuItem x:Name="SusieFirstMenuItem"
+                              Header="Susie優先（失敗時に標準）"
+                              IsCheckable="True"
+                              Click="SusieFirstMenuItem_Click"/>
+                    <MenuItem x:Name="SusieOnlyMenuItem"
+                              Header="Susieのみ"
+                              IsCheckable="True"
+                              Click="SusieOnlyMenuItem_Click"/>
+                </MenuItem>
                 <MenuItem Header="Susieプラグイン管理..."
                           Click="PluginManagerMenuItem_Click"/>
             </MenuItem>
