@@ -85,6 +85,27 @@ internal static class Program
             Equal(true, canceled);
         });
 
+        await RunAsync("見開きの先頭読み込み中にキャンセルされたら2枚目を開始しない", async () =>
+        {
+            using var cancellation = new CancellationTokenSource();
+            int calls = 0;
+            bool canceled = false;
+            try
+            {
+                await SpreadImageLoadCoordinator.LoadAsync(
+                    (path, token) =>
+                    {
+                        calls++;
+                        cancellation.Cancel();
+                        return Task.FromResult(path);
+                    },
+                    "first", "second", cancellation.Token);
+            }
+            catch (OperationCanceledException) { canceled = true; }
+            Equal(true, canceled);
+            Equal(1, calls);
+        });
+
         if (Environment.GetEnvironmentVariable("MMN_SUSIE_INTEGRATION") == "1")
             await RunAsync("SusieBridgeProcessManagerの実プロセス結合テスト", RunSusieProcessManagerIntegrationAsync);
         Run("Susieローダー優先順位の既定値は標準ローダー優先", () =>
