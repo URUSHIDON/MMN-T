@@ -41,9 +41,12 @@ jobs:
           $vs = & $vswhere -latest -products * -property installationPath
           if (-not $vs) { throw "Visual Studio Build Tools が見つかりません" }
           $devCmd = Join-Path $vs "Common7/Tools/VsDevCmd.bat"
-          $command = "`"$devCmd`" -arch=x64 -host_arch=x64 && cl /nologo /LD /O2 /Fe:artifacts\\susie-test-if.dll SusieBridge.Tests\\NativeTestPlugin.cpp"
-          cmd.exe /d /s /c $command
-          if ($LASTEXITCODE -ne 0) { throw "Susieテスト用DLLのビルドに失敗しました" }
+          foreach ($arch in @("x86", "x64")) {
+            $output = "artifacts\\susie-test-if-$arch.dll"
+            $command = "`"$devCmd`" -arch=$arch -host_arch=x64 && cl /nologo /LD /O2 /Fe:$output SusieBridge.Tests\\NativeTestPlugin.cpp"
+            cmd.exe /d /s /c $command
+            if ($LASTEXITCODE -ne 0) { throw "Susieテスト用$arch DLLのビルドに失敗しました" }
+          }
 
       - name: x86/x64プロセス起動・名前付きパイプ相互接続テスト
         shell: pwsh
@@ -75,7 +78,7 @@ jobs:
         shell: pwsh
         run: |
           $bridge = (Resolve-Path "artifacts/bridge-x64/SusieBridge.exe").Path
-          $plugin = (Resolve-Path "artifacts/susie-test-if.dll").Path
+          $plugin = (Resolve-Path "artifacts/susie-test-if-x64.dll").Path
           $supportedFile = Join-Path $env:RUNNER_TEMP "susie-supported.tst"
           $unsupportedFile = Join-Path $env:RUNNER_TEMP "susie-unsupported.jpg"
           Set-Content -Path $supportedFile -Value "test" -NoNewline
@@ -118,4 +121,27 @@ jobs:
           }
           finally {
             if (-not $server.WaitForExit(1000)) { Stop-Process -Id $server.Id -Force -ErrorAction SilentlyContinue }
+          }
+
+      - name: Susie GetPictureInfo x86/x64 DLLロード・構造体ABIテスト
+        shell: pwsh
+        run: |
+          $testFile = Join-Path $env:RUNNER_TEMP "susie-picture-info.tst"
+          Set-Content -Path $testFile -Value "test" -NoNewline
+          foreach ($arch in @("x86", "x64")) {
+            $bridge = (Resolve-Path "artifacts/bridge-$arch/SusieBridge.exe").Path
+            $plugin = (Resolve-Path "artifacts/susie-test-if-$arch.dll").Path
+            $pipe = "MangaMeeyaNext-$([guid]::NewGuid().ToString('N'))"
+            $server = Start-Process -FilePath $bridge -ArgumentList @("--worker-server", $pipe) -PassThru -NoNewWindow
+            try {
+              $result = & $bridge --pipe-get-picture-info-client $pipe $plugin $testFile
+              if ($LASTEXITCODE -ne 0) { throw "$arch GetPictureInfo 呼び出しに失敗しました: $result" }
+              $joined = $result -join ""
+              if ($joined -ne "Left=1;Top=2;Width=640;Height=480;XDensity=96;YDensity=96;ColorDepth=24") {
+                throw "$arch PictureInfo構造体の結果が不正です: $joined"
+              }
+            }
+            finally {
+              if (-not $server.WaitForExit(1000)) { Stop-Process -Id $server.Id -Force -ErrorAction SilentlyContinue }
+            }
           }

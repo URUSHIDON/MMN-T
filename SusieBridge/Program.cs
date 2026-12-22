@@ -23,8 +23,10 @@ internal static class Program
                 return await RunPluginInfoClientAsync(args[1], args[2]);
             if (args.Length == 4 && args[0] == "--pipe-is-supported-client")
                 return await RunIsSupportedClientAsync(args[1], args[2], args[3]);
+            if (args.Length == 4 && args[0] == "--pipe-get-picture-info-client")
+                return await RunGetPictureInfoClientAsync(args[1], args[2], args[3]);
 
-            Console.Error.WriteLine("使用方法: --probe | --pipe-server <name> | --pipe-client <name> | --worker-server <name> | --pipe-plugin-info-client <name> <pluginPath> | --pipe-is-supported-client <name> <pluginPath> <filePath>");
+            Console.Error.WriteLine("使用方法: --probe | --pipe-server <name> | --pipe-client <name> | --worker-server <name> | --pipe-plugin-info-client <name> <pluginPath> | --pipe-is-supported-client <name> <pluginPath> <filePath> | --pipe-get-picture-info-client <name> <pluginPath> <filePath>");
             return 2;
         }
         catch (Exception ex)
@@ -125,6 +127,31 @@ internal static class Program
                     };
                 }
             }
+            else if (request.Operation == SusieBridgeOperations.GetPictureInfo)
+            {
+                try
+                {
+                    SusiePictureInfoResult info = pluginSession.GetPictureInfo(
+                        request.PluginPath, request.FilePath!, request.InputOffset ?? 0,
+                        request.InputLength, request.InputIsMemory);
+                    response = new SusieBridgeResponse
+                    {
+                        RequestId = request.RequestId, Success = true,
+                        PictureLeft = info.Left, PictureTop = info.Top,
+                        PictureWidth = info.Width, PictureHeight = info.Height,
+                        PictureXDensity = info.XDensity, PictureYDensity = info.YDensity,
+                        PictureColorDepth = info.ColorDepth
+                    };
+                }
+                catch (Exception ex)
+                {
+                    response = new SusieBridgeResponse
+                    {
+                        RequestId = request.RequestId, Success = false,
+                        ErrorCode = GetPluginErrorCode(ex), ErrorMessage = ex.Message
+                    };
+                }
+            }
             else
             {
                 response = new SusieBridgeResponse
@@ -191,6 +218,27 @@ internal static class Program
         return 0;
     }
 
+    private static async Task<int> RunGetPictureInfoClientAsync(string pipeName, string pluginPath, string filePath)
+    {
+        await using var pipe = new NamedPipeClientStream(".", pipeName, PipeDirection.InOut, PipeOptions.Asynchronous);
+        await pipe.ConnectAsync(5000);
+        var request = new SusieBridgeRequest
+        {
+            Operation = SusieBridgeOperations.GetPictureInfo,
+            PluginPath = Path.GetFullPath(pluginPath),
+            FilePath = Path.GetFullPath(filePath)
+        };
+        await SusieBridgeProtocol.WriteRequestAsync(pipe, request);
+        SusieBridgeResponse response = await SusieBridgeProtocol.ReadResponseAsync(pipe);
+        if (response.RequestId != request.RequestId)
+            throw new InvalidDataException("GetPictureInfoの応答IDが一致しません。");
+        if (!response.Success || !response.PictureWidth.HasValue ||
+            !response.PictureHeight.HasValue || !response.PictureColorDepth.HasValue)
+            throw new InvalidOperationException($"{response.ErrorCode}: {response.ErrorMessage}");
+        Console.WriteLine($"Left={response.PictureLeft};Top={response.PictureTop};Width={response.PictureWidth};Height={response.PictureHeight};XDensity={response.PictureXDensity};YDensity={response.PictureYDensity};ColorDepth={response.PictureColorDepth}");
+        return 0;
+    }
+
     private static async Task<int> RunClientAsync(string pipeName)
     {
         await using var pipe = new NamedPipeClientStream(
@@ -216,6 +264,10 @@ internal sealed class SusiePluginSession : IDisposable
     private delegate int GetPluginInfoUnicode(int infoNumber, IntPtr buffer, int bufferLength);
     private delegate int IsSupportedAnsi(IntPtr windowHandle, IntPtr fileName, IntPtr data);
     private delegate int IsSupportedUnicode(IntPtr windowHandle, IntPtr fileName, IntPtr data);
+    private delegate int GetPictureInfoAnsi(IntPtr buffer, IntPtr lengthOrOffset, uint flags, IntPtr pictureInfo);
+    private delegate int GetPictureInfoUnicode(IntPtr buffer, IntPtr lengthOrOffset, uint flags, IntPtr pictureInfo);
+    [System.Runtime.InteropServices.DllImport("kernel32.dll", SetLastError = true)]
+    private static extern IntPtr LocalFree(IntPtr memory);
 
     private IntPtr _module;
     private string? _loadedPath;
@@ -312,6 +364,66 @@ internal sealed class SusiePluginSession : IDisposable
         throw new MissingMethodException("必須API IsSupported / IsSupportedW がエクスポートされていません。");
     }
 
+    public SusiePictureInfoResult GetPictureInfo(
+        string pluginPath, string filePath, long inputOffset, long? inputLength, bool inputIsMemory)
+    {
+        SusiePluginMetadata metadata = GetPluginInfo(pluginPath);
+        if (metadata.ApiType != "00IN")
+            throw new InvalidOperationException("GetPictureInfoは画像IF（00IN）プラグイン専用です。");
+        if (inputIsMemory || inputLength.HasValue)
+            throw new NotSupportedException("GetPictureInfoのメモリ入力は未対応です。ディスクファイル入力のみ利用できます。");
+        if (inputOffset < 0 || (IntPtr.Size == 4 && inputOffset > int.MaxValue))
+            throw new ArgumentOutOfRangeException(nameof(inputOffset), "入力オフセットがこのブリッジの範囲を超えています。");
+        string fullPath = Path.GetFullPath(filePath);
+        if (!File.Exists(fullPath))
+            throw new FileNotFoundException("画像情報の取得対象ファイルが見つかりません。", fullPath);
+
+        int structureSize = IntPtr.Size == 8 ? 32 : 26;
+        int handleOffset = IntPtr.Size == 8 ? 24 : 22;
+        IntPtr infoBuffer = Marshal.AllocHGlobal(structureSize);
+        try
+        {
+            for (int i = 0; i < structureSize; i++) Marshal.WriteByte(infoBuffer, i, 0);
+            int result;
+            if (TryGetExport("GetPictureInfoW", 16, out IntPtr unicodeAddress))
+            {
+                IntPtr path = Marshal.StringToHGlobalUni(fullPath);
+                try
+                {
+                    var function = Marshal.GetDelegateForFunctionPointer<GetPictureInfoUnicode>(unicodeAddress);
+                    result = function(path, new IntPtr(inputOffset), 0, infoBuffer);
+                }
+                finally { Marshal.FreeHGlobal(path); }
+            }
+            else if (TryGetExport("GetPictureInfo", 16, out IntPtr ansiAddress))
+            {
+                IntPtr path = Marshal.StringToHGlobalAnsi(fullPath);
+                try
+                {
+                    var function = Marshal.GetDelegateForFunctionPointer<GetPictureInfoAnsi>(ansiAddress);
+                    result = function(path, new IntPtr(inputOffset), 0, infoBuffer);
+                }
+                finally { Marshal.FreeHGlobal(path); }
+            }
+            else throw new MissingMethodException("GetPictureInfo / GetPictureInfoW がエクスポートされていません。");
+
+            if (result != 0)
+                throw new InvalidOperationException($"Susie GetPictureInfoがエラーコード {result} を返しました。");
+            return new SusiePictureInfoResult(
+                Marshal.ReadInt32(infoBuffer, 0), Marshal.ReadInt32(infoBuffer, 4),
+                Marshal.ReadInt32(infoBuffer, 8), Marshal.ReadInt32(infoBuffer, 12),
+                unchecked((ushort)Marshal.ReadInt16(infoBuffer, 16)),
+                unchecked((ushort)Marshal.ReadInt16(infoBuffer, 18)),
+                Marshal.ReadInt16(infoBuffer, 20));
+        }
+        finally
+        {
+            IntPtr hInfo = Marshal.ReadIntPtr(infoBuffer, handleOffset);
+            if (hInfo != IntPtr.Zero) LocalFree(hInfo);
+            Marshal.FreeHGlobal(infoBuffer);
+        }
+    }
+
     private bool TryGetExport(string name, int stackBytes, out IntPtr address)
     {
         if (NativeLibrary.TryGetExport(_module, name, out address))
@@ -371,3 +483,5 @@ internal sealed class SusiePluginSession : IDisposable
 
 internal sealed record SusiePluginMetadata(
     string ApiType, string Name, string DefaultExtension, string FormatName);
+internal sealed record SusiePictureInfoResult(
+    int Left, int Top, int Width, int Height, ushort XDensity, ushort YDensity, short ColorDepth);

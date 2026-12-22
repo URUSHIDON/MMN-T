@@ -1129,3 +1129,22 @@ GitHub ActionsのWindowsランナーで.NET 10 Windows Desktopターゲットを
 - CIではネイティブテストDLLのIsSupportedWを実際に呼び、.tstを対応、.jpgを非対応と判定する。
 - クライアントが名前付きパイプを閉じた際のEOFはBridgeワーカーの正常終了として扱い、切断後に次の制御フレームを待ち続けて異常終了しない。
 - 現段階でGetPictureInfo/GetPicture、メモリ入力、画像データIPC転送、メインアプリの画像ローダー統合は未実装。
+
+
+## 22. Susie GetPictureInfo（初期実装）
+
+### 22.1 対応範囲
+- 画像IF（API種別00IN）のGetPictureInfoをブリッジ内から呼び出す。
+- ディスク上のファイルパスを入力とし、Unicode版GetPictureInfoWを優先。未エクスポートの場合はANSI版GetPictureへフォールバックする。
+- ファイル入力フラグは0。len引数には読み込み開始オフセットを渡す（通常0、MacBinary等のオフセットに対応）。
+- メモリ上の画像データ入力（flag=1）は未対応。データ転送方式の実装後に追加する。
+- 戻り値0を成功、それ以外をAPIエラーとする。
+- left/top/width/height/x_density/y_density/colorDepthを取得する。hInfoはブリッジ内で解放し、IPCへハンドルを渡さない。
+- PictureInfoは1バイトpack。32bitは26バイト、64bitは32バイトで、64bitはhInfo直前に2バイトの調整領域を持つ。
+- GetPictureInfoの寸法は参考情報。GetPictureで展開した画像の実寸法を最終的に優先する。
+- API未実装プラグインは明示的な未対応エラーとし、ブリッジを異常終了させない。
+
+### 22.2 未対応・今後の拡張
+- メモリ入力、書庫エントリのメモリ入力、GetPictureによる実画像展開は未実装。
+- ANSI版のみのプラグインで、日本語等のパスが現在のWindowsコードページで表現できない場合の互換性は別途検証する。
+- x86/x64ネイティブテストDLLで構造体配置と呼び出し規約を検証する。実際のSusieプラグインとの互換性は実機テストで確認する。

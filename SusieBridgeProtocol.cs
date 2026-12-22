@@ -47,6 +47,13 @@ public sealed class SusieBridgeResponse
     public string? PluginFormatName { get; init; }
     /// <summary>IsSupportedの判定結果。falseは正常な「非対応」を表す。</summary>
     public bool? FileSupported { get; init; }
+    public int? PictureLeft { get; init; }
+    public int? PictureTop { get; init; }
+    public int? PictureWidth { get; init; }
+    public int? PictureHeight { get; init; }
+    public ushort? PictureXDensity { get; init; }
+    public ushort? PictureYDensity { get; init; }
+    public short? PictureColorDepth { get; init; }
 }
 
 /// <summary>
@@ -180,6 +187,11 @@ public static class SusieBridgeProtocol
         if (request.Operation == SusieBridgeOperations.IsSupported &&
             string.IsNullOrWhiteSpace(request.FilePath))
             throw new InvalidDataException("IsSupportedには判定対象ファイルのパスが必要です。");
+        if (request.Operation == SusieBridgeOperations.GetPictureInfo &&
+            string.IsNullOrWhiteSpace(request.FilePath))
+            throw new InvalidDataException("GetPictureInfoには対象ファイルのパスが必要です。");
+        if (request.Operation == SusieBridgeOperations.GetPictureInfo && request.InputIsMemory)
+            throw new InvalidDataException("GetPictureInfoのメモリ入力は現在のブリッジでは未対応です。");
         if (request.InputOffset < 0 || request.InputLength < 0)
             throw new InvalidDataException("入力オフセットまたはサイズが負数です。");
     }
@@ -203,5 +215,14 @@ public static class SusieBridgeProtocol
             throw new InvalidDataException("プラグイン情報が長すぎます。");
         if (response.FileSupported.HasValue && response.Success == false)
             throw new InvalidDataException("失敗応答にIsSupportedの判定結果は設定できません。");
+        bool hasInfo = response.PictureLeft.HasValue || response.PictureTop.HasValue ||
+            response.PictureWidth.HasValue || response.PictureHeight.HasValue ||
+            response.PictureXDensity.HasValue || response.PictureYDensity.HasValue ||
+            response.PictureColorDepth.HasValue;
+        if (hasInfo && !response.Success)
+            throw new InvalidDataException("失敗応答にGetPictureInfoの結果は設定できません。");
+        if (response.PictureWidth.HasValue != response.PictureHeight.HasValue ||
+            response.PictureWidth.HasValue != response.PictureColorDepth.HasValue)
+            throw new InvalidDataException("GetPictureInfoの必須結果項目が揃っていません。");
     }
 }
