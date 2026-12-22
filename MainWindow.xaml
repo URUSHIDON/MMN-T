@@ -84,6 +84,8 @@
                 <MenuItem Header="マウスジェスチャー設定..."
                           Click="GestureConfigMenuItem_Click"/>
                 <Separator/>
+                <MenuItem Header="Susie読み込み方式..."
+                          Click="SusieLoaderSettingsMenuItem_Click"/>
                 <MenuItem Header="Susieプラグイン管理..."
                           Click="PluginManagerMenuItem_Click"/>
             </MenuItem>
