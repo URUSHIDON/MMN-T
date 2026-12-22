@@ -763,6 +763,30 @@ internal static class Program
             Equal(8L, cache.CurrentWeight);
         });
 
+        await RunAsync("書庫内画像キーも表示中キャッシュとしてピン留め", async () =>
+        {
+            using var cache = new ImageCacheService(16);
+            static BitmapSource CreateImage()
+            {
+                var bitmap = BitmapSource.Create(
+                    2, 2, 96, 96, PixelFormats.Bgra32, null, new byte[16], 8);
+                bitmap.Freeze();
+                return bitmap;
+            }
+
+            const string visibleArchiveKey = "archive://book/0";
+            const string nextArchiveKey = "archive://book/1";
+            await cache.GetDecodedAsync(
+                visibleArchiveKey, _ => Task.FromResult(CreateImage()));
+            cache.SetPinnedPaths(new[] { visibleArchiveKey });
+
+            await cache.GetDecodedAsync(
+                nextArchiveKey, _ => Task.FromResult(CreateImage()));
+
+            Equal(true, cache.IsCachedKey(visibleArchiveKey));
+            Equal(false, cache.IsCachedKey(nextArchiveKey));
+        });
+
         Run("容量縮小時はピン留め以外を解放", () =>
         {
             var cache = new WeightedLruCache<string, string>(20);
