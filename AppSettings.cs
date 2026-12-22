@@ -2,9 +2,18 @@
 using System;
 using System.IO;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 
 namespace MangaMeeyaNext
 {
+    public enum SusieLoaderMode
+    {
+        StandardOnly,
+        StandardFirst,
+        SusieFirst,
+        SusieOnly
+    }
+
     public class AppSettings
     {
         public bool MenuBarVisible { get; set; } = true;
@@ -15,6 +24,9 @@ namespace MangaMeeyaNext
         public bool SpreadMode { get; set; } = false;
         public bool RightToLeft { get; set; } = true;
         public bool CoverAlone { get; set; } = true;
+
+        [JsonConverter(typeof(JsonStringEnumConverter))]
+        public SusieLoaderMode SusieLoaderMode { get; set; } = SusieLoaderMode.StandardFirst;
 
         public bool UseFixedCacheLimit { get; set; } = false;
         public double CacheMemoryPercent { get; set; } = 20.0;
@@ -62,6 +74,8 @@ namespace MangaMeeyaNext
         {
             Toolbar ??= new ToolbarSettings();
             Toolbar.Normalize();
+            if (!Enum.IsDefined(typeof(SusieLoaderMode), SusieLoaderMode))
+                SusieLoaderMode = SusieLoaderMode.StandardFirst;
             CacheMemoryPercent = double.IsFinite(CacheMemoryPercent)
                 ? Math.Clamp(CacheMemoryPercent, 1.0, 80.0) : 20.0;
             CacheLimitMegabytes = Math.Clamp(CacheLimitMegabytes, 128, 65536);

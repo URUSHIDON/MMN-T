@@ -17,6 +17,23 @@ internal static class Program
     {
         if (Environment.GetEnvironmentVariable("MMN_SUSIE_INTEGRATION") == "1")
             await RunAsync("SusieBridgeProcessManagerの実プロセス結合テスト", RunSusieProcessManagerIntegrationAsync);
+        Run("Susieローダー優先順位の既定値は標準ローダー優先", () =>
+            Equal(SusieLoaderMode.StandardFirst, new AppSettings().SusieLoaderMode));
+
+        Run("不正なSusieローダー優先順位は標準ローダー優先へ補正", () =>
+        {
+            var settings = new AppSettings { SusieLoaderMode = (SusieLoaderMode)999 };
+            settings.Normalize();
+            Equal(SusieLoaderMode.StandardFirst, settings.SusieLoaderMode);
+        });
+
+        Run("Susieローダー優先順位はsettings.jsonで文字列として往復", () =>
+        {
+            string json = System.Text.Json.JsonSerializer.Serialize(
+                new AppSettings { SusieLoaderMode = SusieLoaderMode.SusieFirst });
+            AppSettings restored = System.Text.Json.JsonSerializer.Deserialize<AppSettings>(json)!;
+            Equal(SusieLoaderMode.SusieFirst, restored.SusieLoaderMode);
+        });
         await RunAsync("Susieブリッジ要求の制御フレーム往復", async () =>
         {
             var request = new SusieBridgeRequest

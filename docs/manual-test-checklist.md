@@ -266,6 +266,7 @@
 | ID | 確認項目 | 確認内容 | 期待結果 | 結果 |
 |---|---|---|---|---|
 | F-08 | ProcessManager実プロセス結合 | Releaseビルド後、自己完結x86/x64 Bridgeと各bit数のネイティブIFテストDLLを使ってE-70〜E-75を実行 | 両bit数で起動・API要求・DIB受信・同一プラグイン要求直列化・複数プラグイン分離・キャンセル・タイムアウト・再起動・停止が成功 | CI成功（run 50982255279） |
+| F-09 | Susieローダー優先順位設定 | AppSettingsの既定値、不正値補正、JSON文字列シリアライズ/デシリアライズを自動テスト | 既定値はStandardFirst。不正値はStandardFirstへ補正され、4方式を文字列として保存・復元できる | CI確認待ち |
 
 
 ### E. SusieBridgeProcessManager入力検証
