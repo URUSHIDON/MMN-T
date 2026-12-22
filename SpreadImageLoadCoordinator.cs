@@ -31,8 +31,12 @@ public static class SpreadImageLoadCoordinator
             await TryLoadAsync(loadAsync, firstPath, cancellationToken).ConfigureAwait(false);
 
         if (secondPath is null)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
             return new SpreadImageLoadResult<T>(firstImage, firstError, null, null);
+        }
 
+        cancellationToken.ThrowIfCancellationRequested();
         (T? secondImage, Exception? secondError) =
             await TryLoadAsync(loadAsync, secondPath, cancellationToken).ConfigureAwait(false);
 
