@@ -1245,6 +1245,59 @@ internal static class Program
             Equal(1, susieFirstFallbackImage.PixelWidth);
             Equal(1, susieFirstFallbackImage.PixelHeight);
 
+            // 読み込み中のリロードは完了を待ち、リロード中に始まった次の読み込みは新しい一覧を使う。
+            string replacementPluginPath = Path.Combine(
+                tempDirectory, "reload-replacement" + Path.GetExtension(pluginPath));
+            File.Copy(pluginPath, replacementPluginPath);
+            var replacementPlugin = new SusiePluginEntry
+            {
+                Path = replacementPluginPath,
+                Architecture = architecture,
+                IsEnabled = true,
+                IsPresent = true
+            };
+            var decoderStarted = new TaskCompletionSource<bool>(
+                TaskCreationOptions.RunContinuationsAsynchronously);
+            var releaseDecoder = new TaskCompletionSource<BitmapSource>(
+                TaskCreationOptions.RunContinuationsAsynchronously);
+            Task<BitmapSource> inFlightLoad = loader.LoadImageAsync(
+                supportedFile,
+                _ =>
+                {
+                    decoderStarted.TrySetResult(true);
+                    return releaseDecoder.Task;
+                },
+                SusieLoaderMode.StandardFirst);
+            await decoderStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+
+            Task reloadTask = loader.ReloadAsync(new[] { replacementPlugin });
+            await Task.Delay(100);
+            Equal(false, reloadTask.IsCompleted);
+
+            Task<BitmapSource> queuedLoad = loader.LoadImageAsync(
+                supportedFile,
+                _ => Task.FromResult(BitmapSource.Create(
+                    1, 1, 96, 96, PixelFormats.Bgra32, null, new byte[4], 4)),
+                SusieLoaderMode.StandardFirst);
+            await Task.Delay(50);
+            Equal(false, queuedLoad.IsCompleted);
+
+            releaseDecoder.SetResult(BitmapSource.Create(
+                1, 1, 96, 96, PixelFormats.Bgra32, null, new byte[4], 4));
+            BitmapSource completedInFlight = await inFlightLoad;
+            await reloadTask;
+            BitmapSource completedQueued = await queuedLoad;
+            Equal(1, completedInFlight.PixelWidth);
+            Equal(1, completedQueued.PixelWidth);
+            Equal(replacementPluginPath, loader.Plugins.Single().Path);
+            Equal("", loader.Plugins.Single().LastError);
+            BitmapSource afterReloadImage = await loader.LoadImageAsync(
+                supportedFile,
+                _ => throw new InvalidOperationException("この試験では標準デコーダーを使用しません。"),
+                SusieLoaderMode.SusieOnly);
+            Equal(2, afterReloadImage.PixelWidth);
+            Equal(2, afterReloadImage.PixelHeight);
+
             // 初期化に失敗するDLLを優先順位先頭に置いても、後続の正常DLLで読み込みを継続する。
             string badPluginPath = Path.Combine(tempDirectory, "bad-plugin" + Path.GetExtension(pluginPath));
             string healthyPluginPath = Path.Combine(tempDirectory, "healthy-plugin" + Path.GetExtension(pluginPath));

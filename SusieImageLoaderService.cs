@@ -7,8 +7,96 @@ namespace MangaMeeyaNext;
 public sealed class SusieImageLoaderService : IAsyncDisposable
 {
     private readonly SusieBridgeProcessManager _bridge;
-    private readonly List<SusiePluginEntry> _plugins;
+    private sealed class AsyncReaderWriterGate
+    {
+        private readonly SemaphoreSlim _turnstile = new(1, 1);
+        private readonly SemaphoreSlim _roomEmpty = new(1, 1);
+        private readonly SemaphoreSlim _readerMutex = new(1, 1);
+        private int _readerCount;
+
+        public async ValueTask<IDisposable> EnterReadAsync(CancellationToken cancellationToken)
+        {
+            await _turnstile.WaitAsync(cancellationToken).ConfigureAwait(false);
+            try
+            {
+                await _readerMutex.WaitAsync(cancellationToken).ConfigureAwait(false);
+                try
+                {
+                    _readerCount++;
+                    if (_readerCount == 1)
+                    {
+                        try
+                        {
+                            await _roomEmpty.WaitAsync(cancellationToken).ConfigureAwait(false);
+                        }
+                        catch
+                        {
+                            _readerCount--;
+                            throw;
+                        }
+                    }
+                }
+                finally { _readerMutex.Release(); }
+            }
+            finally { _turnstile.Release(); }
+
+            return new GateLease(this, isWriter: false);
+        }
+
+        public async ValueTask<IDisposable> EnterWriteAsync(CancellationToken cancellationToken)
+        {
+            await _turnstile.WaitAsync(cancellationToken).ConfigureAwait(false);
+            try
+            {
+                await _roomEmpty.WaitAsync(cancellationToken).ConfigureAwait(false);
+            }
+            catch
+            {
+                _turnstile.Release();
+                throw;
+            }
+            _turnstile.Release();
+            return new GateLease(this, isWriter: true);
+        }
+
+        private void ExitRead()
+        {
+            _readerMutex.Wait();
+            try
+            {
+                _readerCount--;
+                if (_readerCount == 0) _roomEmpty.Release();
+            }
+            finally { _readerMutex.Release(); }
+        }
+
+        private void ExitWrite() => _roomEmpty.Release();
+
+        private sealed class GateLease : IDisposable
+        {
+            private AsyncReaderWriterGate? _owner;
+            private readonly bool _isWriter;
+
+            public GateLease(AsyncReaderWriterGate owner, bool isWriter)
+            {
+                _owner = owner;
+                _isWriter = isWriter;
+            }
+
+            public void Dispose()
+            {
+                AsyncReaderWriterGate? owner = Interlocked.Exchange(ref _owner, null);
+                if (owner is null) return;
+                if (_isWriter) owner.ExitWrite();
+                else owner.ExitRead();
+            }
+        }
+    }
+
+    private readonly SusieBridgeProcessManager _bridge;
+    private SusiePluginEntry[] _plugins;
     private readonly SemaphoreSlim _initializeGate = new(1, 1);
+    private readonly AsyncReaderWriterGate _operationGate = new();
     private bool _initialized;
     private bool _disposed;
 
@@ -25,18 +113,19 @@ public sealed class SusieImageLoaderService : IAsyncDisposable
             .Select(ClonePlugin)
             .OrderBy(plugin => plugin.Priority)
             .ThenBy(plugin => plugin.FileName, StringComparer.OrdinalIgnoreCase)
-            .ToList();
+            .ToArray();
         _bridge = new SusieBridgeProcessManager(
             bridgePathResolver, startupTimeout, requestTimeout);
     }
 
-    public IReadOnlyList<SusiePluginEntry> Plugins => _plugins;
+    public IReadOnlyList<SusiePluginEntry> Plugins => Volatile.Read(ref _plugins);
 
     public bool SupportsExtension(string extension)
     {
         string requested = NormalizeExtension(extension);
         if (requested.Length == 0) return false;
-        return _plugins.Any(plugin =>
+        SusiePluginEntry[] snapshot = Volatile.Read(ref _plugins);
+        return snapshot.Any(plugin =>
             plugin.IsEnabled && plugin.IsPresent &&
             ParseExtensions(plugin.DefaultExtension).Contains(requested, StringComparer.OrdinalIgnoreCase));
     }
@@ -53,13 +142,20 @@ public sealed class SusieImageLoaderService : IAsyncDisposable
     /// <summary>有効なプラグインを起動し、GetPluginInfoで画像IF（00IN）として利用可能か検証する。</summary>
     public async Task InitializeAsync(CancellationToken cancellationToken = default)
     {
+        using (await _operationGate.EnterReadAsync(cancellationToken).ConfigureAwait(false))
+            await InitializeCoreAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    private async Task InitializeCoreAsync(CancellationToken cancellationToken)
+    {
         await _initializeGate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
             ObjectDisposedException.ThrowIf(_disposed, this);
             if (_initialized) return;
 
-            foreach (SusiePluginEntry plugin in _plugins)
+            SusiePluginEntry[] snapshot = Volatile.Read(ref _plugins);
+            foreach (SusiePluginEntry plugin in snapshot)
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 if (!plugin.IsEnabled || !plugin.IsPresent ||
@@ -89,7 +185,14 @@ public sealed class SusieImageLoaderService : IAsyncDisposable
                 catch (Exception ex)
                 {
                     plugin.LastError = ex.Message;
-                    await _bridge.StopPluginAsync(plugin).ConfigureAwait(false);
+                    try
+                    {
+                        await _bridge.StopPluginAsync(plugin).ConfigureAwait(false);
+                    }
+                    catch (Exception stopError)
+                    {
+                        plugin.LastError += $" / Bridge停止エラー: {stopError.Message}";
+                    }
                 }
             }
 
@@ -117,25 +220,46 @@ public sealed class SusieImageLoaderService : IAsyncDisposable
             .ThenBy(plugin => plugin.FileName, StringComparer.OrdinalIgnoreCase)
             .ToArray();
 
-        await _initializeGate.WaitAsync(cancellationToken).ConfigureAwait(false);
-        try
+        // 進行中の全読み込みが終わるまで待ち、新しい読み込みはリロード完了まで待機させる。
+        using (await _operationGate.EnterWriteAsync(cancellationToken).ConfigureAwait(false))
         {
-            ObjectDisposedException.ThrowIf(_disposed, this);
-            foreach (SusiePluginEntry plugin in _plugins)
+            await _initializeGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+            try
             {
-                await _bridge.StopPluginAsync(plugin).ConfigureAwait(false);
-                _bridge.ResetFailureHistory(plugin);
-            }
-            _plugins.Clear();
-            _plugins.AddRange(replacement);
-            _initialized = false;
-        }
-        finally
-        {
-            _initializeGate.Release();
-        }
+                ObjectDisposedException.ThrowIf(_disposed, this);
+                SusiePluginEntry[] previous = Volatile.Read(ref _plugins);
+                foreach (SusiePluginEntry plugin in previous)
+                {
+                    try
+                    {
+                        await _bridge.StopPluginAsync(plugin).ConfigureAwait(false);
+                    }
+                    catch (Exception ex)
+                    {
+                        SusiePluginEntry? failedReplacement = replacement.FirstOrDefault(item =>
+                            string.Equals(item.Path, plugin.Path, StringComparison.OrdinalIgnoreCase));
+                        if (failedReplacement is not null)
+                        {
+                            failedReplacement.IsEnabled = false;
+                            failedReplacement.LastError = $"Bridge停止エラー: {ex.Message}";
+                        }
+                    }
+                    finally
+                    {
+                        _bridge.ResetFailureHistory(plugin);
+                    }
+                }
 
-        await InitializeAsync(cancellationToken).ConfigureAwait(false);
+                Volatile.Write(ref _plugins, replacement);
+                _initialized = false;
+            }
+            finally
+            {
+                _initializeGate.Release();
+            }
+
+            await InitializeCoreAsync(cancellationToken).ConfigureAwait(false);
+        }
     }
 
     private static SusiePluginEntry ClonePlugin(SusiePluginEntry source) => new()
@@ -160,17 +284,20 @@ public sealed class SusieImageLoaderService : IAsyncDisposable
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(filePath);
         ArgumentNullException.ThrowIfNull(standardDecoder);
-        ObjectDisposedException.ThrowIf(_disposed, this);
         cancellationToken.ThrowIfCancellationRequested();
 
         if (mode == SusieLoaderMode.StandardOnly)
             return await standardDecoder(cancellationToken).ConfigureAwait(false);
-        await InitializeAsync(cancellationToken).ConfigureAwait(false);
 
-        if (mode == SusieLoaderMode.SusieOnly)
-            return await LoadWithSusieAsync(filePath, cancellationToken).ConfigureAwait(false);
+        using (await _operationGate.EnterReadAsync(cancellationToken).ConfigureAwait(false))
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            await InitializeCoreAsync(cancellationToken).ConfigureAwait(false);
 
-        if (mode == SusieLoaderMode.StandardFirst)
+            if (mode == SusieLoaderMode.SusieOnly)
+                return await LoadWithSusieAsync(filePath, cancellationToken).ConfigureAwait(false);
+
+            if (mode == SusieLoaderMode.StandardFirst)
         {
             Exception standardError;
             try { return await standardDecoder(cancellationToken).ConfigureAwait(false); }
@@ -187,14 +314,15 @@ public sealed class SusieImageLoaderService : IAsyncDisposable
             }
         }
 
-        if (mode == SusieLoaderMode.SusieFirst)
-        {
-            try { return await LoadWithSusieAsync(filePath, cancellationToken).ConfigureAwait(false); }
-            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
-            catch { return await standardDecoder(cancellationToken).ConfigureAwait(false); }
-        }
+            if (mode == SusieLoaderMode.SusieFirst)
+            {
+                try { return await LoadWithSusieAsync(filePath, cancellationToken).ConfigureAwait(false); }
+                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
+                catch { return await standardDecoder(cancellationToken).ConfigureAwait(false); }
+            }
 
-        return await standardDecoder(cancellationToken).ConfigureAwait(false);
+            return await standardDecoder(cancellationToken).ConfigureAwait(false);
+        }
     }
 
     private async Task<BitmapSource> LoadWithSusieAsync(
@@ -205,7 +333,8 @@ public sealed class SusieImageLoaderService : IAsyncDisposable
             throw new FileNotFoundException("Susieで読み込む画像ファイルがありません。", fullPath);
 
         var errors = new List<string>();
-        foreach (SusiePluginEntry plugin in _plugins)
+        SusiePluginEntry[] snapshot = Volatile.Read(ref _plugins);
+        foreach (SusiePluginEntry plugin in snapshot)
         {
             cancellationToken.ThrowIfCancellationRequested();
             if (!plugin.IsEnabled || !plugin.IsPresent ||
@@ -246,17 +375,19 @@ public sealed class SusieImageLoaderService : IAsyncDisposable
 
     public async ValueTask DisposeAsync()
     {
-        await _initializeGate.WaitAsync().ConfigureAwait(false);
-        try
+        using (await _operationGate.EnterWriteAsync(CancellationToken.None).ConfigureAwait(false))
         {
-            if (_disposed) return;
-            _disposed = true;
-            await _bridge.DisposeAsync().ConfigureAwait(false);
-        }
-        finally
-        {
-            _initializeGate.Release();
-            _initializeGate.Dispose();
+            await _initializeGate.WaitAsync().ConfigureAwait(false);
+            try
+            {
+                if (_disposed) return;
+                _disposed = true;
+                await _bridge.DisposeAsync().ConfigureAwait(false);
+            }
+            finally
+            {
+                _initializeGate.Release();
+            }
         }
     }
 }
