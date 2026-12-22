@@ -203,7 +203,7 @@ namespace MangaMeeyaNext
         {
             var result = new KeyConfigSettings
             {
-                KeyboardBindings = Commands.Select(command => new KeyBindingSetting
+                KeyboardBindings = CommandCatalog.KeyboardCommands.Select(command => new KeyBindingSetting
                 {
                     CommandId = command.CommandId,
                     Gestures = _capturedKeys[command.CommandId].All(string.IsNullOrWhiteSpace)
