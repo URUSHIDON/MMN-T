@@ -26,6 +26,7 @@ namespace MangaMeeyaNext
             new(StringComparer.OrdinalIgnoreCase);
 
         private readonly AppSettings _settings;
+        private readonly SusieLoaderMode _activeSusieLoaderMode;
         private readonly ImageCacheService _imageCache;
         private readonly PluginCatalogSettings _pluginCatalogSettings;
         private readonly PluginCatalogService _pluginCatalog;
@@ -76,6 +77,7 @@ namespace MangaMeeyaNext
             _keyConfig = KeyConfigSettings.Load();
             _gestureSettings = GestureSettings.Load();
             _settings.Normalize();
+            _activeSusieLoaderMode = _settings.SusieLoaderMode;
             _imageCache = new ImageCacheService(CacheBudgetCalculator.ResolveBytes(_settings));
             _pluginCatalogSettings = PluginCatalogSettings.Load();
             _pluginCatalog = new PluginCatalogService();
@@ -96,6 +98,7 @@ namespace MangaMeeyaNext
             RightToLeftMenuItem.IsChecked = _rightToLeft;
             LeftToRightMenuItem.IsChecked = !_rightToLeft;
             CoverAloneMenuItem.IsChecked = _coverAlone;
+            UpdateSusieLoaderModeMenuItems();
 
             UpdateMenuBarVisibility();
             UpdateToolBarVisibility();
@@ -158,8 +161,58 @@ namespace MangaMeeyaNext
                 (File.Exists(path) &&
                  (IsSupportedImageFile(path) ||
                   ArchiveImageCollection.IsSupportedArchive(path) ||
-                  _settings.SusieLoaderMode != SusieLoaderMode.StandardOnly)));
+                  _activeSusieLoaderMode != SusieLoaderMode.StandardOnly)));
         }
+
+        private void UpdateSusieLoaderModeMenuItems()
+        {
+            SusieStandardOnlyMenuItem.IsChecked = _settings.SusieLoaderMode == SusieLoaderMode.StandardOnly;
+            SusieStandardFirstMenuItem.IsChecked = _settings.SusieLoaderMode == SusieLoaderMode.StandardFirst;
+            SusieFirstMenuItem.IsChecked = _settings.SusieLoaderMode == SusieLoaderMode.SusieFirst;
+            SusieOnlyMenuItem.IsChecked = _settings.SusieLoaderMode == SusieLoaderMode.SusieOnly;
+        }
+
+        private void SetSusieLoaderMode(SusieLoaderMode mode)
+        {
+            if (_settings.SusieLoaderMode == mode) return;
+
+            SusieLoaderMode previousMode = _settings.SusieLoaderMode;
+            _settings.SusieLoaderMode = mode;
+            try
+            {
+                _settings.Save();
+                UpdateSusieLoaderModeMenuItems();
+                MessageBox.Show(
+                    this,
+                    "Susie読み込み方式を保存しました。変更は次回起動時から反映されます。",
+                    "Susie読み込み方式",
+                    MessageBoxButton.OK,
+                    MessageBoxImage.Information);
+            }
+            catch (Exception ex)
+            {
+                _settings.SusieLoaderMode = previousMode;
+                UpdateSusieLoaderModeMenuItems();
+                MessageBox.Show(
+                    this,
+                    $"Susie読み込み方式を保存できませんでした。\\n\\n{ex.Message}",
+                    "設定保存エラー",
+                    MessageBoxButton.OK,
+                    MessageBoxImage.Warning);
+            }
+        }
+
+        private void SusieStandardOnlyMenuItem_Click(object sender, RoutedEventArgs e) =>
+            SetSusieLoaderMode(SusieLoaderMode.StandardOnly);
+
+        private void SusieStandardFirstMenuItem_Click(object sender, RoutedEventArgs e) =>
+            SetSusieLoaderMode(SusieLoaderMode.StandardFirst);
+
+        private void SusieFirstMenuItem_Click(object sender, RoutedEventArgs e) =>
+            SetSusieLoaderMode(SusieLoaderMode.SusieFirst);
+
+        private void SusieOnlyMenuItem_Click(object sender, RoutedEventArgs e) =>
+            SetSusieLoaderMode(SusieLoaderMode.SusieOnly);
 
         private void PluginManagerMenuItem_Click(object sender, RoutedEventArgs e)
         {
@@ -183,7 +236,7 @@ namespace MangaMeeyaNext
 
         private async void Window_Loaded(object sender, RoutedEventArgs e)
         {
-            if (_settings.SusieLoaderMode == SusieLoaderMode.StandardOnly) return;
+            if (_activeSusieLoaderMode == SusieLoaderMode.StandardOnly) return;
             _susieInitializationTask = InitializeSusiePluginsAsync();
             await _susieInitializationTask;
         }
@@ -204,7 +257,7 @@ namespace MangaMeeyaNext
 
         private async Task EnsureSusiePluginsInitializedAsync()
         {
-            if (_settings.SusieLoaderMode != SusieLoaderMode.StandardOnly)
+            if (_activeSusieLoaderMode != SusieLoaderMode.StandardOnly)
                 await _susieInitializationTask;
         }
 
@@ -379,7 +432,7 @@ namespace MangaMeeyaNext
                             imageData,
                             Path.GetExtension(source.Entry.EntryPath),
                             standardToken => ImageCacheService.DecodeMemoryAsync(imageData, standardToken),
-                            _settings.SusieLoaderMode,
+                            _activeSusieLoaderMode,
                             token).ConfigureAwait(false);
                     },
                     cancellationToken);
@@ -391,7 +444,7 @@ namespace MangaMeeyaNext
                 token => _susieLoader.LoadImageAsync(
                     fullPath,
                     standardToken => ImageCacheService.DecodeFileAsync(fullPath, standardToken),
-                    _settings.SusieLoaderMode,
+                    _activeSusieLoaderMode,
                     token),
                 cancellationToken);
         }
@@ -405,7 +458,7 @@ namespace MangaMeeyaNext
 
         private bool IsSupportedImageFile(string path) =>
             SupportedImageExtensions.Contains(Path.GetExtension(path)) ||
-            (_settings.SusieLoaderMode != SusieLoaderMode.StandardOnly &&
+            (_activeSusieLoaderMode != SusieLoaderMode.StandardOnly &&
              _susieLoader.SupportsExtension(Path.GetExtension(path)));
 
         private void LoadImagesFromFolder(string folderPath, string? selectedFile)
