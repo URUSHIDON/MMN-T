@@ -1135,7 +1135,7 @@ GitHub ActionsのWindowsランナーで.NET 10 Windows Desktopターゲットを
 
 ### 22.1 対応範囲
 - 画像IF（API種別00IN）のGetPictureInfoをブリッジ内から呼び出す。
-- ディスク上のファイルパスを入力とし、Unicode版GetPictureInfoWを優先。未エクスポートの場合はANSI版GetPictureへフォールバックする。
+- ディスク上のファイルパスを入力とし、Unicode版GetPictureInfoWを優先。未エクスポートの場合はANSI版GetPictureInfoへフォールバックする。
 - ファイル入力フラグは0。len引数には読み込み開始オフセットを渡す（通常0、MacBinary等のオフセットに対応）。
 - メモリ上の画像データ入力（flag=1）は未対応。データ転送方式の実装後に追加する。
 - 戻り値0を成功、それ以外をAPIエラーとする。

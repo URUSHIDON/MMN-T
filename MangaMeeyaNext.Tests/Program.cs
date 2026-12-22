@@ -109,6 +109,83 @@ internal static class Program
             Equal(true, rejected);
         });
 
+        await RunAsync("GetPictureInfo要求のファイル入力とオフセットを往復", async () =>
+        {
+            var request = new SusieBridgeRequest
+            {
+                Operation = SusieBridgeOperations.GetPictureInfo,
+                PluginPath = @"C:\Plugins\if_sample.spi",
+                FilePath = @"C:\Images\sample.tst",
+                InputOffset = 128
+            };
+            using var stream = new MemoryStream();
+            await SusieBridgeProtocol.WriteRequestAsync(stream, request);
+            stream.Position = 0;
+            SusieBridgeRequest received = await SusieBridgeProtocol.ReadRequestAsync(stream);
+            Equal(request.Operation, received.Operation);
+            Equal(request.FilePath, received.FilePath);
+            Equal(request.InputOffset, received.InputOffset);
+            Equal(false, received.InputIsMemory);
+        });
+
+        await RunAsync("GetPictureInfo要求はファイルパス必須・メモリ入力禁止", async () =>
+        {
+            bool missingPathRejected = false;
+            try
+            {
+                using var stream = new MemoryStream();
+                await SusieBridgeProtocol.WriteRequestAsync(stream, new SusieBridgeRequest
+                {
+                    Operation = SusieBridgeOperations.GetPictureInfo,
+                    PluginPath = @"C:\Plugins\if_sample.spi"
+                });
+            }
+            catch (InvalidDataException) { missingPathRejected = true; }
+            Equal(true, missingPathRejected);
+
+            bool memoryInputRejected = false;
+            try
+            {
+                using var stream = new MemoryStream();
+                await SusieBridgeProtocol.WriteRequestAsync(stream, new SusieBridgeRequest
+                {
+                    Operation = SusieBridgeOperations.GetPictureInfo,
+                    PluginPath = @"C:\Plugins\if_sample.spi",
+                    FilePath = @"C:\Images\sample.tst",
+                    InputIsMemory = true
+                });
+            }
+            catch (InvalidDataException) { memoryInputRejected = true; }
+            Equal(true, memoryInputRejected);
+        });
+
+        await RunAsync("GetPictureInfo応答の各項目を往復", async () =>
+        {
+            var response = new SusieBridgeResponse
+            {
+                RequestId = "picture-info-test",
+                Success = true,
+                PictureLeft = 1,
+                PictureTop = 2,
+                PictureWidth = 640,
+                PictureHeight = 480,
+                PictureXDensity = 96,
+                PictureYDensity = 96,
+                PictureColorDepth = 24
+            };
+            using var stream = new MemoryStream();
+            await SusieBridgeProtocol.WriteResponseAsync(stream, response);
+            stream.Position = 0;
+            SusieBridgeResponse received = await SusieBridgeProtocol.ReadResponseAsync(stream);
+            Equal(response.PictureLeft, received.PictureLeft);
+            Equal(response.PictureTop, received.PictureTop);
+            Equal(response.PictureWidth, received.PictureWidth);
+            Equal(response.PictureHeight, received.PictureHeight);
+            Equal(response.PictureXDensity, received.PictureXDensity);
+            Equal(response.PictureYDensity, received.PictureYDensity);
+            Equal(response.PictureColorDepth, received.PictureColorDepth);
+        });
+
         await RunAsync("Susieブリッジ応答の制御フレーム往復", async () =>
         {
             var response = new SusieBridgeResponse

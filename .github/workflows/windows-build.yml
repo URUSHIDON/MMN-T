@@ -112,7 +112,7 @@ jobs:
         shell: pwsh
         run: |
           $bridge = (Resolve-Path "artifacts/bridge-x64/SusieBridge.exe").Path
-          $plugin = (Resolve-Path "artifacts/susie-test-if.dll").Path
+          $plugin = (Resolve-Path "artifacts/susie-test-if-x64.dll").Path
           $pipe = "MangaMeeyaNext-$([guid]::NewGuid().ToString('N'))"
           $server = Start-Process -FilePath $bridge -ArgumentList @("--worker-server", $pipe) -PassThru -NoNewWindow
           try {

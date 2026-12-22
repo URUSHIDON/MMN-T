@@ -173,6 +173,9 @@ internal static class Program
         FileNotFoundException => "plugin-not-found",
         BadImageFormatException => "plugin-architecture-mismatch",
         MissingMethodException => "plugin-api-missing",
+        NotSupportedException => "operation-not-supported",
+        ArgumentOutOfRangeException => "invalid-input",
+        InvalidOperationException => "plugin-api-failed",
         InvalidDataException => "plugin-invalid",
         _ => "plugin-load-failed"
     };
