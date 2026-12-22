@@ -81,7 +81,10 @@ public sealed class SusieBridgeProcessManager : IAsyncDisposable
         public async ValueTask DisposeAsync()
         {
             if (Interlocked.Exchange(ref _disposeStarted, 1) != 0) return;
+            var timer = System.Diagnostics.Stopwatch.StartNew();
             await Pipe.DisposeAsync().ConfigureAwait(false);
+            ShutdownTimingDiagnostics.RecordElapsed("Bridgeパイプ破棄", timer);
+            timer.Restart();
             try
             {
                 if (!Process.HasExited)
@@ -92,6 +95,10 @@ public sealed class SusieBridgeProcessManager : IAsyncDisposable
             }
             catch (InvalidOperationException) { }
             catch (System.ComponentModel.Win32Exception) { }
+            finally
+            {
+                ShutdownTimingDiagnostics.RecordElapsed("Bridgeプロセス終了待機", timer);
+            }
             Process.Dispose();
         }
     }
@@ -424,7 +431,9 @@ public sealed class SusieBridgeProcessManager : IAsyncDisposable
     public async ValueTask DisposeAsync()
     {
         if (_disposed) return;
+        var timer = System.Diagnostics.Stopwatch.StartNew();
         await _lifecycleGate.WaitAsync().ConfigureAwait(false);
+        ShutdownTimingDiagnostics.RecordElapsed("Bridgeライフサイクルゲート待機", timer);
         try
         {
             if (_disposed) return;
@@ -432,7 +441,9 @@ public sealed class SusieBridgeProcessManager : IAsyncDisposable
             foreach (var pair in _workers.ToArray())
             {
                 if (!_workers.TryRemove(pair.Key, out Worker? worker)) continue;
+                timer.Restart();
                 await worker.RequestGate.WaitAsync().ConfigureAwait(false);
+                ShutdownTimingDiagnostics.RecordElapsed("Bridge要求ゲート待機", timer);
                 try { await worker.DisposeAsync().ConfigureAwait(false); }
                 finally { worker.RequestGate.Release(); }
             }

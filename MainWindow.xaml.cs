@@ -32,6 +32,7 @@ namespace MangaMeeyaNext
         private readonly SusieImageLoaderService _susieLoader;
         private bool _closeCleanupStarted;
         private bool _closingAfterCleanup;
+        private bool _closeFinalizationQueued;
         private Task _susieInitializationTask = Task.CompletedTask;
         private CancellationTokenSource? _displayLoadCts;
         private CancellationTokenSource? _prefetchCts;
@@ -1389,13 +1390,32 @@ namespace MangaMeeyaNext
             }
         }
 
-        // アプリ終了時に設定を保存
-        private async void Window_Closing(object? sender, System.ComponentModel.CancelEventArgs e)
+        // Closingイベントでは終了要求を受け付け、非同期処理はイベント終了後のTaskとして実行する。
+        private void Window_Closing(object? sender, System.ComponentModel.CancelEventArgs e)
         {
-            if (_closingAfterCleanup) return;
+            if (_closingAfterCleanup)
+            {
+                ShutdownTimingDiagnostics.Record("終了後Closing許可");
+                return;
+            }
+
             e.Cancel = true;
-            if (_closeCleanupStarted) return;
+            if (_closeCleanupStarted)
+            {
+                ShutdownTimingDiagnostics.Record("終了要求重複");
+                return;
+            }
+
             _closeCleanupStarted = true;
+            ShutdownTimingDiagnostics.Record("Closingイベント終了要求受信");
+            _ = CompleteShutdownAsync();
+        }
+
+        private async Task CompleteShutdownAsync()
+        {
+            var shutdownTimer = System.Diagnostics.Stopwatch.StartNew();
+            var shutdownStage = System.Diagnostics.Stopwatch.StartNew();
+            ShutdownTimingDiagnostics.Record("終了処理開始");
 
             _settings.MenuBarVisible = MenuBarVisibilityMenuItem.IsChecked;
             _settings.ToolBarVisible = ToolBarVisibilityMenuItem.IsChecked;
@@ -1407,10 +1427,19 @@ namespace MangaMeeyaNext
             _prefetchCts = null;
             _imageCache.SetPinnedPaths(Array.Empty<string>());
             _imageCache.Dispose();
+            ShutdownTimingDiagnostics.RecordElapsed("画像キャッシュ停止", shutdownStage);
 
+            shutdownStage.Restart();
             try
             {
-                await _susieLoader.DisposeAsync();
+                try
+                {
+                    await _susieLoader.DisposeAsync();
+                }
+                finally
+                {
+                    ShutdownTimingDiagnostics.RecordElapsed("Susieローダー破棄", shutdownStage);
+                }
             }
             catch (Exception ex)
             {
@@ -1421,11 +1450,19 @@ namespace MangaMeeyaNext
                     MessageBoxImage.Warning);
             }
 
+            shutdownStage.Restart();
             try
             {
-                _settings.Save();
-                _keyConfig.Save();
-                _gestureSettings.Save();
+                try
+                {
+                    _settings.Save();
+                    _keyConfig.Save();
+                    _gestureSettings.Save();
+                }
+                finally
+                {
+                    ShutdownTimingDiagnostics.RecordElapsed("設定保存", shutdownStage);
+                }
             }
             catch (Exception ex)
             {
@@ -1436,8 +1473,30 @@ namespace MangaMeeyaNext
                     MessageBoxImage.Warning);
             }
 
+            ShutdownTimingDiagnostics.RecordElapsed("終了処理合計", shutdownTimer);
             _closingAfterCleanup = true;
-            Close();
+
+            if (_closeFinalizationQueued) return;
+            _closeFinalizationQueued = true;
+            ShutdownTimingDiagnostics.Record("Close呼び出し予約");
+            Dispatcher.BeginInvoke(
+                System.Windows.Threading.DispatcherPriority.ApplicationIdle,
+                new Action(() =>
+                {
+                    if (Dispatcher.HasShutdownStarted || Dispatcher.HasShutdownFinished)
+                    {
+                        ShutdownTimingDiagnostics.Record("Dispatcher終了中のためClose省略");
+                        return;
+                    }
+
+                    ShutdownTimingDiagnostics.Record("Close呼び出し実行");
+                    Close();
+                }));
+        }
+
+        private void Window_Closed(object? sender, EventArgs e)
+        {
+            ShutdownTimingDiagnostics.Record("ウィンドウClosedイベント");
         }
 
         private sealed class NaturalFileNameComparer : IComparer<string>

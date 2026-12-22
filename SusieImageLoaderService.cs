@@ -479,14 +479,21 @@ public sealed class SusieImageLoaderService : IAsyncDisposable
 
     public async ValueTask DisposeAsync()
     {
-        using (await _operationGate.EnterWriteAsync(CancellationToken.None).ConfigureAwait(false))
+        var waitTimer = System.Diagnostics.Stopwatch.StartNew();
+        IDisposable operationLease = await _operationGate.EnterWriteAsync(CancellationToken.None).ConfigureAwait(false);
+        ShutdownTimingDiagnostics.RecordElapsed("Susie操作ゲート待機", waitTimer);
+        using (operationLease)
         {
+            waitTimer.Restart();
             await _initializeGate.WaitAsync().ConfigureAwait(false);
+            ShutdownTimingDiagnostics.RecordElapsed("Susie初期化ゲート待機", waitTimer);
             try
             {
                 if (_disposed) return;
                 _disposed = true;
+                waitTimer.Restart();
                 await _bridge.DisposeAsync().ConfigureAwait(false);
+                ShutdownTimingDiagnostics.RecordElapsed("Bridge管理破棄", waitTimer);
             }
             finally
             {

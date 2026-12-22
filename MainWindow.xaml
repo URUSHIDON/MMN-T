@@ -9,7 +9,8 @@
         DragOver="Window_DragOver"
         Drop="Window_Drop"
         PreviewKeyDown="Window_PreviewKeyDown"
-        Closing="Window_Closing">
+        Closing="Window_Closing"
+        Closed="Window_Closed">
 
     <Grid>
         <Grid.RowDefinitions>
