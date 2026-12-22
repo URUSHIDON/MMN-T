@@ -1467,7 +1467,7 @@ namespace MangaMeeyaNext
             catch (Exception ex)
             {
                 MessageBox.Show(
-                    $"設定を保存できませんでした。\\n\\n{ex.Message}",
+                    $"設定を保存できませんでした。\n\n{ex.Message}",
                     "設定保存エラー",
                     MessageBoxButton.OK,
                     MessageBoxImage.Warning);
