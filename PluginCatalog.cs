@@ -18,6 +18,9 @@ public sealed class SusiePluginEntry
     public int Priority { get; set; }
     public string SourceDirectory { get; set; } = "";
     public string LastError { get; set; } = "";
+    public string DefaultExtension { get; set; } = "";
+    public string PluginName { get; set; } = "";
+    public string PluginFormatName { get; set; } = "";
     public bool IsPresent { get; set; } = true;
     public string ArchitectureLabel => Architecture switch
     {

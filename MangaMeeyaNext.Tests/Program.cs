@@ -1201,6 +1201,9 @@ internal static class Program
                 requestTimeout: TimeSpan.FromSeconds(10));
             await loader.InitializeAsync();
             Equal("", loaderPlugin.LastError);
+            Equal(true, loader.SupportsExtension(".tst"));
+            Equal(true, loader.SupportsExtension("tst"));
+            Equal(false, loader.SupportsExtension("jpg"));
             BitmapSource susieImage = await loader.LoadImageAsync(
                 supportedFile,
                 _ => throw new InvalidOperationException("この試験では標準デコーダーを使用しません。"),

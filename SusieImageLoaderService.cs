@@ -32,6 +32,24 @@ public sealed class SusieImageLoaderService : IAsyncDisposable
 
     public IReadOnlyList<SusiePluginEntry> Plugins => _plugins;
 
+    public bool SupportsExtension(string extension)
+    {
+        string requested = NormalizeExtension(extension);
+        if (requested.Length == 0) return false;
+        return _plugins.Any(plugin =>
+            plugin.IsEnabled && plugin.IsPresent &&
+            ParseExtensions(plugin.DefaultExtension).Contains(requested, StringComparer.OrdinalIgnoreCase));
+    }
+
+    private static string NormalizeExtension(string? extension) =>
+        (extension ?? "").Trim().TrimStart('.');
+
+    private static IEnumerable<string> ParseExtensions(string? value) =>
+        (value ?? "").Split(new[] { ';', ',', '|', ' ', '\\t', '\\r', '\\n' },
+            StringSplitOptions.RemoveEmptyEntries)
+            .Select(NormalizeExtension)
+            .Where(extension => extension.Length > 0);
+
     /// <summary>有効なプラグインを起動し、GetPluginInfoで画像IF（00IN）として利用可能か検証する。</summary>
     public async Task InitializeAsync(CancellationToken cancellationToken = default)
     {
@@ -59,6 +77,9 @@ public sealed class SusieImageLoaderService : IAsyncDisposable
                     if (!string.Equals(info.PluginApiType, "00IN", StringComparison.OrdinalIgnoreCase))
                         throw new NotSupportedException($"画像IF（00IN）ではありません: {info.PluginApiType}");
 
+                    plugin.DefaultExtension = info.DefaultExtension ?? "";
+                    plugin.PluginName = info.PluginName ?? "";
+                    plugin.PluginFormatName = info.PluginFormatName ?? "";
                     plugin.LastError = "";
                 }
                 catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -125,6 +146,9 @@ public sealed class SusieImageLoaderService : IAsyncDisposable
         Priority = source.Priority,
         SourceDirectory = source.SourceDirectory,
         LastError = source.LastError,
+        DefaultExtension = source.DefaultExtension,
+        PluginName = source.PluginName,
+        PluginFormatName = source.PluginFormatName,
         IsPresent = source.IsPresent
     };
 

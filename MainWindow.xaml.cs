@@ -132,8 +132,7 @@ namespace MangaMeeyaNext
                     return;
                 }
 
-                if (File.Exists(path) &&
-                    SupportedImageExtensions.Contains(Path.GetExtension(path)))
+                if (File.Exists(path) && IsSupportedImageFile(path))
                 {
                     LoadImagesFromFolder(Path.GetDirectoryName(path)!, path);
                     return;
@@ -141,7 +140,7 @@ namespace MangaMeeyaNext
             }
         }
 
-        private static bool HasSupportedDropItems(IDataObject data)
+        private bool HasSupportedDropItems(IDataObject data)
         {
             if (!data.GetDataPresent(DataFormats.FileDrop) ||
                 data.GetData(DataFormats.FileDrop) is not string[] paths)
@@ -152,7 +151,7 @@ namespace MangaMeeyaNext
             return paths.Any(path =>
                 Directory.Exists(path) ||
                 (File.Exists(path) &&
-                 (SupportedImageExtensions.Contains(Path.GetExtension(path)) ||
+                 (IsSupportedImageFile(path) ||
                   ArchiveImageCollection.IsSupportedArchive(path))));
         }
 
@@ -206,6 +205,9 @@ namespace MangaMeeyaNext
                     item => string.Equals(item.Path, runtime.Path, StringComparison.OrdinalIgnoreCase));
                 if (saved == null) continue;
                 saved.LastError = runtime.LastError;
+                saved.DefaultExtension = runtime.DefaultExtension;
+                saved.PluginName = runtime.PluginName;
+                saved.PluginFormatName = runtime.PluginFormatName;
                 if (!runtime.IsEnabled) saved.IsEnabled = false;
             }
         }
@@ -215,7 +217,7 @@ namespace MangaMeeyaNext
             var dialog = new OpenFileDialog
             {
                 Title = "画像ファイル・書庫を開く",
-                Filter = "対応画像・書庫ファイル|*.jpg;*.jpeg;*.png;*.bmp;*.gif;*.tif;*.tiff;*.zip;*.rar|画像ファイル|*.jpg;*.jpeg;*.png;*.bmp;*.gif;*.tif;*.tiff|書庫ファイル|*.zip;*.rar|すべてのファイル|*.*",
+                Filter = "対応画像・書庫・Susieプラグイン画像|*.jpg;*.jpeg;*.png;*.bmp;*.gif;*.tif;*.tiff;*.zip;*.rar;*.*|すべてのファイル|*.*",
                 CheckFileExists = true,
                 Multiselect = false
             };
@@ -224,8 +226,11 @@ namespace MangaMeeyaNext
             {
                 if (ArchiveImageCollection.IsSupportedArchive(dialog.FileName))
                     _ = LoadImagesFromArchiveAsync(dialog.FileName);
-                else
+                else if (IsSupportedImageFile(dialog.FileName))
                     LoadImagesFromFolder(Path.GetDirectoryName(dialog.FileName)!, dialog.FileName);
+                else
+                    MessageBox.Show(this, "このファイル形式は有効なSusie画像IFプラグインで対応していません。",
+                        "対応形式ではありません", MessageBoxButton.OK, MessageBoxImage.Information);
             }
         }
 
@@ -362,6 +367,10 @@ namespace MangaMeeyaNext
                 : Path.GetFileName(sourceKey);
         }
 
+        private bool IsSupportedImageFile(string path) =>
+            SupportedImageExtensions.Contains(Path.GetExtension(path)) ||
+            _susieLoader.SupportsExtension(Path.GetExtension(path));
+
         private void LoadImagesFromFolder(string folderPath, string? selectedFile)
         {
             // フォルダ選択が保留中の書庫オープンより新しい操作であることを記録する。
@@ -370,7 +379,7 @@ namespace MangaMeeyaNext
             try
             {
                 var files = Directory.EnumerateFiles(folderPath)
-                    .Where(file => SupportedImageExtensions.Contains(Path.GetExtension(file)))
+                    .Where(IsSupportedImageFile)
                     .OrderBy(file => Path.GetFileName(file), NaturalFileNameComparer.Instance)
                     .ToList();
 
