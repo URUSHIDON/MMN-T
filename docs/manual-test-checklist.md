@@ -266,7 +266,7 @@
 | ID | 確認項目 | 確認内容 | 期待結果 | 結果 |
 |---|---|---|---|---|
 | F-08 | ProcessManager実プロセス結合 | Releaseビルド後、自己完結x86/x64 Bridgeと各bit数のネイティブIFテストDLLを使ってE-70〜E-75を実行 | 両bit数で起動・API要求・DIB受信・同一プラグイン要求直列化・複数プラグイン分離・キャンセル・タイムアウト・再起動・停止が成功 | CI成功（run 50982255279） |
-| F-09 | Susieローダー優先順位設定 | AppSettingsの既定値、不正値補正、JSON文字列シリアライズ/デシリアライズを自動テスト | 既定値はStandardFirst。不正値はStandardFirstへ補正され、4方式を文字列として保存・復元できる | CI確認待ち |
+| F-09 | Susieローダー優先順位設定 | AppSettingsの既定値、不正値補正、JSON文字列シリアライズ/デシリアライズを自動テスト | 既定値はStandardFirst。不正値はStandardFirstへ補正され、4方式を文字列として保存・復元できる | CI成功（run 50988783191） |
 
 
 ### E. SusieBridgeProcessManager入力検証
@@ -285,3 +285,6 @@
 | E-79 | 失敗プラグインの継続 | 初期化/APIエラーのプラグインと後続プラグインを登録して処理 | 失敗したプラグインだけをエラー扱いにし、後続プラグインを試す | 今後の追加テスト |
 | E-80 | 4種類のローダー優先順位 | 標準デコーダー成功/失敗とSusie対応/非対応を組み合わせて確認 | StandardOnly / StandardFirst / SusieFirst / SusieOnlyの順序どおりに処理する | 今後の追加テスト |
 | E-81 | キャッシュ共通化 | GetDecodedAsyncで同じキーを複数回要求する | デコードは一度だけ実行され、結果は通常画像と同じLRUキャッシュに保持される | 今後の追加テスト |
+
+
+| F-10 | Susie画像ローダーサービス結合 | x86/x64テストIF DLLでサービス初期化、画像IF確認、IsSupported、GetPicture、DIB変換、StandardFirstフォールバック、共通キャッシュ登録を実行 | 両bit数でSusie画像をBitmapSourceへ変換でき、標準ローダーとの優先順位と共通キャッシュが機能する | CI成功（run 50988783191、67件成功/0件失敗） |

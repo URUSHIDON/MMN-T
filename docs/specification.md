@@ -1238,5 +1238,5 @@ RLE/JPEG/PNG等の圧縮DIB、BI_ALPHABITFIELDS、未知のヘッダーや不正
 - 画像読み込み時は`IsSupported`で対応可否を確認し、対応するプラグインの`GetPicture`ペイロードを`SusieDibDecoder`へ渡す。失敗したプラグインがあっても後続のプラグインを試す。
 - `StandardOnly` / `StandardFirst` / `SusieFirst` / `SusieOnly`の4方式をローダーサービスで扱う。既定値は`StandardFirst`。キャンセルはフォールバック対象にせず、そのまま呼び出し元へ伝える。
 - `ImageCacheService.GetDecodedAsync`を追加し、任意デコーダーの結果も既存の共有読み込み・同時実行制限・LRU・ピン留め・容量管理へ登録できるようにする。
-- CIではx86/x64のネイティブテストIF DLLを使い、GetPluginInfoからIsSupported、GetPicture、DIB→BitmapSource変換までのサービス経由結合を検証する。
+- CIではx86/x64のネイティブテストIF DLLを使い、GetPluginInfoからIsSupported、GetPicture、DIB→BitmapSource変換、StandardFirstのフォールバック、StandardOnlyの標準デコーダー選択をサービス経由で検証する（run 50988783191）。自動テスト67件成功・0件失敗。
 - この段階ではMainWindowの通常画像読み込み経路、プラグイン管理画面のリロード操作、ブリッジ実行ファイルのアプリ出力先への自動配置はまだ接続していない。これらを完了するまで、ユーザー向けのSusie画像表示機能は完成扱いにしない。

@@ -787,6 +787,30 @@ internal static class Program
         });
 
 
+        await RunAsync("任意デコーダーの結果を共通画像キャッシュへ登録", async () =>
+        {
+            using var cache = new ImageCacheService(1024 * 1024);
+            int decodeCount = 0;
+            async Task<BitmapSource> Decode(CancellationToken token)
+            {
+                token.ThrowIfCancellationRequested();
+                Interlocked.Increment(ref decodeCount);
+                await Task.Yield();
+                var bitmap = BitmapSource.Create(
+                    2, 2, 96, 96, PixelFormats.Bgra32, null, new byte[16], 8);
+                bitmap.Freeze();
+                return bitmap;
+            }
+
+            BitmapSource first = await cache.GetDecodedAsync("susie-test://same-image", Decode);
+            BitmapSource second = await cache.GetDecodedAsync("susie-test://same-image", Decode);
+            Equal(1, decodeCount);
+            Equal(true, ReferenceEquals(first, second));
+            Equal(true, first.IsFrozen);
+            Equal(1, cache.CachedCount);
+        });
+
+
         await RunAsync("書庫画像を共通画像キャッシュ経由でデコード", async () =>
         {
             string path = Path.Combine(Path.GetTempPath(), $"mangameeya-archive-cache-{Guid.NewGuid():N}.zip");
@@ -1184,6 +1208,22 @@ internal static class Program
             Equal(2, susieImage.PixelWidth);
             Equal(2, susieImage.PixelHeight);
             Equal(true, susieImage.IsFrozen);
+
+            BitmapSource fallbackImage = await loader.LoadImageAsync(
+                supportedFile,
+                _ => Task.FromException<BitmapSource>(
+                    new InvalidDataException("標準ローダーの失敗を再現")),
+                SusieLoaderMode.StandardFirst);
+            Equal(2, fallbackImage.PixelWidth);
+            Equal(2, fallbackImage.PixelHeight);
+
+            BitmapSource standardImage = await loader.LoadImageAsync(
+                supportedFile,
+                _ => Task.FromResult(BitmapSource.Create(
+                    1, 1, 96, 96, PixelFormats.Bgra32, null, new byte[4], 4)),
+                SusieLoaderMode.StandardOnly);
+            Equal(1, standardImage.PixelWidth);
+            Equal(1, standardImage.PixelHeight);
         }
         finally
         {
