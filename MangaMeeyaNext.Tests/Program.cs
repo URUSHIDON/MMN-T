@@ -110,6 +110,43 @@ internal static class Program
             Equal(true, rejected);
         });
 
+        Run("ブリッジの名前付きパイプはプラグインごとに一意", () =>
+        {
+            Guid instance = Guid.NewGuid();
+            string first = SusieBridgeProcessManager.CreatePipeName(instance, @"C:\Plugins\first.spi");
+            string second = SusieBridgeProcessManager.CreatePipeName(instance, @"C:\Plugins\second.spi");
+            Equal(false, first == second);
+            Equal(first, SusieBridgeProcessManager.CreatePipeName(instance, @"C:\Plugins\first.spi"));
+            Equal(true, first.StartsWith("MangaMeeyaNext-", StringComparison.Ordinal));
+        });
+
+        Run("ブリッジ障害はプラグイン単位で追跡し、成功で連続失敗を解除", () =>
+        {
+            var policy = new SusieBridgeFailurePolicy(3, TimeSpan.FromMinutes(1));
+            DateTimeOffset now = DateTimeOffset.UtcNow;
+            Equal(false, policy.RecordFailure(@"C:\Plugins\a.spi", now));
+            Equal(false, policy.RecordFailure(@"C:\Plugins\b.spi", now));
+            Equal(false, policy.RecordFailure(@"C:\Plugins\a.spi", now.AddSeconds(1)));
+            policy.RecordSuccess(@"C:\Plugins\a.spi");
+            Equal(false, policy.RecordFailure(@"C:\Plugins\a.spi", now.AddSeconds(2)));
+            Equal(false, policy.IsDisabled(@"C:\Plugins\a.spi"));
+            Equal(false, policy.RecordFailure(@"C:\Plugins\b.spi", now.AddSeconds(2)));
+            Equal(true, policy.RecordFailure(@"C:\Plugins\b.spi", now.AddSeconds(3)));
+            Equal(true, policy.IsDisabled(@"C:\Plugins\b.spi"));
+            Equal(false, policy.IsDisabled(@"C:\Plugins\a.spi"));
+            policy.Reset(@"C:\Plugins\b.spi");
+            Equal(false, policy.IsDisabled(@"C:\Plugins\b.spi"));
+        });
+
+        Run("ブリッジ障害履歴は時間窓を過ぎると古い失敗を数えない", () =>
+        {
+            var policy = new SusieBridgeFailurePolicy(2, TimeSpan.FromSeconds(10));
+            DateTimeOffset now = DateTimeOffset.UtcNow;
+            Equal(false, policy.RecordFailure(@"C:\Plugins\time.spi", now));
+            Equal(false, policy.RecordFailure(@"C:\Plugins\time.spi", now.AddSeconds(11)));
+            Equal(false, policy.IsDisabled(@"C:\Plugins\time.spi"));
+        });
+
         Run("共通コマンドカタログはIDが一意で、割り当て先ごとの一覧が整合する", () =>
         {
             Equal(CommandCatalog.All.Count, CommandCatalog.All.Select(x => x.CommandId).Distinct(StringComparer.Ordinal).Count());
