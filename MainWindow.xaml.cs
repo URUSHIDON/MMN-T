@@ -112,12 +112,14 @@ namespace MangaMeeyaNext
 
         private async void Window_Drop(object sender, DragEventArgs e)
         {
-            await EnsureSusiePluginsInitializedAsync();
             if (!e.Data.GetDataPresent(DataFormats.FileDrop) ||
                 e.Data.GetData(DataFormats.FileDrop) is not string[] paths)
             {
                 return;
             }
+
+            // ドラッグ＆ドロップのデータはイベント中に確保し、非同期初期化後に処理する。
+            await EnsureSusiePluginsInitializedAsync();
 
             // 複数項目がドロップされた場合は、先頭の対応項目を読み込む。
             foreach (string path in paths)
