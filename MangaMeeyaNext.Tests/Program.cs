@@ -1351,6 +1351,56 @@ internal static class Program
                 Equal(2, continuedImage.PixelHeight);
                 Equal(true, continuedImage.IsFrozen);
             }
+
+            // 終了要求は進行中の読み込みを待ち、新しい読み込みは破棄完了後に拒否する。
+            var disposingLoader = new SusieImageLoaderService(
+                requestedArchitecture => requestedArchitecture == architecture
+                    ? bridgePath
+                    : throw new NotSupportedException(),
+                Array.Empty<SusiePluginEntry>(),
+                startupTimeout: TimeSpan.FromSeconds(10),
+                requestTimeout: TimeSpan.FromSeconds(10));
+            var disposalDecoderStarted = new TaskCompletionSource<bool>(
+                TaskCreationOptions.RunContinuationsAsynchronously);
+            var releaseDisposalDecoder = new TaskCompletionSource<BitmapSource>(
+                TaskCreationOptions.RunContinuationsAsynchronously);
+            Task<BitmapSource> activeDisposalLoad = disposingLoader.LoadImageAsync(
+                supportedFile,
+                _ =>
+                {
+                    disposalDecoderStarted.TrySetResult(true);
+                    return releaseDisposalDecoder.Task;
+                },
+                SusieLoaderMode.StandardFirst);
+            await disposalDecoderStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+
+            Task disposeTask = disposingLoader.DisposeAsync().AsTask();
+            await Task.Delay(100);
+            Equal(false, disposeTask.IsCompleted);
+
+            Task<BitmapSource> loadQueuedForDisposal = disposingLoader.LoadImageAsync(
+                supportedFile,
+                _ => throw new InvalidOperationException("破棄待ちの読み込みはデコーダーを開始してはいけません。"),
+                SusieLoaderMode.StandardFirst);
+            await Task.Delay(50);
+            Equal(false, loadQueuedForDisposal.IsCompleted);
+
+            BitmapSource disposalBitmap = BitmapSource.Create(
+                1, 1, 96, 96, PixelFormats.Bgra32, null, new byte[4], 4);
+            disposalBitmap.Freeze();
+            releaseDisposalDecoder.SetResult(disposalBitmap);
+            BitmapSource completedDisposalLoad = await activeDisposalLoad;
+            await disposeTask.WaitAsync(TimeSpan.FromSeconds(5));
+            Equal(1, completedDisposalLoad.PixelWidth);
+
+            bool disposedLoadRejected = false;
+            try
+            {
+                await loadQueuedForDisposal.WaitAsync(TimeSpan.FromSeconds(5));
+            }
+            catch (ObjectDisposedException) { disposedLoadRejected = true; }
+            Equal(true, disposedLoadRejected);
+            await disposingLoader.DisposeAsync();
         }
         finally
         {
