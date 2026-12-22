@@ -32,6 +32,7 @@ namespace MangaMeeyaNext
         private readonly SusieImageLoaderService _susieLoader;
         private bool _closeCleanupStarted;
         private bool _closingAfterCleanup;
+        private bool _closeFinalizationQueued;
         private Task _susieInitializationTask = Task.CompletedTask;
         private CancellationTokenSource? _displayLoadCts;
         private CancellationTokenSource? _prefetchCts;
@@ -1389,14 +1390,29 @@ namespace MangaMeeyaNext
             }
         }
 
-        // アプリ終了時に設定を保存
-        private async void Window_Closing(object? sender, System.ComponentModel.CancelEventArgs e)
+        // Closingイベントでは終了要求を受け付け、非同期処理はイベント終了後のTaskとして実行する。
+        private void Window_Closing(object? sender, System.ComponentModel.CancelEventArgs e)
         {
-            if (_closingAfterCleanup) return;
-            e.Cancel = true;
-            if (_closeCleanupStarted) return;
-            _closeCleanupStarted = true;
+            if (_closingAfterCleanup)
+            {
+                ShutdownTimingDiagnostics.Record("終了後Closing許可");
+                return;
+            }
 
+            e.Cancel = true;
+            if (_closeCleanupStarted)
+            {
+                ShutdownTimingDiagnostics.Record("終了要求重複");
+                return;
+            }
+
+            _closeCleanupStarted = true;
+            ShutdownTimingDiagnostics.Record("Closingイベント終了要求受信");
+            _ = CompleteShutdownAsync();
+        }
+
+        private async Task CompleteShutdownAsync()
+        {
             var shutdownTimer = System.Diagnostics.Stopwatch.StartNew();
             var shutdownStage = System.Diagnostics.Stopwatch.StartNew();
             ShutdownTimingDiagnostics.Record("終了処理開始");
@@ -1451,7 +1467,7 @@ namespace MangaMeeyaNext
             catch (Exception ex)
             {
                 MessageBox.Show(
-                    $"設定を保存できませんでした。\n\n{ex.Message}",
+                    $"設定を保存できませんでした。\\n\\n{ex.Message}",
                     "設定保存エラー",
                     MessageBoxButton.OK,
                     MessageBoxImage.Warning);
@@ -1460,15 +1476,22 @@ namespace MangaMeeyaNext
             ShutdownTimingDiagnostics.RecordElapsed("終了処理合計", shutdownTimer);
             _closingAfterCleanup = true;
 
-            // Closingイベントの実行中にCloseを再入させないよう、イベント処理が完全に戻った後に閉じる。
+            if (_closeFinalizationQueued) return;
+            _closeFinalizationQueued = true;
             ShutdownTimingDiagnostics.Record("Close呼び出し予約");
             Dispatcher.BeginInvoke(
+                System.Windows.Threading.DispatcherPriority.ApplicationIdle,
                 new Action(() =>
                 {
+                    if (Dispatcher.HasShutdownStarted || Dispatcher.HasShutdownFinished)
+                    {
+                        ShutdownTimingDiagnostics.Record("Dispatcher終了中のためClose省略");
+                        return;
+                    }
+
                     ShutdownTimingDiagnostics.Record("Close呼び出し実行");
                     Close();
-                }),
-                System.Windows.Threading.DispatcherPriority.Normal);
+                }));
         }
 
         private void Window_Closed(object? sender, EventArgs e)
