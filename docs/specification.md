@@ -1150,7 +1150,7 @@ GitHub ActionsのWindowsランナーで.NET 10 Windows Desktopターゲットを
 - IsSupported / IsSupportedWの両方がない場合、対象ファイルが存在しない場合、画像IF以外の場合はエラー応答とする。
 - CIではネイティブテストDLLのIsSupportedWを実際に呼び、.tstを対応、.jpgを非対応と判定する。
 - クライアントが名前付きパイプを閉じた際のEOFはBridgeワーカーの正常終了として扱い、切断後に次の制御フレームを待ち続けて異常終了しない。
-- GetPictureInfo/GetPictureと画像データIPC転送は実装済み。メモリ入力、メインアプリの画像ローダー統合は未実装。
+- GetPictureInfo/GetPictureのディスク入力と画像DIBのIPC転送、通常ディスク画像のMainWindow/ImageCacheService統合は実装済み。メモリ入力のIPCペイロード転送路は実装済みだが、Susie APIへのflag=1メモリ入力と書庫画像への統合は未実装。
 
 
 ## 22. Susie GetPictureInfo（初期実装）
@@ -1159,7 +1159,7 @@ GitHub ActionsのWindowsランナーで.NET 10 Windows Desktopターゲットを
 - 画像IF（API種別00IN）のGetPictureInfoをブリッジ内から呼び出す。
 - ディスク上のファイルパスを入力とし、Unicode版GetPictureInfoWを優先。未エクスポートの場合はANSI版GetPictureInfoへフォールバックする。
 - ファイル入力フラグは0。len引数には読み込み開始オフセットを渡す（通常0、MacBinary等のオフセットに対応）。
-- メモリ上の画像データ入力（flag=1）は未対応。データ転送方式の実装後に追加する。
+- Susie APIへのメモリ上の画像データ入力（flag=1）は未対応。Bridge間のメモリペイロード転送路は実装済みであり、ネイティブAPI呼び出しと書庫画像統合を後続工程で追加する。
 - 戻り値0を成功、それ以外をAPIエラーとする。
 - left/top/width/height/x_density/y_density/colorDepthを取得する。hInfoはブリッジ内で解放し、IPCへハンドルを渡さない。
 - PictureInfoは1バイトpack。32bitは26バイト、64bitは32バイトで、64bitはhInfo直前に2バイトの調整領域を持つ。
@@ -1167,7 +1167,7 @@ GitHub ActionsのWindowsランナーで.NET 10 Windows Desktopターゲットを
 - API未実装プラグインは明示的な未対応エラーとし、ブリッジを異常終了させない。
 
 ### 22.2 未対応・今後の拡張
-- メモリ入力および書庫エントリのメモリ入力は未実装。GetPictureによるディスクファイルからの実画像展開とDIB転送は実装済み。
+- Bridge IPCのメモリ入力ペイロード転送路は実装済み。Susie GetPictureInfo/GetPictureへflag=1とメモリポインターを渡すネイティブ呼び出し、および書庫エントリ画像からの利用は未実装。GetPictureのディスクファイル入力とDIB転送は実装済み。
 - ANSI版のみのプラグインで、日本語等のパスが現在のWindowsコードページで表現できない場合の互換性は別途検証する。
 - x86/x64ネイティブテストDLLで構造体配置と呼び出し規約を検証する。実際のSusieプラグインとの互換性は実機テストで確認する。
 
@@ -1182,7 +1182,7 @@ GitHub ActionsのWindowsランナーで.NET 10 Windows Desktopターゲットを
 
 ### 23.1 対応範囲
 - 画像IF（00IN）の必須API GetPictureを呼び出す。GetPictureWがあれば優先し、なければANSI版GetPictureを使用する。
-- 現段階はディスクファイル入力（flag=0）のみ。読み込み開始オフセット（MacBinary等）をLONG_PTRで渡す。メモリ入力・書庫エントリのメモリ入力は未対応。
+- Susie APIの実呼び出しは現段階でディスクファイル入力（flag=0）のみ。読み込み開始オフセット（MacBinary等）をLONG_PTRで渡す。Bridge IPCではInputIsMemory/InputLengthに続く生バイト列の転送を実装したが、Susie APIへのflag=1メモリ入力・書庫エントリのメモリ入力は未対応。
 - 進捗コールバックはstdcallのダミー関数を渡し、常に0（継続）を返す。キャンセル連携は後続工程。
 - 出力HLOCAL*の2つのハンドル（BITMAPINFOブロックと画素データ）を受け取り、LocalSize/LocalLockでサイズ確認とコピーを行う。ハンドルそのものはIPCへ渡さない。
 - コピー後、LocalUnlock/LocalFreeをBridge側で実行する。API失敗時や片方だけ返された場合も、返却済みハンドルを可能な限り解放する。
@@ -1192,8 +1192,8 @@ GitHub ActionsのWindowsランナーで.NET 10 Windows Desktopターゲットを
 - 実画像の最終寸法・色深度はGetPictureから得られるDIBを基準とし、GetPictureInfoの情報は参考値に留める。
 
 ### 23.2 未対応・制約
-- SusieDibDecoderによるWPF BitmapSourceへの変換基盤は実装済み。MainWindow/ImageCacheServiceへのローダー統合は未実装。
-- メモリ入力、書庫エントリの直接入力、進捗UI・キャンセル、ANSI専用DLLでの日本語パス互換性、実プラグインでの多様なDIB（パレット/ビットフィールド/圧縮形式等）の互換性確認は後続工程。
+- SusieDibDecoderによるWPF BitmapSource変換はSusieImageLoaderService・ImageCacheServiceを通じて通常ディスク画像のMainWindow表示経路へ統合済み。
+- Susie APIへのメモリ入力、書庫エントリの直接入力、進捗UI・キャンセル、ANSI専用DLLでの日本語パス互換性、実プラグインでの多様なDIB（パレット/ビットフィールド/圧縮形式等）の互換性確認は後続工程。
 - 現時点のDIB検証は安全な受け渡しのための基本検証であり、全DIB形式をデコードできることを意味しない。
 
 
@@ -1202,6 +1202,14 @@ GitHub ActionsのWindowsランナーで.NET 10 Windows Desktopターゲットを
 - x86/x64の両方でGetPictureWを呼び出し、テストIF DLLから返されたBITMAPINFOHEADERと画素データをBridgeがLocalLockしてコピーし、バイナリIPC経由でクライアントへ渡せることを確認。
 - テスト用2x2 24bit DIBのヘッダー値と画素バイト列が期待値と一致した。これはテスト用DLLによるABI・転送検証であり、市販プラグインや多様なDIB形式の互換性を保証するものではない。
 
+
+### 23.4.1 Bridgeメモリ入力ペイロードのIPC転送（初期実装）
+
+- GetPictureInfo/GetPicture要求でInputIsMemory=trueの場合、制御JSONにInputLengthを含め、その直後に生の画像データを続けて送信する。画像本体をBase64化して制御JSONへ埋め込まない。
+- 受信側は制御フレームを検証してからInputLength分だけを確保し、データを完全受信してから要求を処理する。途中切断は不正要求として拒否する。
+- メモリ入力はGetPictureInfo/GetPictureのみ許可し、ファイルパスなし、正のInputLength必須、InputOffsetは0または未指定とする。上限は512MiB。
+- この段階はBridge間の安全な転送路まで。SusieネイティブAPIへflag=1とメモリポインターを渡す処理、および書庫画像からの実利用は未実装。
+- 自動テストではGetPicture/GetPictureInfoの往復、InputLength不一致・欠落・上限超過・途中切断を検証する（CI実行待ち）。
 
 ### 23.4 ペイロード上限の自動テスト（2026-12-22）
 - GitHub Actions run 50971318739で、512MiBを超える画像ペイロード長を制御応答として書き出す際に拒否する自動テストが成功。
@@ -1212,7 +1220,7 @@ GitHub ActionsのWindowsランナーで.NET 10 Windows Desktopターゲットを
 
 Susie GetPictureのBITMAPINFOと画素データは、SusieDibDecoderでWPF BitmapSourceへ変換する。初期対応形式は非圧縮BI_RGBの1/4/8/16/24/32bit、および16/32bit BI_BITFIELDS。1/4/8bitはRGBQUADパレットを解釈し、下から上の通常DIBは行順を反転してWPFの上から下の画素配列へ変換する。BITFIELDSはマスクを検証してBGRA32へ展開する。
 
-RLE/JPEG/PNG等の圧縮DIB、BI_ALPHABITFIELDS、未知のヘッダーや不正なマスクは初期段階では明示的に拒否する。画像寸法・画素数・必要バイト数を検証し、変換後のBitmapSourceはFreezeしてキャッシュから安全に共有する。SusieBridgeとの実接続および既存画像読み込み経路への統合は別工程とする。
+RLE/JPEG/PNG等の圧縮DIB、BI_ALPHABITFIELDS、未知のヘッダーや不正なマスクは初期段階では明示的に拒否する。画像寸法・画素数・必要バイト数を検証し、変換後のBitmapSourceはFreezeしてキャッシュから安全に共有する。SusieBridgeからのDIB取得と通常ディスク画像の既存ローダー経路への統合は実装済み。書庫画像へのSusieメモリ入力統合と実プラグイン互換性は後続工程。
 
 
 ## Susie GetPictureペイロード受信クライアント

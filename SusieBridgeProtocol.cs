@@ -1,6 +1,7 @@
 using System;
 using System.IO;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -29,6 +30,8 @@ public sealed class SusieBridgeRequest
     public long? InputOffset { get; init; }
     public long? InputLength { get; init; }
     public bool InputIsMemory { get; init; }
+    [JsonIgnore]
+    public byte[]? InputData { get; set; }
 }
 
 /// <summary>ブリッジからメインアプリへ返す制御応答。</summary>
@@ -80,12 +83,32 @@ public static class SusieBridgeProtocol
         ArgumentNullException.ThrowIfNull(request);
         ValidateRequest(request);
         await WriteFrameAsync(stream, request, cancellationToken).ConfigureAwait(false);
+        if (request.InputIsMemory)
+        {
+            await stream.WriteAsync(request.InputData!.AsMemory(), cancellationToken).ConfigureAwait(false);
+            await stream.FlushAsync(cancellationToken).ConfigureAwait(false);
+        }
     }
 
     public static async Task<SusieBridgeRequest> ReadRequestAsync(
         Stream stream, CancellationToken cancellationToken = default)
     {
         var request = await ReadFrameAsync<SusieBridgeRequest>(stream, cancellationToken).ConfigureAwait(false);
+        ValidateRequest(request, requireMemoryData: false);
+        if (request.InputIsMemory)
+        {
+            int length = checked((int)request.InputLength!.Value);
+            byte[] inputData = new byte[length];
+            try
+            {
+                await stream.ReadExactlyAsync(inputData.AsMemory(), cancellationToken).ConfigureAwait(false);
+            }
+            catch (EndOfStreamException ex)
+            {
+                throw new InvalidDataException("Susieメモリ入力データが途中で終了しました。", ex);
+            }
+            request.InputData = inputData;
+        }
         ValidateRequest(request);
         return request;
     }
@@ -206,7 +229,10 @@ public static class SusieBridgeProtocol
         }
     }
 
-    internal static void ValidateRequest(SusieBridgeRequest request)
+    internal static void ValidateRequest(SusieBridgeRequest request) =>
+        ValidateRequest(request, requireMemoryData: true);
+
+    private static void ValidateRequest(SusieBridgeRequest request, bool requireMemoryData)
     {
         if (request.ProtocolVersion != CurrentVersion)
             throw new InvalidDataException($"未対応のプロトコルバージョンです: {request.ProtocolVersion}");
@@ -230,12 +256,32 @@ public static class SusieBridgeProtocol
         if (request.Operation == SusieBridgeOperations.IsSupported &&
             string.IsNullOrWhiteSpace(request.FilePath))
             throw new InvalidDataException("IsSupportedには判定対象ファイルのパスが必要です。");
-        if (request.Operation is SusieBridgeOperations.GetPictureInfo or SusieBridgeOperations.GetPicture &&
+        bool pictureOperation = request.Operation is
+            SusieBridgeOperations.GetPictureInfo or SusieBridgeOperations.GetPicture;
+        if (pictureOperation && !request.InputIsMemory &&
             string.IsNullOrWhiteSpace(request.FilePath))
-            throw new InvalidDataException("画像情報取得・画像展開には対象ファイルのパスが必要です。");
-        if (request.Operation is SusieBridgeOperations.GetPictureInfo or SusieBridgeOperations.GetPicture &&
-            request.InputIsMemory)
-            throw new InvalidDataException("画像情報取得・画像展開のメモリ入力は現在のブリッジでは未対応です。");
+            throw new InvalidDataException("ディスク入力の画像情報取得・画像展開には対象ファイルのパスが必要です。");
+        if (request.InputIsMemory)
+        {
+            if (!pictureOperation)
+                throw new InvalidDataException("メモリ入力はGetPictureInfo/GetPictureだけで利用できます。");
+            if (!string.IsNullOrWhiteSpace(request.FilePath))
+                throw new InvalidDataException("メモリ入力ではファイルパスを指定できません。");
+            if (request.InputOffset is > 0)
+                throw new InvalidDataException("メモリ入力では入力オフセットを指定できません。");
+            if (!request.InputLength.HasValue || request.InputLength.Value <= 0 ||
+                request.InputLength.Value > MaximumPicturePayloadBytes)
+                throw new InvalidDataException("メモリ入力サイズが許容範囲外です。");
+            if (requireMemoryData &&
+                (request.InputData is null || request.InputData.LongLength != request.InputLength.Value))
+                throw new InvalidDataException("メモリ入力データの長さがInputLengthと一致しません。");
+            if (!requireMemoryData && request.InputData is not null)
+                throw new InvalidDataException("受信前のメモリ入力データは指定できません。");
+        }
+        else if (request.InputData is not null)
+        {
+            throw new InvalidDataException("ディスク入力要求にメモリデータは指定できません。");
+        }
         if (request.InputOffset < 0 || request.InputLength < 0)
             throw new InvalidDataException("入力オフセットまたはサイズが負数です。");
     }

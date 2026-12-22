@@ -176,7 +176,7 @@ internal static class Program
             Equal(true, rejected);
         });
 
-        await RunAsync("GetPicture要求はファイルパス必須・メモリ入力禁止", async () =>
+        await RunAsync("GetPictureはディスク入力のパス必須・メモリ入力ペイロードを往復", async () =>
         {
             bool missingPathRejected = false;
             try
@@ -191,7 +191,28 @@ internal static class Program
             catch (InvalidDataException) { missingPathRejected = true; }
             Equal(true, missingPathRejected);
 
-            bool memoryRejected = false;
+            byte[] expected = { 0x01, 0x02, 0x03, 0x04, 0x05 };
+            var memoryRequest = new SusieBridgeRequest
+            {
+                Operation = SusieBridgeOperations.GetPicture,
+                PluginPath = @"C:\Plugins\if_sample.spi",
+                InputIsMemory = true,
+                InputLength = expected.Length,
+                InputData = expected
+            };
+            using var memoryStream = new MemoryStream();
+            await SusieBridgeProtocol.WriteRequestAsync(memoryStream, memoryRequest);
+            memoryStream.Position = 0;
+            SusieBridgeRequest received = await SusieBridgeProtocol.ReadRequestAsync(memoryStream);
+            Equal(true, received.InputIsMemory);
+            Equal<long?>(expected.Length, received.InputLength);
+            Equal(null, received.FilePath);
+            Equal(Convert.ToHexString(expected), Convert.ToHexString(received.InputData!));
+        });
+
+        await RunAsync("GetPictureメモリ入力の不正サイズと欠落データを拒否", async () =>
+        {
+            bool missingDataRejected = false;
             try
             {
                 using var stream = new MemoryStream();
@@ -199,12 +220,47 @@ internal static class Program
                 {
                     Operation = SusieBridgeOperations.GetPicture,
                     PluginPath = @"C:\Plugins\if_sample.spi",
-                    FilePath = @"C:\Images\sample.tst",
-                    InputIsMemory = true
+                    InputIsMemory = true,
+                    InputLength = 4
                 });
             }
-            catch (InvalidDataException) { memoryRejected = true; }
-            Equal(true, memoryRejected);
+            catch (InvalidDataException) { missingDataRejected = true; }
+            Equal(true, missingDataRejected);
+
+            bool oversizedRejected = false;
+            try
+            {
+                using var stream = new MemoryStream();
+                await SusieBridgeProtocol.WriteRequestAsync(stream, new SusieBridgeRequest
+                {
+                    Operation = SusieBridgeOperations.GetPicture,
+                    PluginPath = @"C:\Plugins\if_sample.spi",
+                    InputIsMemory = true,
+                    InputLength = SusieBridgeProtocol.MaximumPicturePayloadBytes + 1,
+                    InputData = Array.Empty<byte>()
+                });
+            }
+            catch (InvalidDataException) { oversizedRejected = true; }
+            Equal(true, oversizedRejected);
+        });
+
+        await RunAsync("GetPictureメモリ入力の途中切断を拒否", async () =>
+        {
+            using var complete = new MemoryStream();
+            await SusieBridgeProtocol.WriteRequestAsync(complete, new SusieBridgeRequest
+            {
+                Operation = SusieBridgeOperations.GetPicture,
+                PluginPath = @"C:\Plugins\if_sample.spi",
+                InputIsMemory = true,
+                InputLength = 5,
+                InputData = new byte[] { 1, 2, 3, 4, 5 }
+            });
+            byte[] frame = complete.ToArray();
+            using var truncated = new MemoryStream(frame, 0, frame.Length - 1, writable: false);
+            bool rejected = false;
+            try { await SusieBridgeProtocol.ReadRequestAsync(truncated); }
+            catch (InvalidDataException) { rejected = true; }
+            Equal(true, rejected);
         });
 
         await RunAsync("GetPicture画像ペイロードの不正なブロック長を拒否", async () =>
@@ -242,7 +298,7 @@ internal static class Program
             Equal(false, received.InputIsMemory);
         });
 
-        await RunAsync("GetPictureInfo要求はファイルパス必須・メモリ入力禁止", async () =>
+        await RunAsync("GetPictureInfoはディスク入力のパス必須・メモリ入力を許可", async () =>
         {
             bool missingPathRejected = false;
             try
@@ -257,20 +313,20 @@ internal static class Program
             catch (InvalidDataException) { missingPathRejected = true; }
             Equal(true, missingPathRejected);
 
-            bool memoryInputRejected = false;
-            try
+            byte[] expected = { 9, 8, 7, 6 };
+            using var stream = new MemoryStream();
+            await SusieBridgeProtocol.WriteRequestAsync(stream, new SusieBridgeRequest
             {
-                using var stream = new MemoryStream();
-                await SusieBridgeProtocol.WriteRequestAsync(stream, new SusieBridgeRequest
-                {
-                    Operation = SusieBridgeOperations.GetPictureInfo,
-                    PluginPath = @"C:\Plugins\if_sample.spi",
-                    FilePath = @"C:\Images\sample.tst",
-                    InputIsMemory = true
-                });
-            }
-            catch (InvalidDataException) { memoryInputRejected = true; }
-            Equal(true, memoryInputRejected);
+                Operation = SusieBridgeOperations.GetPictureInfo,
+                PluginPath = @"C:\Plugins\if_sample.spi",
+                InputIsMemory = true,
+                InputLength = expected.Length,
+                InputData = expected
+            });
+            stream.Position = 0;
+            SusieBridgeRequest received = await SusieBridgeProtocol.ReadRequestAsync(stream);
+            Equal(SusieBridgeOperations.GetPictureInfo, received.Operation);
+            Equal(Convert.ToHexString(expected), Convert.ToHexString(received.InputData!));
         });
 
         await RunAsync("GetPictureInfo応答の各項目を往復", async () =>
