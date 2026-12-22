@@ -173,21 +173,28 @@
 
 | ID | テスト項目 | 手順・確認内容 | 期待結果 | 結果 |
 |---|---|---|---|---|
-| E-36 | 対応拡張子の判定 | CIテストIF DLLで.tstファイルをIsSupportedWへ渡す | 正常応答かつFileSupported=true | CI確認待ち |
-| E-37 | 非対応拡張子の判定 | 同じDLLで.jpgファイルを判定する | 正常応答かつFileSupported=false。エラー扱いにしない | CI確認待ち |
+| E-36 | 対応拡張子の判定 | CIテストIF DLLで.tstファイルをIsSupportedWへ渡す | 正常応答かつFileSupported=true | CI確認済み |
+| E-37 | 非対応拡張子の判定 | 同じDLLで.jpgファイルを判定する | 正常応答かつFileSupported=false。エラー扱いにしない | CI確認済み |
 | E-38 | IsSupported入力検証 | ファイルパスなし、存在しないファイル、00AMプラグインを指定する | API呼び出し前に明確なエラー応答となる | 自動テスト/実装確認 |
 | E-39 | ANSIフォールバック | IsSupportedWを持たずIsSupportedのみをエクスポートするテストDLLを用意する | ANSIパスで判定し、結果を取得できる | 今後の追加テスト |
-| E-40 | クライアント切断後のBridge終了 | IsSupported要求の応答後にクライアントを閉じる | EOFを正常終了として扱い、Bridgeが未処理例外で終了しない | CI確認待ち |
+| E-40 | クライアント切断後のBridge終了 | IsSupported要求の応答後にクライアントを閉じる | EOFを正常終了として扱い、Bridgeが未処理例外で終了しない | CI確認済み |
 
 
 ### E. Susie GetPictureInfo 実API・構造体ABI
 
 | ID | テスト項目 | 手順・確認内容 | 期待結果 | 結果 |
 |---|---|---|---|---|
-| E-41 | x86 GetPictureInfo ABI | x86ブリッジとx86テストIF DLLで.tstを処理 | 各項目が正しく取得され、26バイト構造体の配置が一致する | CI確認待ち |
-| E-42 | x64 GetPictureInfo ABI | x64ブリッジとx64テストIF DLLで.tstを処理 | 各項目が正しく取得され、64bit調整領域を含む32バイト配置が一致する | CI確認待ち |
+| E-41 | x86 GetPictureInfo ABI | x86ブリッジとx86テストIF DLLで.tstを処理 | 各項目が正しく取得され、26バイト構造体の配置が一致する | CI確認済み（run 50969460143） |
+| E-42 | x64 GetPictureInfo ABI | x64ブリッジとx64テストIF DLLで.tstを処理 | 各項目が正しく取得され、64bit調整領域を含む32バイト配置が一致する | CI確認済み（run 50969460143） |
 | E-43 | GetPictureInfo入力検証 | 存在しないファイル、00AMプラグイン、メモリ入力を指定 | API呼び出し前に明確なエラーとなり、ブリッジが異常終了しない | 実装確認 |
 | E-44 | GetPictureInfo API未実装 | GetPictureInfo系APIを持たないIF DLLを指定 | API未対応エラーとなり、他の処理は継続できる | 今後の追加テスト |
 | E-45 | GetPictureInfo ANSIフォールバック | W APIなし・ANSI APIありのDLLを指定 | ANSI APIで情報を取得できる | 今後の追加テスト |
 | E-46 | PictureInfo.hInfoの解放 | hInfoにHLOCALを返すテストDLLで情報取得 | ブリッジ内でLocalFreeされ、ハンドルがIPC応答へ漏れない | 今後の追加テスト |
 | E-47 | GetPictureInfoの参考情報扱い | 展開後のサイズとGetPictureInfoの寸法が異なるプラグインを使用 | GetPictureInfoだけで最終画像寸法を確定しない | GetPicture実装後 |
+
+
+### F. GetPictureInfo CI確認
+
+| ID | 確認項目 | 確認内容 | 期待結果 | 結果 |
+|---|---|---|---|---|
+| F-06 | GetPictureInfo x86/x64ネイティブABI | Releaseビルド・自動テスト・x86/x64ネイティブDLLのロードと構造体値をCIで確認 | 両アーキテクチャで全項目が一致し、ワークフロー全体が成功 | CI成功（run 50969460143） |

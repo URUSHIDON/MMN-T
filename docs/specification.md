@@ -1148,3 +1148,9 @@ GitHub ActionsのWindowsランナーで.NET 10 Windows Desktopターゲットを
 - メモリ入力、書庫エントリのメモリ入力、GetPictureによる実画像展開は未実装。
 - ANSI版のみのプラグインで、日本語等のパスが現在のWindowsコードページで表現できない場合の互換性は別途検証する。
 - x86/x64ネイティブテストDLLで構造体配置と呼び出し規約を検証する。実際のSusieプラグインとの互換性は実機テストで確認する。
+
+
+### 22.3 CI検証結果（2026-12-22）
+- GitHub Actions run 50969460143でReleaseビルド、自動テスト、x86/x64ブリッジ発行、x86/x64ネイティブテストDLLのビルド、既存APIテスト、GetPictureInfo構造体ABIテストがすべて成功。
+- テスト用DLLはx86/x64それぞれのブリッジからロードし、left=1、top=2、width=640、height=480、x/y density=96、colorDepth=24を取得できることを確認。
+- これはテスト用DLLに対するCI検証であり、市販プラグインや実画像での互換性を保証するものではない。
