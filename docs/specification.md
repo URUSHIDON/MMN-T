@@ -1179,3 +1179,8 @@ GitHub ActionsのWindowsランナーで.NET 10 Windows Desktopターゲットを
 - GitHub Actions run 50971003508でReleaseビルド、自動テスト、x86/x64ブリッジ発行、ネイティブテストDLLのx86/x64ビルド、既存API、GetPictureInfo、GetPictureの全結合テストが成功。
 - x86/x64の両方でGetPictureWを呼び出し、テストIF DLLから返されたBITMAPINFOHEADERと画素データをBridgeがLocalLockしてコピーし、バイナリIPC経由でクライアントへ渡せることを確認。
 - テスト用2x2 24bit DIBのヘッダー値と画素バイト列が期待値と一致した。これはテスト用DLLによるABI・転送検証であり、市販プラグインや多様なDIB形式の互換性を保証するものではない。
+
+
+### 23.4 ペイロード上限の自動テスト（2026-12-22）
+- GitHub Actions run 50971318739で、512MiBを超える画像ペイロード長を制御応答として書き出す際に拒否する自動テストが成功。
+- 画像本体を確保・転送する前に制御応答の長さを検証する。

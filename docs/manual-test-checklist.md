@@ -210,7 +210,7 @@
 | E-51 | HLOCAL所有権 | GetPicture成功後、Bridge側でLocalLock/Unlock/Free | ハンドルをIPCへ渡さず、コピー後に両ハンドルを解放する経路を通過 | CI確認済み（run 50971003508） |
 | E-52 | API失敗時の部分ハンドル | GetPictureがエラーを返しながら片方のHLOCALを返す | 返却済みハンドルを解放し、エラー応答を返す | 今後の追加テスト |
 | E-53 | 不正DIB | 不正なbiSize、幅/高さ、planes、bitCount、biSizeImageを返すテストDLLを使用 | 不正データを転送せず、明確なエラーにする | 今後の追加テスト |
-| E-54 | ペイロード上限 | 512MiB超の応答ペイロード長を与える | 大量メモリ確保や転送を行わず拒否 | 自動テスト追加・CI確認待ち |
+| E-54 | ペイロード上限 | 512MiB超の応答ペイロード長を与える | 大量メモリ確保や転送を行わず拒否 | CI確認済み（run 50971318739） |
 | E-55 | ペイロード途中切断 | 制御応答後に片方のデータブロックを途中で切断 | ReadPicturePayloadAsyncがInvalidDataExceptionを返す | 自動テスト追加・CI確認済み（run 50971003508） |
 | E-56 | ANSIフォールバック | GetPictureWなし・GetPictureのみのDLLで呼び出す | ANSI APIから画像を取得できる | 今後の追加テスト |
 | E-57 | GetPictureメモリ入力 | InputIsMemory=trueまたはInputLength指定で要求 | 現段階は明示的な未対応エラーとなる | 実装確認 |
@@ -222,4 +222,4 @@
 
 | ID | 確認項目 | 確認内容 | 期待結果 | 結果 |
 |---|---|---|---|---|
-| F-07 | GetPicture x86/x64 DIB転送 | Releaseビルド・自動テスト・x86/x64ネイティブDLL呼び出し・DIBバイナリ転送をCIで確認 | 両アーキテクチャでヘッダーと画素データが一致し、ワークフロー全体が成功 | CI成功（run 50971003508） |
+| F-07 | GetPicture x86/x64 DIB転送 | Releaseビルド・自動テスト・x86/x64ネイティブDLL呼び出し・DIBバイナリ転送・512MiB上限テストをCIで確認 | 両アーキテクチャでヘッダーと画素データが一致し、ワークフロー全体が成功 | CI成功（run 50971318739） |
