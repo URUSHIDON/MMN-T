@@ -84,9 +84,9 @@ extern "C" __declspec(dllexport) int __stdcall GetPictureW(
         return 2;
     // ProcessManagerの直列化・キャンセル/タイムアウト試験用。
     // 長時間処理中も同一プラグインへの別要求が混線せず、異常時はBridge単位で破棄できること。
-    if (wcsstr(fileName, L"very-slow") != nullptr)
+    if (!memoryInput && wcsstr(fileName, L"very-slow") != nullptr)
         Sleep(3000);
-    else if (wcsstr(fileName, L"serialized") != nullptr)
+    else if (!memoryInput && wcsstr(fileName, L"serialized") != nullptr)
         Sleep(350);
 
     *infoHandle = nullptr;

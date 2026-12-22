@@ -1188,6 +1188,18 @@ internal static class Program
             Equal(16, payload.Bits.Length);
             Equal("01020304050600000708090A0B0C0000", Convert.ToHexString(payload.Bits));
 
+            // Susie IFのflag=1を使い、パスではなくBridgeから受け取った生バイト列を渡す。
+            byte[] memoryInput = { (byte)'M', (byte)'M', (byte)'N', (byte)'T', (byte)'E', (byte)'S', (byte)'T' };
+            SusieBridgeResponse memoryPictureInfo = await manager.SendAsync(
+                plugin, SusieBridgeOperations.GetPictureInfo,
+                memoryInput: new ReadOnlyMemory<byte>(memoryInput));
+            Equal(true, memoryPictureInfo.Success);
+            Equal<int?>(320, memoryPictureInfo.PictureWidth);
+            Equal<int?>(240, memoryPictureInfo.PictureHeight);
+            SusiePicturePayload memoryPayload = await manager.GetPicturePayloadAsync(
+                plugin, new ReadOnlyMemory<byte>(memoryInput));
+            Equal("01020304050600000708090A0B0C0000", Convert.ToHexString(memoryPayload.Bits));
+
             // GetPictureのバイナリ転送中に同一プラグインへ別要求を出しても、要求単位で直列化される。
             Task<SusiePicturePayload> serializedPictureTask =
                 manager.GetPicturePayloadAsync(plugin, serializedFile);

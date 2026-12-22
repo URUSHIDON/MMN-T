@@ -136,7 +136,7 @@ internal static class Program
                 {
                     SusiePictureInfoResult info = pluginSession.GetPictureInfo(
                         request.PluginPath, request.FilePath!, request.InputOffset ?? 0,
-                        request.InputLength, request.InputIsMemory);
+                        request.InputLength, request.InputIsMemory, request.InputData);
                     response = new SusieBridgeResponse
                     {
                         RequestId = request.RequestId, Success = true,
@@ -434,49 +434,78 @@ internal sealed class SusiePluginSession : IDisposable
     }
 
     public SusiePicturePayload GetPicture(
-        string pluginPath, string filePath, long inputOffset, long? inputLength, bool inputIsMemory)
+        string pluginPath, string? filePath, long inputOffset,
+        long? inputLength, bool inputIsMemory, byte[]? inputData)
     {
         SusiePluginMetadata metadata = GetPluginInfo(pluginPath);
         if (metadata.ApiType != "00IN")
             throw new InvalidOperationException("GetPictureは画像IF（00IN）プラグイン専用です。");
-        if (inputIsMemory || inputLength.HasValue)
-            throw new NotSupportedException("GetPictureのメモリ入力は未対応です。ディスクファイル入力のみ利用できます。");
-        if (inputOffset < 0 || (IntPtr.Size == 4 && inputOffset > int.MaxValue))
-            throw new ArgumentOutOfRangeException(nameof(inputOffset), "入力オフセットがこのブリッジの範囲を超えています。");
 
-        string fullPath = Path.GetFullPath(filePath);
-        if (!File.Exists(fullPath))
-            throw new FileNotFoundException("画像展開対象ファイルが見つかりません。", fullPath);
+        IntPtr memoryPointer = IntPtr.Zero;
+        string? fullPath = null;
+        if (inputIsMemory)
+        {
+            memoryPointer = AllocateMemoryInput(inputData, inputLength, inputOffset);
+        }
+        else
+        {
+            if (inputLength.HasValue || inputData is not null)
+                throw new NotSupportedException("ディスク入力でInputLength/InputDataは指定できません。");
+            if (inputOffset < 0 || (IntPtr.Size == 4 && inputOffset > int.MaxValue))
+                throw new ArgumentOutOfRangeException(nameof(inputOffset), "入力オフセットがこのブリッジの範囲を超えています。");
+            if (string.IsNullOrWhiteSpace(filePath))
+                throw new ArgumentException("ディスク入力のファイルパスが必要です。", nameof(filePath));
+            fullPath = Path.GetFullPath(filePath);
+            if (!File.Exists(fullPath))
+                throw new FileNotFoundException("画像展開対象ファイルが見つかりません。", fullPath);
+        }
 
         IntPtr infoHandle = IntPtr.Zero;
         IntPtr bitsHandle = IntPtr.Zero;
-        IntPtr outputSlots = Marshal.AllocHGlobal(IntPtr.Size * 2);
+        IntPtr outputSlots = IntPtr.Zero;
         try
         {
+            outputSlots = Marshal.AllocHGlobal(IntPtr.Size * 2);
             Marshal.WriteIntPtr(outputSlots, IntPtr.Zero);
             Marshal.WriteIntPtr(outputSlots, IntPtr.Size, IntPtr.Zero);
             int result;
             if (TryGetExport("GetPictureW", 28, out IntPtr unicodeAddress))
             {
-                IntPtr path = Marshal.StringToHGlobalUni(fullPath);
-                try
+                var function = Marshal.GetDelegateForFunctionPointer<GetPictureUnicode>(unicodeAddress);
+                if (inputIsMemory)
                 {
-                    var function = Marshal.GetDelegateForFunctionPointer<GetPictureUnicode>(unicodeAddress);
-                    result = function(path, new IntPtr(inputOffset), 0,
+                    result = function(memoryPointer, new IntPtr(inputData!.Length), 1,
                         outputSlots, IntPtr.Add(outputSlots, IntPtr.Size), ProgressCallback, IntPtr.Zero);
                 }
-                finally { Marshal.FreeHGlobal(path); }
+                else
+                {
+                    IntPtr path = Marshal.StringToHGlobalUni(fullPath!);
+                    try
+                    {
+                        result = function(path, new IntPtr(inputOffset), 0,
+                            outputSlots, IntPtr.Add(outputSlots, IntPtr.Size), ProgressCallback, IntPtr.Zero);
+                    }
+                    finally { Marshal.FreeHGlobal(path); }
+                }
             }
             else if (TryGetExport("GetPicture", 28, out IntPtr ansiAddress))
             {
-                IntPtr path = Marshal.StringToHGlobalAnsi(fullPath);
-                try
+                var function = Marshal.GetDelegateForFunctionPointer<GetPictureAnsi>(ansiAddress);
+                if (inputIsMemory)
                 {
-                    var function = Marshal.GetDelegateForFunctionPointer<GetPictureAnsi>(ansiAddress);
-                    result = function(path, new IntPtr(inputOffset), 0,
+                    result = function(memoryPointer, new IntPtr(inputData!.Length), 1,
                         outputSlots, IntPtr.Add(outputSlots, IntPtr.Size), ProgressCallback, IntPtr.Zero);
                 }
-                finally { Marshal.FreeHGlobal(path); }
+                else
+                {
+                    IntPtr path = Marshal.StringToHGlobalAnsi(fullPath!);
+                    try
+                    {
+                        result = function(path, new IntPtr(inputOffset), 0,
+                            outputSlots, IntPtr.Add(outputSlots, IntPtr.Size), ProgressCallback, IntPtr.Zero);
+                    }
+                    finally { Marshal.FreeHGlobal(path); }
+                }
             }
             else throw new MissingMethodException("必須API GetPicture / GetPictureW がエクスポートされていません。");
 
@@ -500,11 +529,15 @@ internal sealed class SusiePluginSession : IDisposable
         }
         finally
         {
-            if (infoHandle == IntPtr.Zero) infoHandle = Marshal.ReadIntPtr(outputSlots);
-            if (bitsHandle == IntPtr.Zero) bitsHandle = Marshal.ReadIntPtr(outputSlots, IntPtr.Size);
-            Marshal.FreeHGlobal(outputSlots);
+            if (outputSlots != IntPtr.Zero)
+            {
+                if (infoHandle == IntPtr.Zero) infoHandle = Marshal.ReadIntPtr(outputSlots);
+                if (bitsHandle == IntPtr.Zero) bitsHandle = Marshal.ReadIntPtr(outputSlots, IntPtr.Size);
+                Marshal.FreeHGlobal(outputSlots);
+            }
             if (infoHandle != IntPtr.Zero) LocalFree(infoHandle);
             if (bitsHandle != IntPtr.Zero && bitsHandle != infoHandle) LocalFree(bitsHandle);
+            if (memoryPointer != IntPtr.Zero) Marshal.FreeHGlobal(memoryPointer);
         }
     }
 
@@ -561,46 +594,91 @@ internal sealed class SusiePluginSession : IDisposable
         }
     }
 
+    private static IntPtr AllocateMemoryInput(
+        byte[]? inputData, long? inputLength, long inputOffset)
+    {
+        if (inputData is null || !inputLength.HasValue ||
+            inputLength.Value != inputData.LongLength || inputData.Length == 0 ||
+            inputData.LongLength > SusieBridgeProtocol.MaximumPicturePayloadBytes)
+            throw new InvalidDataException("Susieメモリ入力データとInputLengthが一致しないか、許容サイズを超えています。");
+        if (inputOffset != 0)
+            throw new ArgumentOutOfRangeException(nameof(inputOffset), "メモリ入力ではオフセットを指定できません。");
+
+        IntPtr memory = Marshal.AllocHGlobal(inputData.Length);
+        try
+        {
+            Marshal.Copy(inputData, 0, memory, inputData.Length);
+            return memory;
+        }
+        catch
+        {
+            Marshal.FreeHGlobal(memory);
+            throw;
+        }
+    }
+
     public SusiePictureInfoResult GetPictureInfo(
-        string pluginPath, string filePath, long inputOffset, long? inputLength, bool inputIsMemory)
+        string pluginPath, string? filePath, long inputOffset,
+        long? inputLength, bool inputIsMemory, byte[]? inputData)
     {
         SusiePluginMetadata metadata = GetPluginInfo(pluginPath);
         if (metadata.ApiType != "00IN")
             throw new InvalidOperationException("GetPictureInfoは画像IF（00IN）プラグイン専用です。");
-        if (inputIsMemory || inputLength.HasValue)
-            throw new NotSupportedException("GetPictureInfoのメモリ入力は未対応です。ディスクファイル入力のみ利用できます。");
-        if (inputOffset < 0 || (IntPtr.Size == 4 && inputOffset > int.MaxValue))
-            throw new ArgumentOutOfRangeException(nameof(inputOffset), "入力オフセットがこのブリッジの範囲を超えています。");
-        string fullPath = Path.GetFullPath(filePath);
-        if (!File.Exists(fullPath))
-            throw new FileNotFoundException("画像情報の取得対象ファイルが見つかりません。", fullPath);
+
+        IntPtr memoryPointer = IntPtr.Zero;
+        string? fullPath = null;
+        if (inputIsMemory)
+        {
+            memoryPointer = AllocateMemoryInput(inputData, inputLength, inputOffset);
+        }
+        else
+        {
+            if (inputLength.HasValue || inputData is not null)
+                throw new NotSupportedException("ディスク入力でInputLength/InputDataは指定できません。");
+            if (inputOffset < 0 || (IntPtr.Size == 4 && inputOffset > int.MaxValue))
+                throw new ArgumentOutOfRangeException(nameof(inputOffset), "入力オフセットがこのブリッジの範囲を超えています。");
+            if (string.IsNullOrWhiteSpace(filePath))
+                throw new ArgumentException("ディスク入力のファイルパスが必要です。", nameof(filePath));
+            fullPath = Path.GetFullPath(filePath);
+            if (!File.Exists(fullPath))
+                throw new FileNotFoundException("画像情報の取得対象ファイルが見つかりません。", fullPath);
+        }
 
         int structureSize = IntPtr.Size == 8 ? 32 : 26;
         int handleOffset = IntPtr.Size == 8 ? 24 : 22;
-        IntPtr infoBuffer = Marshal.AllocHGlobal(structureSize);
+        IntPtr infoBuffer = IntPtr.Zero;
         try
         {
+            infoBuffer = Marshal.AllocHGlobal(structureSize);
             for (int i = 0; i < structureSize; i++) Marshal.WriteByte(infoBuffer, i, 0);
             int result;
             if (TryGetExport("GetPictureInfoW", 16, out IntPtr unicodeAddress))
             {
-                IntPtr path = Marshal.StringToHGlobalUni(fullPath);
-                try
+                var function = Marshal.GetDelegateForFunctionPointer<GetPictureInfoUnicode>(unicodeAddress);
+                if (inputIsMemory)
                 {
-                    var function = Marshal.GetDelegateForFunctionPointer<GetPictureInfoUnicode>(unicodeAddress);
-                    result = function(path, new IntPtr(inputOffset), 0, infoBuffer);
+                    result = function(memoryPointer, new IntPtr(inputData!.Length), 1, infoBuffer);
                 }
-                finally { Marshal.FreeHGlobal(path); }
+                else
+                {
+                    IntPtr path = Marshal.StringToHGlobalUni(fullPath!);
+                    try { result = function(path, new IntPtr(inputOffset), 0, infoBuffer); }
+                    finally { Marshal.FreeHGlobal(path); }
+                }
             }
             else if (TryGetExport("GetPictureInfo", 16, out IntPtr ansiAddress))
             {
-                IntPtr path = Marshal.StringToHGlobalAnsi(fullPath);
-                try
+                var function = Marshal.GetDelegateForFunctionPointer<GetPictureInfoAnsi>(ansiAddress);
+                if (inputIsMemory)
                 {
-                    var function = Marshal.GetDelegateForFunctionPointer<GetPictureInfoAnsi>(ansiAddress);
-                    result = function(path, new IntPtr(inputOffset), 0, infoBuffer);
+                    result = function(memoryPointer, new IntPtr(inputData!.Length), 1, infoBuffer);
                 }
-                finally { Marshal.FreeHGlobal(path); }
+                else
+                {
+                    IntPtr path = Marshal.StringToHGlobalAnsi(fullPath!);
+                    try { result = function(path, new IntPtr(inputOffset), 0, infoBuffer); }
+                    finally { Marshal.FreeHGlobal(path); }
+                }
             }
             else throw new MissingMethodException("GetPictureInfo / GetPictureInfoW がエクスポートされていません。");
 
@@ -615,9 +693,13 @@ internal sealed class SusiePluginSession : IDisposable
         }
         finally
         {
-            IntPtr hInfo = Marshal.ReadIntPtr(infoBuffer, handleOffset);
-            if (hInfo != IntPtr.Zero) LocalFree(hInfo);
-            Marshal.FreeHGlobal(infoBuffer);
+            if (infoBuffer != IntPtr.Zero)
+            {
+                IntPtr hInfo = Marshal.ReadIntPtr(infoBuffer, handleOffset);
+                if (hInfo != IntPtr.Zero) LocalFree(hInfo);
+                Marshal.FreeHGlobal(infoBuffer);
+            }
+            if (memoryPointer != IntPtr.Zero) Marshal.FreeHGlobal(memoryPointer);
         }
     }
 

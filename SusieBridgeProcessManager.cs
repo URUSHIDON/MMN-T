@@ -228,7 +228,7 @@ public sealed class SusieBridgeProcessManager : IAsyncDisposable
     public async Task<SusieBridgeResponse> SendAsync(
         SusiePluginEntry plugin, string operation, string? filePath = null,
         long? inputOffset = null, long? inputLength = null, bool inputIsMemory = false,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default, ReadOnlyMemory<byte>? memoryInput = null)
     {
         ArgumentNullException.ThrowIfNull(plugin);
         ThrowIfDisposed();
@@ -243,8 +243,9 @@ public sealed class SusieBridgeProcessManager : IAsyncDisposable
             PluginPath = key,
             FilePath = filePath,
             InputOffset = inputOffset,
-            InputLength = inputLength,
-            InputIsMemory = inputIsMemory
+            InputLength = memoryInput?.Length ?? inputLength,
+            InputIsMemory = memoryInput.HasValue || inputIsMemory,
+            InputData = memoryInput?.ToArray()
         };
         // ローカル引数の検証はパイプ取得前に行い、不正要求で健全なBridgeを破棄しない。
         SusieBridgeProtocol.ValidateRequest(request);
@@ -282,13 +283,35 @@ public sealed class SusieBridgeProcessManager : IAsyncDisposable
     }
 
     /// <summary>GetPicture要求と画像バイナリ受信を一つの排他トランザクションとして実行する。</summary>
-    public async Task<SusiePicturePayload> GetPicturePayloadAsync(
+    public Task<SusiePicturePayload> GetPicturePayloadAsync(
         SusiePluginEntry plugin, string filePath, long inputOffset = 0,
         CancellationToken cancellationToken = default)
     {
-        ArgumentNullException.ThrowIfNull(plugin);
         if (string.IsNullOrWhiteSpace(filePath))
             throw new ArgumentException("画像ファイルパスが必要です。", nameof(filePath));
+        return GetPicturePayloadCoreAsync(
+            plugin, filePath: Path.GetFullPath(filePath), inputOffset: inputOffset,
+            memoryInput: null, cancellationToken: cancellationToken);
+    }
+
+    public Task<SusiePicturePayload> GetPicturePayloadAsync(
+        SusiePluginEntry plugin, ReadOnlyMemory<byte> memoryInput,
+        CancellationToken cancellationToken = default)
+    {
+        if (memoryInput.IsEmpty)
+            throw new ArgumentException("Susieメモリ入力データが空です。", nameof(memoryInput));
+        if (memoryInput.Length > SusieBridgeProtocol.MaximumPicturePayloadBytes)
+            throw new ArgumentOutOfRangeException(nameof(memoryInput), "Susieメモリ入力は512MiB以下にしてください。");
+        return GetPicturePayloadCoreAsync(
+            plugin, filePath: null, inputOffset: 0,
+            memoryInput: memoryInput, cancellationToken: cancellationToken);
+    }
+
+    private async Task<SusiePicturePayload> GetPicturePayloadCoreAsync(
+        SusiePluginEntry plugin, string? filePath, long inputOffset,
+        ReadOnlyMemory<byte>? memoryInput, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(plugin);
         ThrowIfDisposed();
 
         string key = Path.GetFullPath(plugin.Path);
@@ -300,10 +323,13 @@ public sealed class SusieBridgeProcessManager : IAsyncDisposable
             RequestId = Guid.NewGuid().ToString("N"),
             Operation = SusieBridgeOperations.GetPicture,
             PluginPath = key,
-            FilePath = Path.GetFullPath(filePath),
-            InputOffset = inputOffset
+            FilePath = filePath,
+            InputOffset = inputOffset,
+            InputLength = memoryInput?.Length,
+            InputIsMemory = memoryInput.HasValue,
+            InputData = memoryInput?.ToArray()
         };
-        // 負のオフセット等のローカル入力エラーではBridgeを破棄しない。
+        // ローカル入力の検証はパイプ取得前に行い、不正要求で健全なBridgeを破棄しない。
         SusieBridgeProtocol.ValidateRequest(request);
 
         await worker.RequestGate.WaitAsync(cancellationToken).ConfigureAwait(false);

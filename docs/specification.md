@@ -1159,7 +1159,7 @@ GitHub ActionsのWindowsランナーで.NET 10 Windows Desktopターゲットを
 - 画像IF（API種別00IN）のGetPictureInfoをブリッジ内から呼び出す。
 - ディスク上のファイルパスを入力とし、Unicode版GetPictureInfoWを優先。未エクスポートの場合はANSI版GetPictureInfoへフォールバックする。
 - ファイル入力フラグは0。len引数には読み込み開始オフセットを渡す（通常0、MacBinary等のオフセットに対応）。
-- Susie APIへのメモリ上の画像データ入力（flag=1）は未対応。Bridge間のメモリペイロード転送路は実装済みであり、ネイティブAPI呼び出しと書庫画像統合を後続工程で追加する。
+- Susie APIへのメモリ入力（flag=1）に対応。Bridgeが受信した生バイト列をBridgeプロセス内のアンマネージドバッファへコピーし、GetPictureInfo/GetPictureへデータ長とflag=1を渡す。バッファはネイティブAPI呼び出し完了まで保持し、終了後に解放する。書庫画像へのローダー統合は後続工程。
 - 戻り値0を成功、それ以外をAPIエラーとする。
 - left/top/width/height/x_density/y_density/colorDepthを取得する。hInfoはブリッジ内で解放し、IPCへハンドルを渡さない。
 - PictureInfoは1バイトpack。32bitは26バイト、64bitは32バイトで、64bitはhInfo直前に2バイトの調整領域を持つ。
@@ -1167,7 +1167,7 @@ GitHub ActionsのWindowsランナーで.NET 10 Windows Desktopターゲットを
 - API未実装プラグインは明示的な未対応エラーとし、ブリッジを異常終了させない。
 
 ### 22.2 未対応・今後の拡張
-- Bridge IPCのメモリ入力ペイロード転送路は実装済み。Susie GetPictureInfo/GetPictureへflag=1とメモリポインターを渡すネイティブ呼び出し、および書庫エントリ画像からの利用は未実装。GetPictureのディスクファイル入力とDIB転送は実装済み。
+- Bridge IPCのメモリ入力ペイロード転送路、およびSusie GetPictureInfo/GetPictureへのflag=1・データ長・Bridge内メモリポインター渡しは実装済み。書庫エントリ画像からのローダー利用は未実装。GetPictureのディスクファイル入力とDIB転送も実装済み。
 - ANSI版のみのプラグインで、日本語等のパスが現在のWindowsコードページで表現できない場合の互換性は別途検証する。
 - x86/x64ネイティブテストDLLで構造体配置と呼び出し規約を検証する。実際のSusieプラグインとの互換性は実機テストで確認する。
 
@@ -1182,7 +1182,7 @@ GitHub ActionsのWindowsランナーで.NET 10 Windows Desktopターゲットを
 
 ### 23.1 対応範囲
 - 画像IF（00IN）の必須API GetPictureを呼び出す。GetPictureWがあれば優先し、なければANSI版GetPictureを使用する。
-- Susie APIの実呼び出しは現段階でディスクファイル入力（flag=0）のみ。読み込み開始オフセット（MacBinary等）をLONG_PTRで渡す。Bridge IPCではInputIsMemory/InputLengthに続く生バイト列の転送を実装したが、Susie APIへのflag=1メモリ入力・書庫エントリのメモリ入力は未対応。
+- ディスクファイル入力（flag=0）とメモリ入力（flag=1）に対応。ディスク入力では読み込み開始オフセット（MacBinary等）をLONG_PTRで渡す。メモリ入力ではInputIsMemory/InputLengthに続く生バイト列をBridgeへ転送し、Bridge内アンマネージドバッファをAPI呼び出し完了まで保持する。書庫エントリ画像へのローダー統合は未対応。
 - 進捗コールバックはstdcallのダミー関数を渡し、常に0（継続）を返す。キャンセル連携は後続工程。
 - 出力HLOCAL*の2つのハンドル（BITMAPINFOブロックと画素データ）を受け取り、LocalSize/LocalLockでサイズ確認とコピーを行う。ハンドルそのものはIPCへ渡さない。
 - コピー後、LocalUnlock/LocalFreeをBridge側で実行する。API失敗時や片方だけ返された場合も、返却済みハンドルを可能な限り解放する。
@@ -1193,7 +1193,7 @@ GitHub ActionsのWindowsランナーで.NET 10 Windows Desktopターゲットを
 
 ### 23.2 未対応・制約
 - SusieDibDecoderによるWPF BitmapSource変換はSusieImageLoaderService・ImageCacheServiceを通じて通常ディスク画像のMainWindow表示経路へ統合済み。
-- Susie APIへのメモリ入力、書庫エントリの直接入力、進捗UI・キャンセル、ANSI専用DLLでの日本語パス互換性、実プラグインでの多様なDIB（パレット/ビットフィールド/圧縮形式等）の互換性確認は後続工程。
+- 書庫エントリからのSusieメモリ入力ローダー統合、進捗UI・キャンセル、ANSI専用DLLでの日本語パス互換性、実プラグインでの多様なDIB（パレット/ビットフィールド/圧縮形式等）の互換性確認は後続工程。
 - 現時点のDIB検証は安全な受け渡しのための基本検証であり、全DIB形式をデコードできることを意味しない。
 
 
@@ -1210,6 +1210,13 @@ GitHub ActionsのWindowsランナーで.NET 10 Windows Desktopターゲットを
 - メモリ入力はGetPictureInfo/GetPictureのみ許可し、ファイルパスなし、正のInputLength必須、InputOffsetは0または未指定とする。上限は512MiB。
 - この段階はBridge間の安全な転送路まで。SusieネイティブAPIへflag=1とメモリポインターを渡す処理、および書庫画像からの実利用は未実装。
 - 自動テストではGetPicture/GetPictureInfoの往復、InputLength不一致・欠落・上限超過・途中切断を検証する。GitHub Actions run `51007490509`でReleaseビルド、x86/x64 Bridge配置、ネイティブIF結合テストを含む全工程成功、自動テスト70件成功・0件失敗。
+
+### 23.4.2 SusieネイティブAPIのメモリ入力（flag=1）
+
+- GetPictureInfo/GetPictureの第1引数にBridge内アンマネージドバッファを渡し、第2引数に入力データ長、第3引数にflag=1を渡す。
+- メモリ入力ではファイルパスを渡さず、InputLengthと受信したバイト配列の長さ一致、0より大きいサイズ、512MiB上限、InputOffset=0を検証する。
+- 入力バッファはネイティブAPI呼び出しが戻るまで保持し、その後Bridge側で必ず解放する。プロセス間でポインター値を渡さない。
+- x86/x64ネイティブテストIF DLLは特定の7バイト入力を検証し、メモリ入力時のGetPictureInfoは320x240、GetPictureは既知の2x2 DIBを返す。実プラグインとの互換性と書庫画像ローダー統合は別途確認する（CI実行待ち）。
 
 ### 23.4 ペイロード上限の自動テスト（2026-12-22）
 - GitHub Actions run 50971318739で、512MiBを超える画像ペイロード長を制御応答として書き出す際に拒否する自動テストが成功。
