@@ -54,15 +54,27 @@ struct SusiePictureInfo
 extern "C" __declspec(dllexport) int __stdcall GetPictureInfoW(
     const wchar_t* fileName, LONG_PTR lengthOrOffset, unsigned int flags, SusiePictureInfo* info)
 {
-    if (fileName == nullptr || info == nullptr || lengthOrOffset != 0 || flags != 0)
+    if (fileName == nullptr || info == nullptr)
         return 1;
-    const wchar_t* extension = wcsrchr(fileName, L'.');
-    if (extension == nullptr || _wcsicmp(extension, L".tst") != 0)
-        return 2;
+    const bool memoryInput = flags == 1;
+    if (memoryInput)
+    {
+        if (lengthOrOffset != 7 ||
+            memcmp(reinterpret_cast<const BYTE*>(fileName), "MMNTEST", 7) != 0)
+            return 2;
+    }
+    else
+    {
+        if (lengthOrOffset != 0 || flags != 0)
+            return 1;
+        const wchar_t* extension = wcsrchr(fileName, L'.');
+        if (extension == nullptr || _wcsicmp(extension, L".tst") != 0)
+            return 2;
+    }
     info->left = 1;
     info->top = 2;
-    info->width = 640;
-    info->height = 480;
+    info->width = memoryInput ? 320 : 640;
+    info->height = memoryInput ? 240 : 480;
     info->x_density = 96;
     info->y_density = 96;
     info->colorDepth = 24;
@@ -77,11 +89,23 @@ extern "C" __declspec(dllexport) int __stdcall GetPictureW(
     int (__stdcall* progress)(int, int, LONG_PTR), LONG_PTR userData)
 {
     if (fileName == nullptr || infoHandle == nullptr || bitsHandle == nullptr ||
-        lengthOrOffset != 0 || flags != 0 || progress == nullptr)
+        progress == nullptr)
         return 8;
-    const wchar_t* extension = wcsrchr(fileName, L'.');
-    if (extension == nullptr || _wcsicmp(extension, L".tst") != 0)
-        return 2;
+    const bool memoryInput = flags == 1;
+    if (memoryInput)
+    {
+        if (lengthOrOffset != 7 ||
+            memcmp(reinterpret_cast<const BYTE*>(fileName), "MMNTEST", 7) != 0)
+            return 2;
+    }
+    else
+    {
+        if (lengthOrOffset != 0 || flags != 0)
+            return 8;
+        const wchar_t* extension = wcsrchr(fileName, L'.');
+        if (extension == nullptr || _wcsicmp(extension, L".tst") != 0)
+            return 2;
+    }
     // ProcessManagerの直列化・キャンセル/タイムアウト試験用。
     // 長時間処理中も同一プラグインへの別要求が混線せず、異常時はBridge単位で破棄できること。
     if (!memoryInput && wcsstr(fileName, L"very-slow") != nullptr)
