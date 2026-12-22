@@ -44,7 +44,7 @@ public sealed class SusieBridgeResponse
     public string? PluginApiType { get; init; }
     public string? PluginName { get; init; }
     public string? DefaultExtension { get; init; }
-    public string? PluginInformation { get; init; }
+    public string? PluginFormatName { get; init; }
 }
 
 /// <summary>
@@ -194,7 +194,7 @@ public static class SusieBridgeProtocol
         if ((response.PluginApiType?.Length ?? 0) > 16 ||
             (response.PluginName?.Length ?? 0) > 1024 ||
             (response.DefaultExtension?.Length ?? 0) > 256 ||
-            (response.PluginInformation?.Length ?? 0) > 4096)
+            (response.PluginFormatName?.Length ?? 0) > 4096)
             throw new InvalidDataException("プラグイン情報が長すぎます。");
     }
 }

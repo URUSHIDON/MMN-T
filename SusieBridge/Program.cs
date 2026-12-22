@@ -83,7 +83,7 @@ internal static class Program
                         PluginApiType = metadata.ApiType,
                         PluginName = metadata.Name,
                         DefaultExtension = metadata.DefaultExtension,
-                        PluginInformation = metadata.Information
+                        PluginFormatName = metadata.FormatName
                     };
                 }
                 catch (Exception ex)
@@ -138,7 +138,7 @@ internal static class Program
             throw new InvalidDataException("Susieプラグイン情報の応答IDが一致しません。");
         if (!response.Success)
             throw new InvalidOperationException($"{response.ErrorCode}: {response.ErrorMessage}");
-        Console.WriteLine($"API={response.PluginApiType};Name={response.PluginName};Extension={response.DefaultExtension};Info={response.PluginInformation}");
+        Console.WriteLine($"API={response.PluginApiType};Name={response.PluginName};Extension={response.DefaultExtension};Info={response.PluginFormatName}");
         return 0;
     }
 
@@ -188,17 +188,23 @@ internal sealed class SusiePluginSession : IDisposable
         {
             string ReadInfo(int infoNumber)
             {
+                string? unicodeValue = null;
                 if (TryGetExport("GetPluginInfoW", 12, out IntPtr unicodeAddress))
                 {
                     var unicode = Marshal.GetDelegateForFunctionPointer<GetPluginInfoUnicode>(unicodeAddress);
-                    try { return ReadUnicode(unicode, infoNumber); }
+                    try { unicodeValue = ReadUnicode(unicode, infoNumber); }
                     catch (InvalidOperationException) when (TryGetExport("GetPluginInfo", 12, out _)) { }
+                    if (!string.IsNullOrEmpty(unicodeValue)) return unicodeValue;
                 }
 
-                if (!TryGetExport("GetPluginInfo", 12, out IntPtr ansiAddress))
-                    throw new MissingMethodException("必須API GetPluginInfo / GetPluginInfoW がエクスポートされていません。");
-                var ansi = Marshal.GetDelegateForFunctionPointer<GetPluginInfoAnsi>(ansiAddress);
-                return ReadAnsi(ansi, infoNumber);
+                if (TryGetExport("GetPluginInfo", 12, out IntPtr ansiAddress))
+                {
+                    var ansi = Marshal.GetDelegateForFunctionPointer<GetPluginInfoAnsi>(ansiAddress);
+                    string ansiValue = ReadAnsi(ansi, infoNumber);
+                    if (!string.IsNullOrEmpty(ansiValue)) return ansiValue;
+                }
+                if (unicodeValue is not null) return unicodeValue;
+                throw new MissingMethodException("必須API GetPluginInfo / GetPluginInfoW がエクスポートされていません。");
             }
 
             string apiType = ReadInfo(0).Trim();
@@ -245,9 +251,9 @@ internal sealed class SusiePluginSession : IDisposable
         {
             for (int i = 0; i < capacity; i++) Marshal.WriteInt16(buffer, i * sizeof(char), 0);
             int length = function(infoNumber, buffer, capacity);
-            if (length <= 0 || length > capacity)
+            if (length < 0 || length > capacity)
                 throw new InvalidOperationException($"GetPluginInfoW({infoNumber}) が失敗しました。戻り値: {length}");
-            return (Marshal.PtrToStringUni(buffer, length) ?? "").TrimEnd('\\0');
+            return length == 0 ? "" : (Marshal.PtrToStringUni(buffer, length) ?? "").TrimEnd('\\0');
         }
         finally { Marshal.FreeHGlobal(buffer); }
     }
@@ -260,9 +266,9 @@ internal sealed class SusiePluginSession : IDisposable
         {
             for (int i = 0; i < capacity; i++) Marshal.WriteByte(buffer, i, 0);
             int length = function(infoNumber, buffer, capacity);
-            if (length <= 0 || length > capacity)
+            if (length < 0 || length > capacity)
                 throw new InvalidOperationException($"GetPluginInfo({infoNumber}) が失敗しました。戻り値: {length}");
-            return (Marshal.PtrToStringAnsi(buffer, length) ?? "").TrimEnd('\\0');
+            return length == 0 ? "" : (Marshal.PtrToStringAnsi(buffer, length) ?? "").TrimEnd('\\0');
         }
         finally { Marshal.FreeHGlobal(buffer); }
     }
@@ -278,4 +284,4 @@ internal sealed class SusiePluginSession : IDisposable
 }
 
 internal sealed record SusiePluginMetadata(
-    string ApiType, string Name, string DefaultExtension, string Information);
+    string ApiType, string Name, string DefaultExtension, string FormatName);

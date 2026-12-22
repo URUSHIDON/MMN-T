@@ -61,7 +61,7 @@ internal static class Program
                 PluginApiType = "00IN",
                 PluginName = "テスト画像プラグイン",
                 DefaultExtension = "tst",
-                PluginInformation = "CI用のテストプラグイン"
+                PluginFormatName = "CI用のテストプラグイン"
             };
             using var stream = new MemoryStream();
             await SusieBridgeProtocol.WriteResponseAsync(stream, response);
@@ -70,7 +70,7 @@ internal static class Program
             Equal(response.PluginApiType, received.PluginApiType);
             Equal(response.PluginName, received.PluginName);
             Equal(response.DefaultExtension, received.DefaultExtension);
-            Equal(response.PluginInformation, received.PluginInformation);
+            Equal(response.PluginFormatName, received.PluginFormatName);
         });
 
         await RunAsync("Susieブリッジ応答の制御フレーム往復", async () =>
