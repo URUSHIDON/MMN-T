@@ -67,8 +67,8 @@ namespace MangaMeeyaNext
                     .Take(3).ToArray();
                 var slots = new string[3];
                 Array.Copy(values, slots, values.Length);
-                _capturedKeys[command.Id] = slots;
-                _lastFocusedSlot[command.Id] = 0;
+                _capturedKeys[command.CommandId] = slots;
+                _lastFocusedSlot[command.CommandId] = 0;
 
                 var row = new Grid { Margin = new Thickness(0, 3, 0, 3) };
                 row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(145) });
@@ -100,10 +100,10 @@ namespace MangaMeeyaNext
                         ToolTip = "クリックしてから割り当てたいキーを押してください"
                     };
                     Grid.SetColumn(field, i + 1);
-                    field.PreviewKeyDown += (sender, e) => CaptureKey(command.Id, slot, field, e);
+                    field.PreviewKeyDown += (sender, e) => CaptureKey(command.CommandId, slot, field, e);
                     field.GotKeyboardFocus += (sender, e) =>
                     {
-                        _lastFocusedSlot[command.Id] = slot;
+                        _lastFocusedSlot[command.CommandId] = slot;
                         field.BorderBrush = SystemColors.HighlightBrush;
                         field.BorderThickness = new Thickness(2);
                     };
@@ -127,8 +127,8 @@ namespace MangaMeeyaNext
                 clearButton.Click += (sender, e) =>
                 {
                     // ボタンを押すと欄からフォーカスが外れるため、最後に選択した欄を消去する。
-                    int selected = _lastFocusedSlot[command.Id];
-                    _capturedKeys[command.Id][selected] = "";
+                    int selected = _lastFocusedSlot[command.CommandId];
+                    _capturedKeys[command.CommandId][selected] = "";
                     fields[selected].Text = "未設定";
                 };
                 row.Children.Add(clearButton);
@@ -205,10 +205,10 @@ namespace MangaMeeyaNext
             {
                 KeyboardBindings = Commands.Select(command => new KeyBindingSetting
                 {
-                    CommandId = command.Id,
-                    Gestures = _capturedKeys[command.Id].All(string.IsNullOrWhiteSpace)
+                    CommandId = command.CommandId,
+                    Gestures = _capturedKeys[command.CommandId].All(string.IsNullOrWhiteSpace)
                         ? ""
-                        : string.Join(";", _capturedKeys[command.Id])
+                        : string.Join(";", _capturedKeys[command.CommandId])
                 }).ToList(),
                 WheelUpAction = WheelUpCombo.SelectedValue?.ToString() ?? "PreviousPage",
                 WheelDownAction = WheelDownCombo.SelectedValue?.ToString() ?? "NextPage",

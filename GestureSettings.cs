@@ -27,17 +27,14 @@ namespace MangaMeeyaNext
             Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "MangaMeeyaNext");
         private static string ConfigFile => Path.Combine(ConfigDirectory, "gestures.json");
 
-        public static List<GestureBindingSetting> CreateDefaultBindings() => new()
-        {
-            new() { CommandId = "NextPage", Gesture = "" },
-            new() { CommandId = "PreviousPage", Gesture = "" },
-            new() { CommandId = "FirstPage", Gesture = "" },
-            new() { CommandId = "LastPage", Gesture = "" },
-            new() { CommandId = "ZoomIn", Gesture = "" },
-            new() { CommandId = "ZoomOut", Gesture = "" },
-            new() { CommandId = "FitWindow", Gesture = "" },
-            new() { CommandId = "OriginalSize", Gesture = "" }
-        };
+        public static List<GestureBindingSetting> CreateDefaultBindings() =>
+            CommandCatalog.PointerCommands
+                .Select(command => new GestureBindingSetting
+                {
+                    CommandId = command.CommandId,
+                    Gesture = string.Empty
+                })
+                .ToList();
 
         private static readonly Dictionary<string, string> DirectionArrows = new(StringComparer.OrdinalIgnoreCase)
         {

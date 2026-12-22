@@ -8,18 +8,6 @@ namespace MangaMeeyaNext
 {
     public partial class GestureConfigWindow : Window
     {
-        private static readonly (string Id, string Name)[] Commands =
-        {
-            ("NextPage", "次のページ"),
-            ("PreviousPage", "前のページ"),
-            ("FirstPage", "最初のページ"),
-            ("LastPage", "最後のページ"),
-            ("ZoomIn", "拡大"),
-            ("ZoomOut", "縮小"),
-            ("FitWindow", "ウィンドウに合わせる"),
-            ("OriginalSize", "原寸表示")
-        };
-
         private readonly Dictionary<string, TextBox> _fields = new();
         private readonly GestureSettings _settings;
         public GestureSettings? ResultSettings { get; private set; }
@@ -43,7 +31,7 @@ namespace MangaMeeyaNext
             ShowDirectionsCheckBox.IsChecked = settings.ShowRecognizedDirections;
             AllowDiagonalCheckBox.IsChecked = settings.AllowDiagonal;
 
-            foreach (var command in Commands)
+            foreach (var command in CommandCatalog.PointerCommands)
             {
                 var row = new Grid { Margin = new Thickness(0, 4, 0, 4) };
                 row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(170) });
@@ -51,10 +39,10 @@ namespace MangaMeeyaNext
                 row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
                 row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
-                var label = new TextBlock { Text = command.Name, VerticalAlignment = VerticalAlignment.Center };
+                var label = new TextBlock { Text = command.DisplayName, VerticalAlignment = VerticalAlignment.Center };
                 var field = new TextBox
                 {
-                    Text = GestureSettings.FormatGesture(settings.Bindings.FirstOrDefault(x => x.CommandId == command.Id)?.Gesture),
+                    Text = GestureSettings.FormatGesture(settings.Bindings.FirstOrDefault(x => x.CommandId == command.CommandId)?.Gesture),
                     Height = 30,
                     Padding = new Thickness(6, 4, 6, 4),
                     VerticalContentAlignment = VerticalAlignment.Center,
@@ -70,7 +58,7 @@ namespace MangaMeeyaNext
                     Padding = new Thickness(6, 3, 6, 3),
                     Margin = new Thickness(0, 0, 4, 0)
                 };
-                registerButton.Click += (sender, e) => RegisterGesture(command.Id, field);
+                registerButton.Click += (sender, e) => RegisterGesture(command.CommandId, field);
                 var clearButton = new Button
                 {
                     Content = "消去",
@@ -86,7 +74,7 @@ namespace MangaMeeyaNext
                 row.Children.Add(registerButton);
                 row.Children.Add(clearButton);
                 BindingsPanel.Children.Add(row);
-                _fields[command.Id] = field;
+                _fields[command.CommandId] = field;
             }
         }
 
@@ -95,7 +83,7 @@ namespace MangaMeeyaNext
             var dialog = new GestureCaptureWindow(SensitivitySlider.Value, StrictnessSlider.Value, AllowDiagonalCheckBox.IsChecked == true, TriggerButtonCombo.SelectedValue?.ToString() ?? "Right")
             {
                 Owner = this,
-                Title = $"ジェスチャー登録：{Commands.First(x => x.Id == commandId).Name}"
+                Title = $"ジェスチャー登録：{CommandCatalog.Find(commandId)?.DisplayName ?? commandId}"
             };
             if (dialog.ShowDialog() == true && !string.IsNullOrWhiteSpace(dialog.CapturedGesture))
                 field.Text = dialog.CapturedGesture;
@@ -121,7 +109,7 @@ namespace MangaMeeyaNext
                 if (gesture.Length > 0 && assigned.TryGetValue(gesture, out string? otherCommand))
                 {
                     MessageBox.Show(
-                        $"同じ動き「{gesture}」が「{Commands.First(x => x.Id == otherCommand).Name}」にも割り当てられています。\n別の動きを登録するか、片方を消去してください。",
+                        $"同じ動き「{gesture}」が「{CommandCatalog.Find(otherCommand)?.DisplayName ?? otherCommand}」にも割り当てられています。\n別の動きを登録するか、片方を消去してください。",
                         "重複した割り当て", MessageBoxButton.OK, MessageBoxImage.Warning);
                     return;
                 }
@@ -137,10 +125,10 @@ namespace MangaMeeyaNext
                 ShowTrail = ShowTrailCheckBox.IsChecked == true,
                 ShowRecognizedDirections = ShowDirectionsCheckBox.IsChecked == true,
                 AllowDiagonal = AllowDiagonalCheckBox.IsChecked == true,
-                Bindings = Commands.Select(command => new GestureBindingSetting
+                Bindings = CommandCatalog.PointerCommands.Select(command => new GestureBindingSetting
                 {
-                    CommandId = command.Id,
-                    Gesture = GestureSettings.ParseGesture(_fields[command.Id].Text)
+                    CommandId = command.CommandId,
+                    Gesture = GestureSettings.ParseGesture(_fields[command.CommandId].Text)
                 }).ToList()
             };
             result.Normalize();

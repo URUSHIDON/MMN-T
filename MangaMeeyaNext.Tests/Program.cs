@@ -139,6 +139,14 @@ internal static class Program
                 .All(x => !x.IsVisible));
         });
 
+        Run("ジェスチャー設定も共通コマンドカタログの全ポインター操作を利用", () =>
+        {
+            var defaults = GestureSettings.CreateDefaultBindings();
+            Equal(CommandCatalog.PointerCommands.Count, defaults.Count);
+            Equal(true, CommandCatalog.PointerCommands.All(command =>
+                defaults.Any(binding => binding.CommandId == command.CommandId)));
+        });
+
         Run("Susieプラグイン拡張子とアーキテクチャの分類", () =>
         {
             Equal(SusiePluginArchitecture.X86, PluginCatalogService.GetArchitecture("sample.spi"));
