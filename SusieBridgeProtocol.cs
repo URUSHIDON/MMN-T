@@ -234,7 +234,7 @@ public static class SusieBridgeProtocol
             string.IsNullOrWhiteSpace(request.FilePath))
             throw new InvalidDataException("画像情報取得・画像展開には対象ファイルのパスが必要です。");
         if (request.Operation is SusieBridgeOperations.GetPictureInfo or SusieBridgeOperations.GetPicture &&
-            (request.InputIsMemory || request.InputLength.HasValue))
+            request.InputIsMemory)
             throw new InvalidDataException("画像情報取得・画像展開のメモリ入力は現在のブリッジでは未対応です。");
         if (request.InputOffset < 0 || request.InputLength < 0)
             throw new InvalidDataException("入力オフセットまたはサイズが負数です。");
