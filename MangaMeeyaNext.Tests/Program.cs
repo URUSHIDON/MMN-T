@@ -127,6 +127,51 @@ internal static class Program
             Equal(Convert.ToHexString(expected.Bits), Convert.ToHexString(received.Bits));
         });
 
+        await RunAsync("GetPicture画像ペイロード途中切断を拒否", async () =>
+        {
+            var response = new SusieBridgeResponse
+            {
+                RequestId = "truncated-picture", Success = true, PayloadLength = 7,
+                PictureInfoBlockLength = 4, PictureBitsLength = 3
+            };
+            using var stream = new MemoryStream(new byte[] { 1, 2, 3, 4, 5 });
+            bool rejected = false;
+            try { await SusieBridgeProtocol.ReadPicturePayloadAsync(stream, response); }
+            catch (InvalidDataException) { rejected = true; }
+            Equal(true, rejected);
+        });
+
+        await RunAsync("GetPicture要求はファイルパス必須・メモリ入力禁止", async () =>
+        {
+            bool missingPathRejected = false;
+            try
+            {
+                using var stream = new MemoryStream();
+                await SusieBridgeProtocol.WriteRequestAsync(stream, new SusieBridgeRequest
+                {
+                    Operation = SusieBridgeOperations.GetPicture,
+                    PluginPath = @"C:\Plugins\if_sample.spi"
+                });
+            }
+            catch (InvalidDataException) { missingPathRejected = true; }
+            Equal(true, missingPathRejected);
+
+            bool memoryRejected = false;
+            try
+            {
+                using var stream = new MemoryStream();
+                await SusieBridgeProtocol.WriteRequestAsync(stream, new SusieBridgeRequest
+                {
+                    Operation = SusieBridgeOperations.GetPicture,
+                    PluginPath = @"C:\Plugins\if_sample.spi",
+                    FilePath = @"C:\Images\sample.tst",
+                    InputIsMemory = true
+                });
+            }
+            catch (InvalidDataException) { memoryRejected = true; }
+            Equal(true, memoryRejected);
+        });
+
         await RunAsync("GetPicture画像ペイロードの不正なブロック長を拒否", async () =>
         {
             bool rejected = false;
