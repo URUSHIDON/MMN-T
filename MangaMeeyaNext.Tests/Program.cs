@@ -27,12 +27,15 @@ internal static class Program
             Equal(SusieLoaderMode.StandardFirst, settings.SusieLoaderMode);
         });
 
-        Run("Susieローダー優先順位はsettings.jsonで文字列として往復", () =>
+        Run("Susieローダー優先順位の4方式はsettings.jsonで文字列として往復", () =>
         {
-            string json = System.Text.Json.JsonSerializer.Serialize(
-                new AppSettings { SusieLoaderMode = SusieLoaderMode.SusieFirst });
-            AppSettings restored = System.Text.Json.JsonSerializer.Deserialize<AppSettings>(json)!;
-            Equal(SusieLoaderMode.SusieFirst, restored.SusieLoaderMode);
+            foreach (SusieLoaderMode mode in Enum.GetValues<SusieLoaderMode>())
+            {
+                string json = System.Text.Json.JsonSerializer.Serialize(
+                    new AppSettings { SusieLoaderMode = mode });
+                AppSettings restored = System.Text.Json.JsonSerializer.Deserialize<AppSettings>(json)!;
+                Equal(mode, restored.SusieLoaderMode);
+            }
         });
         await RunAsync("Susieブリッジ要求の制御フレーム往復", async () =>
         {
