@@ -42,6 +42,14 @@ namespace MangaMeeyaNext
         private ZoomMode _zoomMode = ZoomMode.FitWindow;
         private double _customZoom = 1.0;
         private List<string> _imageFiles = new();
+        private ArchiveImageCollection? _activeArchive;
+        private readonly Dictionary<string, ArchiveImageSource> _archiveImageSources =
+            new(StringComparer.OrdinalIgnoreCase);
+        private int _sourceOpenRequestId;
+
+        private sealed record ArchiveImageSource(
+            ArchiveImageCollection Collection,
+            ArchiveImageEntry Entry);
         private int _currentIndex = -1;
         private bool _isFullScreen;
         private Rect _windowedBounds;
@@ -106,6 +114,12 @@ namespace MangaMeeyaNext
                     return;
                 }
 
+                if (File.Exists(path) && ArchiveImageCollection.IsSupportedArchive(path))
+                {
+                    _ = LoadImagesFromArchiveAsync(path);
+                    return;
+                }
+
                 if (File.Exists(path) &&
                     SupportedImageExtensions.Contains(Path.GetExtension(path)))
                 {
@@ -126,22 +140,26 @@ namespace MangaMeeyaNext
             return paths.Any(path =>
                 Directory.Exists(path) ||
                 (File.Exists(path) &&
-                 SupportedImageExtensions.Contains(Path.GetExtension(path))));
+                 (SupportedImageExtensions.Contains(Path.GetExtension(path)) ||
+                  ArchiveImageCollection.IsSupportedArchive(path))));
         }
 
         private void OpenFileMenuItem_Click(object sender, RoutedEventArgs e)
         {
             var dialog = new OpenFileDialog
             {
-                Title = "画像ファイルを開く",
-                Filter = "対応画像ファイル|*.jpg;*.jpeg;*.png;*.bmp;*.gif;*.tif;*.tiff|すべてのファイル|*.*",
+                Title = "画像ファイル・書庫を開く",
+                Filter = "対応画像・書庫ファイル|*.jpg;*.jpeg;*.png;*.bmp;*.gif;*.tif;*.tiff;*.zip;*.rar|画像ファイル|*.jpg;*.jpeg;*.png;*.bmp;*.gif;*.tif;*.tiff|書庫ファイル|*.zip;*.rar|すべてのファイル|*.*",
                 CheckFileExists = true,
                 Multiselect = false
             };
 
             if (dialog.ShowDialog(this) == true)
             {
-                LoadImagesFromFolder(Path.GetDirectoryName(dialog.FileName)!, dialog.FileName);
+                if (ArchiveImageCollection.IsSupportedArchive(dialog.FileName))
+                    _ = LoadImagesFromArchiveAsync(dialog.FileName);
+                else
+                    LoadImagesFromFolder(Path.GetDirectoryName(dialog.FileName)!, dialog.FileName);
             }
         }
 
@@ -159,6 +177,117 @@ namespace MangaMeeyaNext
             }
         }
 
+        private async Task LoadImagesFromArchiveAsync(string archivePath)
+        {
+            int requestId = ++_sourceOpenRequestId;
+            Mouse.OverrideCursor = Cursors.Wait;
+            ArchiveImageCollection? opened = null;
+            try
+            {
+                opened = await Task.Run(() => ArchiveImageCollection.Open(archivePath));
+                if (requestId != _sourceOpenRequestId)
+                {
+                    opened.Dispose();
+                    return;
+                }
+
+                ArchiveImageEntry[] entries = opened.Images
+                    .OrderBy(entry => entry.EntryPath, NaturalFileNameComparer.Instance)
+                    .ToArray();
+
+                if (entries.Length == 0)
+                {
+                    opened.Dispose();
+                    MessageBox.Show(
+                        this,
+                        "この書庫に対応画像ファイルがありません。",
+                        "書庫を開く",
+                        MessageBoxButton.OK,
+                        MessageBoxImage.Information);
+                    return;
+                }
+
+                RetireActiveArchive();
+                _activeArchive = opened;
+                opened = null;
+                _archiveImageSources.Clear();
+                string archiveId = Guid.NewGuid().ToString("N");
+                _imageFiles = new List<string>(entries.Length);
+                foreach (ArchiveImageEntry entry in entries)
+                {
+                    string key = $"archive://{archiveId}/{entry.Index}";
+                    _imageFiles.Add(key);
+                    _archiveImageSources.Add(key, new ArchiveImageSource(_activeArchive, entry));
+                }
+
+                _landscapeImageCache.Clear();
+                _currentIndex = 0;
+                _lastNavigationDirection = 1;
+                ShowCurrentImage();
+            }
+            catch (Exception ex)
+            {
+                opened?.Dispose();
+                if (requestId == _sourceOpenRequestId)
+                {
+                    MessageBox.Show(
+                        this,
+                        $"書庫を読み込めませんでした。\n\n{ex.Message}",
+                        "書庫読み込みエラー",
+                        MessageBoxButton.OK,
+                        MessageBoxImage.Warning);
+                }
+            }
+            finally
+            {
+                if (requestId == _sourceOpenRequestId)
+                    Mouse.OverrideCursor = null;
+            }
+        }
+
+        private void RetireActiveArchive()
+        {
+            ArchiveImageCollection? previous = _activeArchive;
+            if (previous == null) return;
+
+            _displayRequestId++;
+            _displayLoadCts?.Cancel();
+            _prefetchCts?.Cancel();
+            _prefetchCts = null;
+            _activeArchive = null;
+            _archiveImageSources.Clear();
+
+            // 既に開始済みの共有デコードが書庫ストリームを使い終えてから閉じる。
+            _ = Task.Run(async () =>
+            {
+                await _imageCache.WaitForPendingLoadsAsync().ConfigureAwait(false);
+                previous.Dispose();
+            });
+        }
+
+        private Task<BitmapSource> GetImageAsync(
+            string sourceKey,
+            CancellationToken cancellationToken)
+        {
+            if (_archiveImageSources.TryGetValue(sourceKey, out ArchiveImageSource? source))
+            {
+                return _imageCache.GetAsync(
+                    sourceKey,
+                    async token => await source.Collection
+                        .OpenImageAsync(source.Entry, token).ConfigureAwait(false),
+                    cancellationToken);
+            }
+
+            return _imageCache.GetAsync(sourceKey, cancellationToken);
+        }
+
+        private string GetImageDisplayName(string sourceKey)
+        {
+            return _archiveImageSources.TryGetValue(sourceKey, out ArchiveImageSource? source)
+                ? source.Entry.EntryPath
+                : Path.GetFileName(sourceKey);
+        }
+
         private void LoadImagesFromFolder(string folderPath, string? selectedFile)
         {
             try
@@ -170,12 +299,13 @@ namespace MangaMeeyaNext
 
                 if (files.Count == 0)
                 {
+                    RetireActiveArchive();
                     _displayRequestId++;
                     _displayLoadCts?.Cancel();
                     _prefetchCts?.Cancel();
                     _prefetchCts = null;
                     _displayedImagePaths = Array.Empty<string>();
-                    _imageCache.SetPinnedPaths(Array.Empty<string>());
+                    _imageCache.SetPinnedKeys(Array.Empty<string>());
                     _imageFiles.Clear();
                     _currentIndex = -1;
                     CurrentImage.Source = null;
@@ -191,6 +321,7 @@ namespace MangaMeeyaNext
                     return;
                 }
 
+                RetireActiveArchive();
                 _imageFiles = files;
                 _landscapeImageCache.Clear();
                 _currentIndex = selectedFile == null
@@ -237,15 +368,15 @@ namespace MangaMeeyaNext
 
             UpdatePageStatus();
             FileStatusText.Text = displayPaths.Length == 1
-                ? Path.GetFileName(displayPaths[0])
-                : $"{Path.GetFileName(displayPaths[0])} / {Path.GetFileName(displayPaths[^1])}";
+                ? GetImageDisplayName(displayPaths[0])
+                : $"{Path.GetFileName(displayPaths[0])} / {GetImageDisplayName(displayPaths[^1])}";
             CacheStatusText.Text = "先読み: 表示画像を読み込み中…";
 
             try
             {
-                BitmapSource first = await _imageCache.GetAsync(displayPaths[0], requestCts.Token);
+                BitmapSource first = await GetImageAsync(displayPaths[0], requestCts.Token);
                 BitmapSource? second = displayPaths.Length > 1
-                    ? await _imageCache.GetAsync(displayPaths[1], requestCts.Token)
+                    ? await GetImageAsync(displayPaths[1], requestCts.Token)
                     : null;
 
                 if (requestCts.IsCancellationRequested || requestId != _displayRequestId)
@@ -276,7 +407,7 @@ namespace MangaMeeyaNext
                     SpreadImagePanel.Visibility = Visibility.Visible;
                     FileStatusText.Text = second == null
                         ? Path.GetFileName(displayPaths[0])
-                        : $"{Path.GetFileName(displayPaths[0])} / {Path.GetFileName(displayPaths[1])}";
+                        : $"{Path.GetFileName(displayPaths[0])} / {GetImageDisplayName(displayPaths[1])}";
                 }
 
                 ImagePlaceholder.Visibility = Visibility.Collapsed;
@@ -363,7 +494,7 @@ namespace MangaMeeyaNext
                     cts.Token.ThrowIfCancellationRequested();
                     try
                     {
-                        await _imageCache.GetAsync(path, cts.Token);
+                        await GetImageAsync(path, cts.Token);
                     }
                     catch (OperationCanceledException)
                     {
@@ -415,18 +546,33 @@ namespace MangaMeeyaNext
             bool isCombined = false;
             try
             {
-                using var stream = new FileStream(
-                    path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+                Stream stream;
+                if (_archiveImageSources.TryGetValue(path, out ArchiveImageSource? archiveSource))
+                    stream = archiveSource.Collection.OpenImageStream(archiveSource.Entry);
+                else
+                    stream = new FileStream(
+                        path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+
+                using (stream)
+                {
+                    var decoder = BitmapDecoder.Create(
+                        stream, BitmapCreateOptions.DelayCreation, BitmapCacheOption.None);
+
+                    if (decoder.Frames.Count > 0)
+                    {
+                        BitmapFrame frame = decoder.Frames[0];
+                        int width = frame.PixelWidth;
+                        int height = frame.PixelHeight;
+                        isCombined = width > height;
+                    }
+                }
+
+                /* old header block removed */
+                /*
                 var decoder = BitmapDecoder.Create(
                     stream, BitmapCreateOptions.DelayCreation, BitmapCacheOption.None);
 
-                if (decoder.Frames.Count > 0)
-                {
-                    BitmapFrame frame = decoder.Frames[0];
-                    int width = frame.PixelWidth;
-                    int height = frame.PixelHeight;
-                    isCombined = width > height;
-                }
+                */
             }
             catch
             {

@@ -108,6 +108,18 @@ public sealed class ImageCacheService : IDisposable
         }
     }
 
+    public async Task WaitForPendingLoadsAsync()
+    {
+        Task<BitmapSource>[] pending = _inflight.Values
+            .Where(item => item.IsValueCreated)
+            .Select(item => item.Value)
+            .ToArray();
+        if (pending.Length == 0) return;
+
+        try { await Task.WhenAll(pending).ConfigureAwait(false); }
+        catch { /* 失敗・キャンセル済みの読み込みも完了扱いで待機する。 */ }
+    }
+
     private static BitmapSource DecodeBitmap(Stream stream)
     {
         BitmapDecoder decoder = BitmapDecoder.Create(

@@ -396,6 +396,35 @@ internal static class Program
             Equal(true, rejected);
         });
 
+
+        await RunAsync("書庫の同期ストリームを閉じると次の読み込みが進む", async () =>
+        {
+            string path = Path.Combine(Path.GetTempPath(), $"mangameeya-archive-lease-{Guid.NewGuid():N}.zip");
+            try
+            {
+                using (var file = new FileStream(path, FileMode.CreateNew, FileAccess.ReadWrite))
+                using (var zip = new System.IO.Compression.ZipArchive(
+                    file, System.IO.Compression.ZipArchiveMode.Create, leaveOpen: false))
+                {
+                    foreach (string name in new[] { "one.png", "two.png" })
+                    {
+                        var entry = zip.CreateEntry(name);
+                        await using var stream = entry.Open();
+                        await stream.WriteAsync(new byte[] { 1, 2, 3 });
+                    }
+                }
+
+                using var collection = ArchiveImageCollection.Open(path);
+                using (collection.OpenImageStream(collection.Images[0])) { }
+                using MemoryStream next = await collection.OpenImageAsync(collection.Images[1]);
+                Equal(3L, next.Length);
+            }
+            finally
+            {
+                if (File.Exists(path)) File.Delete(path);
+            }
+        });
+
         Console.WriteLine($"結果: 成功 {_passed} / 失敗 {_failed}");
         if (_failed > 0)
             Environment.ExitCode = 1;
