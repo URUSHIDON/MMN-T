@@ -322,9 +322,56 @@ internal static class Program
             Equal(false, ArchiveImageCollection.IsSupportedArchive("book.exe"));
         });
 
+
+        await RunAsync("書庫画像を共通画像キャッシュ経由でデコード", async () =>
+        {
+            string path = Path.Combine(Path.GetTempPath(), $"mangameeya-archive-cache-{Guid.NewGuid():N}.zip");
+            byte[] pngBytes = CreateTinyPngBytes();
+            try
+            {
+                using (var file = new FileStream(path, FileMode.CreateNew, FileAccess.ReadWrite))
+                using (var zip = new System.IO.Compression.ZipArchive(
+                    file, System.IO.Compression.ZipArchiveMode.Create, leaveOpen: false))
+                {
+                    var entry = zip.CreateEntry("page.png");
+                    await using var stream = entry.Open();
+                    await stream.WriteAsync(pngBytes);
+                }
+
+                using var collection = ArchiveImageCollection.Open(path);
+                using var cache = new ImageCacheService(1024 * 1024);
+                string cacheKey = $"archive://{Guid.NewGuid():N}/{collection.Images[0].EntryPath}";
+                async Task<Stream> OpenEntry(CancellationToken token) =>
+                    await collection.OpenImageAsync(collection.Images[0], token);
+
+                BitmapSource first = await cache.GetAsync(cacheKey, OpenEntry);
+                BitmapSource second = await cache.GetAsync(cacheKey, OpenEntry);
+                Equal(true, ReferenceEquals(first, second));
+                Equal(true, first.IsFrozen);
+                Equal(2, first.PixelWidth);
+                Equal(2, first.PixelHeight);
+            }
+            finally
+            {
+                if (File.Exists(path)) File.Delete(path);
+            }
+        });
+
         Console.WriteLine($"結果: 成功 {_passed} / 失敗 {_failed}");
         if (_failed > 0)
             Environment.ExitCode = 1;
+    }
+
+
+    private static byte[] CreateTinyPngBytes()
+    {
+        var source = BitmapSource.Create(
+            2, 2, 96, 96, PixelFormats.Bgra32, null, new byte[16], 8);
+        var encoder = new PngBitmapEncoder();
+        encoder.Frames.Add(BitmapFrame.Create(source));
+        using var stream = new MemoryStream();
+        encoder.Save(stream);
+        return stream.ToArray();
     }
 
     private static int End(int count, int start, bool spread, bool cover, int landscapeIndex = -1) =>

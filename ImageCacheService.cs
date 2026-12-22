@@ -24,44 +24,77 @@ public sealed class ImageCacheService : IDisposable
     public long CurrentBytes => _cache.CurrentWeight;
     public long BudgetBytes => _cache.Capacity;
 
-    public bool IsCached(string path) =>
-        _cache.TryGet(Path.GetFullPath(path), out _);
+    public bool IsCached(string path) => IsCachedKey(Path.GetFullPath(path));
+
+    public bool IsCachedKey(string cacheKey) =>
+        _cache.TryGet(cacheKey, out _);
 
     public void SetBudget(long budgetBytes) =>
         _cache.SetCapacity(Math.Max(1, budgetBytes));
 
     public void SetPinnedPaths(IEnumerable<string> paths) =>
-        _cache.SetPinnedKeys(paths.Select(Path.GetFullPath));
+        SetPinnedKeys(paths.Select(Path.GetFullPath));
 
-    public async Task<BitmapSource> GetAsync(
+    public void SetPinnedKeys(IEnumerable<string> cacheKeys) =>
+        _cache.SetPinnedKeys(cacheKeys);
+
+    public Task<BitmapSource> GetAsync(
         string path, CancellationToken cancellationToken = default)
     {
+        string key = Path.GetFullPath(path);
+        return GetAsync(
+            key,
+            _ => Task.FromResult<Stream>(new FileStream(
+                key, FileMode.Open, FileAccess.Read,
+                FileShare.ReadWrite | FileShare.Delete,
+                bufferSize: 128 * 1024,
+                options: FileOptions.SequentialScan)),
+            cancellationToken);
+    }
+
+    /// <summary>
+    /// 任意の画像ソースから読み込む。cacheKeyはソースの寿命中に一意かつ安定している必要がある。
+    /// ストリームの生成処理は共有デコードタスク内で一度だけ実行する。
+    /// </summary>
+    public async Task<BitmapSource> GetAsync(
+        string cacheKey,
+        Func<CancellationToken, Task<Stream>> openStreamAsync,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(cacheKey);
+        ArgumentNullException.ThrowIfNull(openStreamAsync);
         ObjectDisposedException.ThrowIf(_disposed, this);
         cancellationToken.ThrowIfCancellationRequested();
 
-        string key = Path.GetFullPath(path);
-        if (_cache.TryGet(key, out BitmapSource? cached))
+        if (_cache.TryGet(cacheKey, out BitmapSource? cached))
             return cached;
 
         var lazy = _inflight.GetOrAdd(
-            key,
-            file => new Lazy<Task<BitmapSource>>(
-                () => LoadAndCacheAsync(file),
+            cacheKey,
+            key => new Lazy<Task<BitmapSource>>(
+                () => LoadAndCacheAsync(key, openStreamAsync),
                 LazyThreadSafetyMode.ExecutionAndPublication));
 
         return await lazy.Value.WaitAsync(cancellationToken).ConfigureAwait(false);
     }
 
-    private async Task<BitmapSource> LoadAndCacheAsync(string path)
+    private async Task<BitmapSource> LoadAndCacheAsync(
+        string cacheKey,
+        Func<CancellationToken, Task<Stream>> openStreamAsync)
     {
         try
         {
             await _decodeSlots.WaitAsync(_shutdown.Token).ConfigureAwait(false);
             try
             {
-                BitmapSource bitmap = await Task.Run(
-                    () => DecodeBitmap(path), _shutdown.Token).ConfigureAwait(false);
-                _cache.Add(path, bitmap, EstimateDecodedBytes(bitmap));
+                BitmapSource bitmap = await Task.Run(async () =>
+                {
+                    await using Stream stream = await openStreamAsync(_shutdown.Token)
+                        .ConfigureAwait(false);
+                    return DecodeBitmap(stream);
+                }, _shutdown.Token).ConfigureAwait(false);
+
+                _cache.Add(cacheKey, bitmap, EstimateDecodedBytes(bitmap));
                 return bitmap;
             }
             finally
@@ -71,18 +104,12 @@ public sealed class ImageCacheService : IDisposable
         }
         finally
         {
-            _inflight.TryRemove(path, out _);
+            _inflight.TryRemove(cacheKey, out _);
         }
     }
 
-    private static BitmapSource DecodeBitmap(string path)
+    private static BitmapSource DecodeBitmap(Stream stream)
     {
-        using var stream = new FileStream(
-            path, FileMode.Open, FileAccess.Read,
-            FileShare.ReadWrite | FileShare.Delete,
-            bufferSize: 128 * 1024,
-            options: FileOptions.SequentialScan);
-
         BitmapDecoder decoder = BitmapDecoder.Create(
             stream, BitmapCreateOptions.PreservePixelFormat, BitmapCacheOption.OnLoad);
         if (decoder.Frames.Count == 0)
