@@ -485,6 +485,7 @@ internal static class Program
             Equal(true, settings.Buttons.Where(x => x.CommandId is "FirstPage" or "LastPage" or "FitHeight" or "OriginalSize")
                 .All(x => !x.IsVisible));
             Equal(false, settings.Buttons.Single(x => x.CommandId == "GoToPage").IsVisible);
+            Equal(false, settings.Buttons.Single(x => x.CommandId == "ShowThumbnails").IsVisible);
         });
 
         Run("ジェスチャー設定も共通コマンドカタログの全ポインター操作を利用", () =>
