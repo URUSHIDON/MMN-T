@@ -16,6 +16,13 @@ namespace MangaMeeyaNext
         public bool RightToLeft { get; set; } = true;
         public bool CoverAlone { get; set; } = true;
 
+        public bool UseFixedCacheLimit { get; set; } = false;
+        public double CacheMemoryPercent { get; set; } = 20.0;
+        public int CacheLimitMegabytes { get; set; } = 512;
+        public int PrefetchForwardPages { get; set; } = 10;
+        public int PrefetchBackwardPages { get; set; } = 5;
+        public bool DoublePrefetchInSpreadMode { get; set; } = true;
+
         private static string SettingsDirectory =>
             Path.Combine(
                 Environment.GetFolderPath(
@@ -41,9 +48,7 @@ namespace MangaMeeyaNext
                     ?? new AppSettings();
 
                 // 古い設定ファイルや不正な項目があっても既定値で補完する
-                settings.Toolbar ??= new ToolbarSettings();
-                settings.Toolbar.Normalize();
-
+                settings.Normalize();
                 return settings;
             }
             catch
@@ -51,6 +56,17 @@ namespace MangaMeeyaNext
                 // 設定ファイルの異常時は標準設定で起動
                 return new AppSettings();
             }
+        }
+
+        public void Normalize()
+        {
+            Toolbar ??= new ToolbarSettings();
+            Toolbar.Normalize();
+            CacheMemoryPercent = double.IsFinite(CacheMemoryPercent)
+                ? Math.Clamp(CacheMemoryPercent, 1.0, 80.0) : 20.0;
+            CacheLimitMegabytes = Math.Clamp(CacheLimitMegabytes, 128, 65536);
+            PrefetchForwardPages = Math.Clamp(PrefetchForwardPages, 0, 100);
+            PrefetchBackwardPages = Math.Clamp(PrefetchBackwardPages, 0, 100);
         }
 
         public void Save()

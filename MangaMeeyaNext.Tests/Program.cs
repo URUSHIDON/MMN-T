@@ -69,6 +69,67 @@ internal static class Program
             Equal(2, Normalize(3, 99, false, false));
         });
 
+        Run("LRUは最近使われていない画像から解放", () =>
+        {
+            var cache = new WeightedLruCache<string, string>(10, StringComparer.OrdinalIgnoreCase);
+            cache.Add("a", "A", 4);
+            cache.Add("b", "B", 4);
+            cache.TryGet("a", out _);
+            cache.Add("c", "C", 4);
+            Equal(false, cache.TryGet("b", out _));
+            Equal(true, cache.TryGet("a", out _));
+            Equal(true, cache.TryGet("c", out _));
+            Equal(8L, cache.CurrentWeight);
+        });
+
+        Run("ピン留め画像は容量超過時も保持", () =>
+        {
+            var cache = new WeightedLruCache<string, string>(10);
+            cache.Add("visible", "V", 8);
+            cache.SetPinnedKeys(new[] { "visible" });
+            Equal(false, cache.Add("next", "N", 4));
+            Equal(true, cache.TryGet("visible", out _));
+            Equal(8L, cache.CurrentWeight);
+        });
+
+        Run("容量縮小時はピン留め以外を解放", () =>
+        {
+            var cache = new WeightedLruCache<string, string>(20);
+            cache.Add("pinned", "P", 8);
+            cache.Add("old", "O", 8);
+            cache.SetPinnedKeys(new[] { "pinned" });
+            cache.SetCapacity(10);
+            Equal(true, cache.TryGet("pinned", out _));
+            Equal(false, cache.TryGet("old", out _));
+            Equal(8L, cache.CurrentWeight);
+        });
+
+        Run("キャッシュ容量は物理メモリ割合で算出", () =>
+        {
+            var settings = new AppSettings { CacheMemoryPercent = 20 };
+            Equal(2L * 1024 * 1024 * 1024,
+                CacheBudgetCalculator.ResolveBytes(settings, 10UL * 1024 * 1024 * 1024));
+        });
+
+        Run("固定MB指定は物理メモリ割合より優先", () =>
+        {
+            var settings = new AppSettings
+            {
+                UseFixedCacheLimit = true,
+                CacheLimitMegabytes = 768,
+                CacheMemoryPercent = 20
+            };
+            Equal(768L * 1024 * 1024,
+                CacheBudgetCalculator.ResolveBytes(settings, 64UL * 1024 * 1024 * 1024));
+        });
+
+        Run("割合指定のキャッシュ上限を安全に制限", () =>
+        {
+            var settings = new AppSettings { CacheMemoryPercent = 80 };
+            Equal(4L * 1024 * 1024 * 1024,
+                CacheBudgetCalculator.ResolveBytes(settings, 128UL * 1024 * 1024 * 1024));
+        });
+
         Console.WriteLine($"結果: 成功 {_passed} / 失敗 {_failed}");
         if (_failed > 0)
             Environment.ExitCode = 1;

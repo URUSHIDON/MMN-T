@@ -1,0 +1,261 @@
+using System.Collections.Concurrent;
+using System.IO;
+using System.Runtime.InteropServices;
+using System.Windows.Media.Imaging;
+
+namespace MangaMeeyaNext;
+
+public sealed class ImageCacheService : IDisposable
+{
+    private readonly WeightedLruCache<string, BitmapSource> _cache;
+    private readonly ConcurrentDictionary<string, Lazy<Task<BitmapSource>>> _inflight =
+        new(StringComparer.OrdinalIgnoreCase);
+    private readonly SemaphoreSlim _decodeSlots = new(2, 2);
+    private readonly CancellationTokenSource _shutdown = new();
+    private bool _disposed;
+
+    public ImageCacheService(long budgetBytes)
+    {
+        _cache = new WeightedLruCache<string, BitmapSource>(
+            Math.Max(1, budgetBytes), StringComparer.OrdinalIgnoreCase);
+    }
+
+    public int CachedCount => _cache.Count;
+    public long CurrentBytes => _cache.CurrentWeight;
+    public long BudgetBytes => _cache.Capacity;
+
+    public bool IsCached(string path) =>
+        _cache.TryGet(Path.GetFullPath(path), out _);
+
+    public void SetBudget(long budgetBytes) =>
+        _cache.SetCapacity(Math.Max(1, budgetBytes));
+
+    public void SetPinnedPaths(IEnumerable<string> paths) =>
+        _cache.SetPinnedKeys(paths.Select(Path.GetFullPath));
+
+    public async Task<BitmapSource> GetAsync(
+        string path, CancellationToken cancellationToken = default)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        cancellationToken.ThrowIfCancellationRequested();
+
+        string key = Path.GetFullPath(path);
+        if (_cache.TryGet(key, out BitmapSource? cached))
+            return cached;
+
+        var lazy = _inflight.GetOrAdd(
+            key,
+            file => new Lazy<Task<BitmapSource>>(
+                () => LoadAndCacheAsync(file),
+                LazyThreadSafetyMode.ExecutionAndPublication));
+
+        return await lazy.Value.WaitAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    private async Task<BitmapSource> LoadAndCacheAsync(string path)
+    {
+        try
+        {
+            await _decodeSlots.WaitAsync(_shutdown.Token).ConfigureAwait(false);
+            try
+            {
+                BitmapSource bitmap = await Task.Run(
+                    () => DecodeBitmap(path), _shutdown.Token).ConfigureAwait(false);
+                _cache.Add(path, bitmap, EstimateDecodedBytes(bitmap));
+                return bitmap;
+            }
+            finally
+            {
+                _decodeSlots.Release();
+            }
+        }
+        finally
+        {
+            _inflight.TryRemove(path, out _);
+        }
+    }
+
+    private static BitmapSource DecodeBitmap(string path)
+    {
+        using var stream = new FileStream(
+            path, FileMode.Open, FileAccess.Read,
+            FileShare.ReadWrite | FileShare.Delete,
+            bufferSize: 128 * 1024,
+            options: FileOptions.SequentialScan);
+
+        BitmapDecoder decoder = BitmapDecoder.Create(
+            stream, BitmapCreateOptions.PreservePixelFormat, BitmapCacheOption.OnLoad);
+        if (decoder.Frames.Count == 0)
+            throw new InvalidDataException("画像フレームがありません。");
+
+        BitmapSource frame = decoder.Frames[0];
+        if (frame.CanFreeze) frame.Freeze();
+        if (!frame.IsFrozen)
+            throw new InvalidOperationException("画像をバックグラウンドスレッドから安全に利用できません。");
+        return frame;
+    }
+
+    private static long EstimateDecodedBytes(BitmapSource bitmap)
+    {
+        checked { return Math.Max(1L, (long)bitmap.PixelWidth * bitmap.PixelHeight * 4L); }
+    }
+
+    public void Dispose()
+    {
+        if (_disposed) return;
+        _disposed = true;
+        _shutdown.Cancel();
+        _shutdown.Dispose();
+        // 実行中のデコード処理がReleaseするためSemaphoreSlimは破棄しない。
+    }
+}
+
+public sealed class WeightedLruCache<TKey, TValue> where TKey : notnull
+{
+    private sealed record Entry(TKey Key, TValue Value, long Weight);
+    private readonly object _sync = new();
+    private readonly Dictionary<TKey, LinkedListNode<Entry>> _entries;
+    private readonly LinkedList<Entry> _lru = new();
+    private readonly HashSet<TKey> _pinned;
+    private long _currentWeight;
+
+    public WeightedLruCache(long capacity, IEqualityComparer<TKey>? comparer = null)
+    {
+        Capacity = Math.Max(1, capacity);
+        _entries = new Dictionary<TKey, LinkedListNode<Entry>>(comparer);
+        _pinned = new HashSet<TKey>(comparer);
+    }
+
+    public long Capacity { get; private set; }
+    public long CurrentWeight { get { lock (_sync) return _currentWeight; } }
+    public int Count { get { lock (_sync) return _entries.Count; } }
+
+    public bool TryGet(TKey key, out TValue? value)
+    {
+        lock (_sync)
+        {
+            if (!_entries.TryGetValue(key, out var node))
+            {
+                value = default;
+                return false;
+            }
+            _lru.Remove(node);
+            _lru.AddFirst(node);
+            value = node.Value.Value;
+            return true;
+        }
+    }
+
+    public bool Add(TKey key, TValue value, long weight)
+    {
+        if (weight <= 0 || weight > Capacity) return false;
+        lock (_sync)
+        {
+            if (_entries.TryGetValue(key, out var existing))
+            {
+                if (_pinned.Contains(key)) return false;
+                RemoveNode(existing);
+            }
+            EvictUntilFits(weight);
+            if (_currentWeight + weight > Capacity) return false;
+
+            var node = _lru.AddFirst(new Entry(key, value, weight));
+            _entries[key] = node;
+            _currentWeight += weight;
+            return true;
+        }
+    }
+
+    public void SetPinnedKeys(IEnumerable<TKey> keys)
+    {
+        lock (_sync)
+        {
+            _pinned.Clear();
+            foreach (TKey key in keys) _pinned.Add(key);
+            EvictUntilFits(0);
+        }
+    }
+
+    public void SetCapacity(long capacity)
+    {
+        lock (_sync)
+        {
+            Capacity = Math.Max(1, capacity);
+            EvictUntilFits(0);
+        }
+    }
+
+    public void Clear()
+    {
+        lock (_sync)
+        {
+            _entries.Clear();
+            _lru.Clear();
+            _pinned.Clear();
+            _currentWeight = 0;
+        }
+    }
+
+    private void EvictUntilFits(long incomingWeight)
+    {
+        var node = _lru.Last;
+        while (_currentWeight + incomingWeight > Capacity && node != null)
+        {
+            var previous = node.Previous;
+            if (!_pinned.Contains(node.Value.Key)) RemoveNode(node);
+            node = previous;
+        }
+    }
+
+    private void RemoveNode(LinkedListNode<Entry> node)
+    {
+        _lru.Remove(node);
+        _entries.Remove(node.Value.Key);
+        _currentWeight -= node.Value.Weight;
+    }
+}
+
+public static class CacheBudgetCalculator
+{
+    private const long Megabyte = 1024L * 1024;
+
+    public static long ResolveBytes(AppSettings settings, ulong? physicalMemoryBytes = null)
+    {
+        ArgumentNullException.ThrowIfNull(settings);
+        if (settings.UseFixedCacheLimit)
+            return (long)Math.Clamp(settings.CacheLimitMegabytes, 128, 65536) * Megabyte;
+
+        ulong total = physicalMemoryBytes ?? GetTotalPhysicalMemoryBytes();
+        if (total == 0) total = 2UL * 1024 * 1024 * 1024;
+        double percent = double.IsFinite(settings.CacheMemoryPercent)
+            ? Math.Clamp(settings.CacheMemoryPercent, 1.0, 80.0) : 20.0;
+        double requested = total * (percent / 100.0);
+        return Math.Clamp((long)requested, 128L * Megabyte, 4096L * Megabyte);
+    }
+
+    public static ulong GetTotalPhysicalMemoryBytes()
+    {
+        var status = new MemoryStatusEx { Length = (uint)Marshal.SizeOf<MemoryStatusEx>() };
+        return GlobalMemoryStatusEx(ref status)
+            ? status.TotalPhysicalMemory
+            : (ulong)Math.Max(1L, GC.GetGCMemoryInfo().TotalAvailableMemoryBytes);
+    }
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Auto)]
+    private struct MemoryStatusEx
+    {
+        public uint Length;
+        public uint MemoryLoad;
+        public ulong TotalPhysicalMemory;
+        public ulong AvailablePhysicalMemory;
+        public ulong TotalPageFile;
+        public ulong AvailablePageFile;
+        public ulong TotalVirtual;
+        public ulong AvailableVirtual;
+        public ulong AvailableExtendedVirtual;
+    }
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Auto, SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GlobalMemoryStatusEx(ref MemoryStatusEx buffer);
+}

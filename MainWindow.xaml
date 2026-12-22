@@ -160,7 +160,7 @@
             </StatusBarItem>
             <Separator/>
             <StatusBarItem>
-                <TextBlock Text="先読み: 待機中"/>
+                <TextBlock x:Name="CacheStatusText" Text="先読み: 待機中" ToolTip="画像先読み・メモリキャッシュの状態"/>
             </StatusBarItem>
         </StatusBar>
     </Grid>

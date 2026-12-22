@@ -8,6 +8,8 @@ using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media.Imaging;
 using System.Windows.Media;
+using System.Threading;
+using System.Threading.Tasks;
 
 namespace MangaMeeyaNext
 {
@@ -24,6 +26,11 @@ namespace MangaMeeyaNext
             new(StringComparer.OrdinalIgnoreCase);
 
         private readonly AppSettings _settings;
+        private readonly ImageCacheService _imageCache;
+        private CancellationTokenSource? _displayLoadCts;
+        private CancellationTokenSource? _prefetchCts;
+        private int _displayRequestId;
+        private int _lastNavigationDirection = 1;
         private KeyConfigSettings _keyConfig;
         private GestureSettings _gestureSettings;
         private bool _gestureInProgress;
@@ -52,8 +59,8 @@ namespace MangaMeeyaNext
             _settings = AppSettings.Load();
             _keyConfig = KeyConfigSettings.Load();
             _gestureSettings = GestureSettings.Load();
-            _settings.Toolbar ??= new ToolbarSettings();
-            _settings.Toolbar.Normalize();
+            _settings.Normalize();
+            _imageCache = new ImageCacheService(CacheBudgetCalculator.ResolveBytes(_settings));
             _spreadMode = _settings.SpreadMode;
             _rightToLeft = _settings.RightToLeft;
             _coverAlone = _settings.CoverAlone;
@@ -162,6 +169,10 @@ namespace MangaMeeyaNext
 
                 if (files.Count == 0)
                 {
+                    _displayRequestId++;
+                    _displayLoadCts?.Cancel();
+                    _prefetchCts?.Cancel();
+                    _imageCache.SetPinnedPaths(Array.Empty<string>());
                     _imageFiles.Clear();
                     _currentIndex = -1;
                     CurrentImage.Source = null;
@@ -201,18 +212,41 @@ namespace MangaMeeyaNext
             }
         }
 
-        private void ShowCurrentImage()
+        private async void ShowCurrentImage()
         {
             if (_currentIndex < 0 || _currentIndex >= _imageFiles.Count) return;
+
+            int requestId = ++_displayRequestId;
+            var requestCts = new CancellationTokenSource();
+            CancellationTokenSource? previousRequest = _displayLoadCts;
+            _displayLoadCts = requestCts;
+            previousRequest?.Cancel();
+
+            int displayEnd = GetDisplayEndIndex(_currentIndex);
+            var displayPaths = _imageFiles
+                .Skip(_currentIndex)
+                .Take(displayEnd - _currentIndex + 1)
+                .ToArray();
+            _imageCache.SetPinnedPaths(displayPaths);
+
+            UpdatePageStatus();
+            FileStatusText.Text = displayPaths.Length == 1
+                ? Path.GetFileName(displayPaths[0])
+                : $"{Path.GetFileName(displayPaths[0])} / {Path.GetFileName(displayPaths[^1])}";
+            CacheStatusText.Text = "先読み: 表示画像を読み込み中…";
+
             try
             {
-                BitmapSource first = LoadBitmap(_imageFiles[_currentIndex]);
-                bool landscapeImage = _spreadMode && IsLandscapeImage(_currentIndex);
+                BitmapSource first = await _imageCache.GetAsync(displayPaths[0], requestCts.Token);
+                BitmapSource? second = displayPaths.Length > 1
+                    ? await _imageCache.GetAsync(displayPaths[1], requestCts.Token)
+                    : null;
 
-                // 表示単位の判定はページ移動・ページ指定・ステータス表示と同じ計算結果を使う。
-                // これにより横長画像の直前ページを含む例外条件でも表示内容が食い違わない。
-                bool singlePage = !_spreadMode ||
-                    GetDisplayEndIndex(_currentIndex) == _currentIndex;
+                if (requestCts.IsCancellationRequested || requestId != _displayRequestId)
+                    return;
+
+                bool landscapeImage = _spreadMode && IsLandscapeImage(_currentIndex);
+                bool singlePage = displayPaths.Length == 1;
 
                 if (singlePage)
                 {
@@ -220,52 +254,132 @@ namespace MangaMeeyaNext
                     CurrentImage.Visibility = Visibility.Visible;
                     LeftPageImage.Visibility = RightPageImage.Visibility = Visibility.Collapsed;
                     SpreadImagePanel.Visibility = Visibility.Collapsed;
-                    FileStatusText.Text = Path.GetFileName(_imageFiles[_currentIndex]);
+                    FileStatusText.Text = Path.GetFileName(displayPaths[0]);
                     if (landscapeImage)
-                    {
                         FileStatusText.Text += "（横長画像・単ページ表示）";
-                    }
                 }
                 else
                 {
-                    BitmapSource? second = _currentIndex + 1 < _imageFiles.Count
-                        ? LoadBitmap(_imageFiles[_currentIndex + 1]) : null;
                     CurrentImage.Visibility = Visibility.Collapsed;
                     LeftPageImage.Source = _rightToLeft ? second : first;
                     RightPageImage.Source = _rightToLeft ? first : second;
                     LeftPageImage.Visibility = Visibility.Visible;
                     RightPageImage.Visibility = Visibility.Visible;
                     SpreadImagePanel.Visibility = Visibility.Visible;
-                    FileStatusText.Text = second == null
-                        ? Path.GetFileName(_imageFiles[_currentIndex])
-                        : $"{Path.GetFileName(_imageFiles[_currentIndex])} / {Path.GetFileName(_imageFiles[_currentIndex + 1])}";
+                    FileStatusText.Text =
+                        $"{Path.GetFileName(displayPaths[0])} / {Path.GetFileName(displayPaths[1])}";
                 }
+
                 ImagePlaceholder.Visibility = Visibility.Collapsed;
                 UpdateImageScale();
+                SchedulePrefetch();
+            }
+            catch (OperationCanceledException)
+            {
+                // 連続ページ送りやフォルダ切替で古い要求を安全に破棄する。
             }
             catch (Exception ex)
             {
+                if (requestId != _displayRequestId) return;
                 CurrentImage.Source = LeftPageImage.Source = RightPageImage.Source = null;
                 CurrentImage.Visibility = LeftPageImage.Visibility = RightPageImage.Visibility = Visibility.Collapsed;
                 SpreadImagePanel.Visibility = Visibility.Collapsed;
-                ImagePlaceholder.Text = $"画像を読み込めません\n{Path.GetFileName(_imageFiles[_currentIndex])}\n{ex.Message}";
+                ImagePlaceholder.Text =
+                    $"画像を読み込めません\n{Path.GetFileName(displayPaths[0])}\n{ex.Message}";
                 ImagePlaceholder.Visibility = Visibility.Visible;
-                FileStatusText.Text = Path.GetFileName(_imageFiles[_currentIndex]);
+                FileStatusText.Text = Path.GetFileName(displayPaths[0]);
+                CacheStatusText.Text = "先読み: 読み込みエラー";
             }
-            UpdatePageStatus();
-            RefreshToolBar();
+            finally
+            {
+                if (ReferenceEquals(_displayLoadCts, requestCts))
+                    _displayLoadCts = null;
+                requestCts.Dispose();
+            }
+
+            if (requestId == _displayRequestId)
+            {
+                UpdatePageStatus();
+                RefreshToolBar();
+            }
         }
 
-        private static BitmapSource LoadBitmap(string path)
+        private void SchedulePrefetch()
         {
-            var bitmap = new BitmapImage();
-            bitmap.BeginInit();
-            bitmap.CacheOption = BitmapCacheOption.OnLoad;
-            bitmap.UriSource = new Uri(path, UriKind.Absolute);
-            bitmap.EndInit();
-            bitmap.Freeze();
-            return bitmap;
+            _prefetchCts?.Cancel();
+            var cts = new CancellationTokenSource();
+            _prefetchCts = cts;
+
+            int multiplier = _spreadMode && _settings.DoublePrefetchInSpreadMode ? 2 : 1;
+            int forwardCount = _settings.PrefetchForwardPages * multiplier;
+            int backwardCount = _settings.PrefetchBackwardPages * multiplier;
+            int displayEnd = GetDisplayEndIndex(_currentIndex);
+
+            var forward = _imageFiles.Skip(displayEnd + 1).Take(forwardCount);
+            var backward = _imageFiles
+                .Skip(Math.Max(0, _currentIndex - backwardCount))
+                .Take(Math.Min(backwardCount, _currentIndex))
+                .Reverse();
+
+            IEnumerable<string> prioritized = _lastNavigationDirection >= 0
+                ? forward.Concat(backward)
+                : backward.Concat(forward);
+            string[] paths = prioritized.ToArray();
+
+            if (paths.Length == 0)
+            {
+                CacheStatusText.Text =
+                    $"先読み: {_imageCache.CachedCount}枚 / {FormatCacheBytes(_imageCache.CurrentBytes)}";
+                return;
+            }
+
+            CacheStatusText.Text = $"先読み: 0 / {paths.Length}";
+            _ = PrefetchImagesAsync(paths, cts);
         }
+
+        private async Task PrefetchImagesAsync(string[] paths, CancellationTokenSource cts)
+        {
+            int completed = 0;
+            try
+            {
+                foreach (string path in paths)
+                {
+                    cts.Token.ThrowIfCancellationRequested();
+                    try
+                    {
+                        await _imageCache.GetAsync(path, cts.Token);
+                    }
+                    catch (OperationCanceledException)
+                    {
+                        throw;
+                    }
+                    catch
+                    {
+                        // 個別の破損・アクセス拒否は飛ばし、後続画像の先読みを続ける。
+                    }
+                    completed++;
+                }
+            }
+            catch (OperationCanceledException)
+            {
+                // 表示位置が変わった場合は古い先読みキューを中断する。
+            }
+            finally
+            {
+                if (ReferenceEquals(_prefetchCts, cts))
+                {
+                    _prefetchCts = null;
+                    CacheStatusText.Text =
+                        $"先読み: {completed}/{paths.Length} / キャッシュ {_imageCache.CachedCount}枚・{FormatCacheBytes(_imageCache.CurrentBytes)}";
+                }
+                cts.Dispose();
+            }
+        }
+
+        private static string FormatCacheBytes(long bytes) =>
+            bytes >= 1024L * 1024 * 1024
+                ? $"{bytes / (1024.0 * 1024 * 1024):F1}GB"
+                : $"{bytes / (1024.0 * 1024):F0}MB";
 
         /// <summary>
         /// 画像のヘッダー情報から横幅が縦幅を超える画像かを判定する。
@@ -400,6 +514,7 @@ namespace MangaMeeyaNext
                 : FindPreviousDisplayStartIndex(_currentIndex);
 
             if (next < 0 || next >= _imageFiles.Count) return;
+            _lastNavigationDirection = Math.Sign(offset);
             _currentIndex = next;
             ShowCurrentImage();
         }
@@ -1018,6 +1133,9 @@ namespace MangaMeeyaNext
             _settings.SpreadMode = _spreadMode;
             _settings.RightToLeft = _rightToLeft;
             _settings.CoverAlone = _coverAlone;
+            _displayLoadCts?.Cancel();
+            _prefetchCts?.Cancel();
+            _imageCache.Dispose();
 
             try
             {
