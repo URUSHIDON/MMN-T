@@ -1047,8 +1047,8 @@ internal static class Program
             SusieBridgeResponse pictureInfo = await manager.SendAsync(
                 plugin, SusieBridgeOperations.GetPictureInfo, supportedFile);
             Equal(true, pictureInfo.Success);
-            Equal(640, pictureInfo.PictureWidth);
-            Equal(480, pictureInfo.PictureHeight);
+            Equal<int?>(640, pictureInfo.PictureWidth);
+            Equal<int?>(480, pictureInfo.PictureHeight);
 
             SusiePicturePayload payload = await manager.GetPicturePayloadAsync(plugin, supportedFile);
             Equal(40, payload.InfoBlock.Length);
