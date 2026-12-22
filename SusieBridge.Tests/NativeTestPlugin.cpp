@@ -8,7 +8,7 @@ extern "C" __declspec(dllexport) int __stdcall GetPluginInfoW(
         L"00IN",
         L"MangaMeeyaNext CI Test IF",
         L"tst",
-        L"CI用のSusie画像プラグイン"
+        L"CI Susie image plugin"
     };
     if (infoNumber < 0 || infoNumber >= 4 || buffer == nullptr || bufferLength <= 0)
         return -1;
@@ -16,5 +16,5 @@ extern "C" __declspec(dllexport) int __stdcall GetPluginInfoW(
     if (length + 1 > static_cast<size_t>(bufferLength))
         return -1;
     memcpy(buffer, values[infoNumber], (length + 1) * sizeof(wchar_t));
-    return 0;
+    return static_cast<int>(length);
 }
