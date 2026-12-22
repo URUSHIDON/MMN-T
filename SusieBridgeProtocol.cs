@@ -42,7 +42,7 @@ public sealed class SusieBridgeResponse
     public bool Success { get; init; }
     public string? ErrorCode { get; init; }
     public string? ErrorMessage { get; init; }
-    /// <summary>別経路で転送するデータのバイト数。現段階ではデータ本体の転送は未実装。</summary>
+    /// <summary>後続して名前付きパイプで転送する画像データ本体（DIB情報ブロック＋画素データ）の合計バイト数。</summary>
     public long PayloadLength { get; init; }
     public int? PictureInfoBlockLength { get; init; }
     public int? PictureBitsLength { get; init; }
