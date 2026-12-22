@@ -779,7 +779,7 @@ namespace MangaMeeyaNext
 
         /// <summary>
         /// 現在位置から始まる表示単位の最終インデックスを返す。
-        /// 横長画像、および横長画像の直前ページは単独表示にする。
+        /// 横長画像は単独表示にし、その直前の縦長ページは通常どおり見開きにする。
         /// </summary>
         private int GetDisplayEndIndex(int startIndex) =>
             DisplayLayoutPlanner.GetDisplayEndIndex(
