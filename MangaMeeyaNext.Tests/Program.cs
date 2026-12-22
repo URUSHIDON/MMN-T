@@ -25,8 +25,12 @@ internal static class Program
         Run("横長の結合見開き画像は単独", () =>
             Equal(2, End(5, 2, true, false, 2)));
 
-        Run("横長画像の直前ページも単独", () =>
-            Equal(1, End(5, 1, true, false, 2)));
+        Run("横長画像の直前ページを前の見開きへ巻き込まない", () =>
+        {
+            Equal(0, End(5, 0, true, false, 2));
+            Equal(1, End(5, 1, true, false, 2));
+            Equal(2, End(5, 2, true, false, 2));
+        });
 
         Run("横長画像の後ろは次の表示単位", () =>
             Equal(3, DisplayLayoutPlanner.FindNextStartIndex(5, 2, true, false, IsLandscape(2))));
@@ -43,8 +47,8 @@ internal static class Program
 
         Run("横長ページを含むページ指定の正規化", () =>
         {
-            Equal(0, Normalize(5, 1, true, false, 2));
-            Equal(1, Normalize(5, 2, true, false, 2));
+            Equal(1, Normalize(5, 1, true, false, 2));
+            Equal(2, Normalize(5, 2, true, false, 2));
             Equal(3, Normalize(5, 4, true, false, 2));
         });
 

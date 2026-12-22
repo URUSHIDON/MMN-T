@@ -398,7 +398,8 @@ namespace MangaMeeyaNext
             if (_imageFiles.Count == 0 || offset == 0) return;
 
             int next = offset > 0
-                ? GetDisplayEndIndex(_currentIndex) + 1
+                ? DisplayLayoutPlanner.FindNextStartIndex(
+                    _imageFiles.Count, _currentIndex, _spreadMode, _coverAlone, IsLandscapeImage)
                 : FindPreviousDisplayStartIndex(_currentIndex);
 
             if (next < 0 || next >= _imageFiles.Count) return;
