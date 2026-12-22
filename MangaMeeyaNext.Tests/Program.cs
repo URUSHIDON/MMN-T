@@ -38,6 +38,19 @@ internal static class Program
             Equal(request.InputLength, received.InputLength);
         });
 
+        await RunAsync("Ping要求はプラグインパスなしで受信可能", async () =>
+        {
+            byte[] body = System.Text.Encoding.UTF8.GetBytes(
+                "{\"protocolVersion\":1,\"requestId\":\"ping-null-path\",\"operation\":\"ping\",\"pluginPath\":null}");
+            byte[] frame = new byte[sizeof(int) + body.Length];
+            BinaryPrimitives.WriteInt32LittleEndian(frame, body.Length);
+            body.CopyTo(frame.AsSpan(sizeof(int)));
+
+            using var stream = new MemoryStream(frame);
+            SusieBridgeRequest received = await SusieBridgeProtocol.ReadRequestAsync(stream);
+            Equal(SusieBridgeOperations.Ping, received.Operation);
+        });
+
         await RunAsync("Susieブリッジ応答の制御フレーム往復", async () =>
         {
             var response = new SusieBridgeResponse

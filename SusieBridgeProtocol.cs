@@ -169,7 +169,7 @@ public static class SusieBridgeProtocol
         if (request.Operation != SusieBridgeOperations.Ping &&
             string.IsNullOrWhiteSpace(request.PluginPath))
             throw new InvalidDataException("プラグインパスが指定されていません。");
-        if (request.PluginPath.Length > 32768 || (request.FilePath?.Length ?? 0) > 32768)
+        if ((request.PluginPath?.Length ?? 0) > 32768 || (request.FilePath?.Length ?? 0) > 32768)
             throw new InvalidDataException("パスが長すぎます。");
         if (request.InputOffset < 0 || request.InputLength < 0)
             throw new InvalidDataException("入力オフセットまたはサイズが負数です。");
