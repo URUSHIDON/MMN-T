@@ -1121,10 +1121,12 @@ internal static class Program
             Equal(true, timedOut);
             Equal(0, manager.ActivePluginPaths.Count);
             Equal(true, plugin.IsEnabled);
+            Equal(false, string.IsNullOrWhiteSpace(plugin.LastError));
 
             await manager.StartPluginAsync(plugin);
             SusiePicturePayload recovered = await manager.GetPicturePayloadAsync(plugin, supportedFile);
             Equal("01020304050600000708090A0B0C0000", Convert.ToHexString(recovered.Bits));
+            Equal("", plugin.LastError);
 
             await manager.StopPluginAsync(plugin);
             Equal(0, manager.ActivePluginPaths.Count);

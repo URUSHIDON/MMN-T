@@ -250,7 +250,11 @@ public sealed class SusieBridgeProcessManager : IAsyncDisposable
             };
             SusieBridgeResponse response = await SendCoreAsync(
                 worker, request, _requestTimeout, cancellationToken).ConfigureAwait(false);
-            _failurePolicy.RecordSuccess(key);
+            if (response.Success)
+            {
+                _failurePolicy.RecordSuccess(key);
+                plugin.LastError = "";
+            }
             return response;
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -313,6 +317,7 @@ public sealed class SusieBridgeProcessManager : IAsyncDisposable
             SusiePicturePayload payload = await SusieBridgeProtocol.ReadPicturePayloadAsync(
                 worker.Pipe, response, timeout.Token).ConfigureAwait(false);
             _failurePolicy.RecordSuccess(key);
+            plugin.LastError = "";
             return payload;
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
