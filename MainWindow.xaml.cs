@@ -386,7 +386,8 @@ namespace MangaMeeyaNext
 
         private bool IsSupportedImageFile(string path) =>
             SupportedImageExtensions.Contains(Path.GetExtension(path)) ||
-            _susieLoader.SupportsExtension(Path.GetExtension(path));
+            (_settings.SusieLoaderMode != SusieLoaderMode.StandardOnly &&
+             _susieLoader.SupportsExtension(Path.GetExtension(path)));
 
         private void LoadImagesFromFolder(string folderPath, string? selectedFile)
         {
