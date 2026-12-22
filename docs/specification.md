@@ -1240,3 +1240,15 @@ RLE/JPEG/PNG等の圧縮DIB、BI_ALPHABITFIELDS、未知のヘッダーや不正
 - `ImageCacheService.GetDecodedAsync`を追加し、任意デコーダーの結果も既存の共有読み込み・同時実行制限・LRU・ピン留め・容量管理へ登録できるようにする。
 - CIではx86/x64のネイティブテストIF DLLを使い、GetPluginInfoからIsSupported、GetPicture、DIB→BitmapSource変換、StandardFirstのフォールバック、StandardOnlyの標準デコーダー選択をサービス経由で検証する（run 50988783191）。自動テスト68件成功・0件失敗（run 50989194422）。
 - この段階ではMainWindowの通常画像読み込み経路、プラグイン管理画面のリロード操作、ブリッジ実行ファイルのアプリ出力先への自動配置はまだ接続していない。これらを完了するまで、ユーザー向けのSusie画像表示機能は完成扱いにしない。
+
+
+## 23.8 MainWindowへのSusieローダー統合（初期）
+
+- 通常のディスク画像ファイルはSusieImageLoaderServiceを通し、settings.jsonの4方式を適用する。StandardFirstを既定とし、標準WPFデコードが失敗した場合だけSusie IFを試す。
+- Susie画像もImageCacheService.GetDecodedAsyncを使い、通常画像と同じ共有読み込み、同時デコード数制限、LRU、ピン留め、先読みを利用する。
+- 書庫画像は現段階で従来のストリーム→WPFデコード経路を維持し、Susieメモリ入力には接続しない。
+- 起動時にプラグインカタログを更新し、StandardOnly以外ではMainWindow読み込み後に有効プラグインを検証・起動する。プラグイン管理画面の「リロード」はカタログ再スキャン後、実行中Bridgeを停止して再起動する。
+- プラグインの設定変更は実行中ローダーのスナップショットへ即時反映せず、明示的なリロードで反映する。プラグインDLLは引き続きBridgeプロセス内だけでロードする。
+- MainWindow終了時は画像キャッシュを停止し、SusieBridgeProcessManagerを非同期で破棄してからウィンドウを閉じる。
+- SusieBridgeの自己完結x86/x64実行ファイルは、メインプロジェクトの通常Build後にアプリ出力先の`SusieBridge/x86`・`SusieBridge/x64`へ自動発行する。Visual StudioのDebug/ReleaseビルドとCIで同じ配置規則を使用する。
+- CIではアプリ出力先の両Bridge実行ファイルの存在、x86/x64プロセス起動・IPC、および既存ネイティブIF結合テストを継続検証する。

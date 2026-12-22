@@ -12,12 +12,18 @@ public partial class PluginManagerWindow : Window
 {
     private readonly PluginCatalogService _catalog = new();
     private readonly PluginCatalogSettings _settings;
+    private readonly Func<IReadOnlyList<SusiePluginEntry>, Task>? _reloadRuntime;
     private readonly ObservableCollection<SusiePluginEntry> _visiblePlugins = new();
 
-    public PluginManagerWindow()
+    public PluginManagerWindow() : this(PluginCatalogSettings.Load(), null) { }
+
+    public PluginManagerWindow(
+        PluginCatalogSettings settings,
+        Func<IReadOnlyList<SusiePluginEntry>, Task>? reloadRuntime)
     {
         InitializeComponent();
-        _settings = PluginCatalogSettings.Load();
+        _settings = settings ?? throw new ArgumentNullException(nameof(settings));
+        _reloadRuntime = reloadRuntime;
         PluginGrid.ItemsSource = _visiblePlugins;
         RefreshCatalog();
     }
@@ -61,7 +67,21 @@ public partial class PluginManagerWindow : Window
         }
     }
 
-    private void Reload_Click(object sender, RoutedEventArgs e) => RefreshCatalog();
+    private async void Reload_Click(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            RefreshCatalog();
+            if (_reloadRuntime != null)
+                await _reloadRuntime(_settings.Plugins);
+            ApplyFilter();
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(this, ex.Message, "プラグイン再読み込みエラー",
+                MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
+    }
 
     private void Unregister_Click(object sender, RoutedEventArgs e)
     {

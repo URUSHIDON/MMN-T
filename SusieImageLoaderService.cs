@@ -22,6 +22,7 @@ public sealed class SusieImageLoaderService : IAsyncDisposable
         ArgumentNullException.ThrowIfNull(plugins);
         _plugins = plugins
             .Where(plugin => plugin is not null)
+            .Select(ClonePlugin)
             .OrderBy(plugin => plugin.Priority)
             .ThenBy(plugin => plugin.FileName, StringComparer.OrdinalIgnoreCase)
             .ToList();
@@ -80,8 +81,21 @@ public sealed class SusieImageLoaderService : IAsyncDisposable
     }
 
     /// <summary>明示的なリロード時に全Bridgeを停止し、現在の有効プラグインを再検証する。</summary>
-    public async Task ReloadAsync(CancellationToken cancellationToken = default)
+    public Task ReloadAsync(CancellationToken cancellationToken = default) =>
+        ReloadAsync(_plugins, cancellationToken);
+
+    public async Task ReloadAsync(
+        IEnumerable<SusiePluginEntry> plugins,
+        CancellationToken cancellationToken = default)
     {
+        ArgumentNullException.ThrowIfNull(plugins);
+        SusiePluginEntry[] replacement = plugins
+            .Where(plugin => plugin is not null)
+            .Select(ClonePlugin)
+            .OrderBy(plugin => plugin.Priority)
+            .ThenBy(plugin => plugin.FileName, StringComparer.OrdinalIgnoreCase)
+            .ToArray();
+
         await _initializeGate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
@@ -91,6 +105,8 @@ public sealed class SusieImageLoaderService : IAsyncDisposable
                 await _bridge.StopPluginAsync(plugin).ConfigureAwait(false);
                 _bridge.ResetFailureHistory(plugin);
             }
+            _plugins.Clear();
+            _plugins.AddRange(replacement);
             _initialized = false;
         }
         finally
@@ -100,6 +116,17 @@ public sealed class SusieImageLoaderService : IAsyncDisposable
 
         await InitializeAsync(cancellationToken).ConfigureAwait(false);
     }
+
+    private static SusiePluginEntry ClonePlugin(SusiePluginEntry source) => new()
+    {
+        Path = source.Path,
+        Architecture = source.Architecture,
+        IsEnabled = source.IsEnabled,
+        Priority = source.Priority,
+        SourceDirectory = source.SourceDirectory,
+        LastError = source.LastError,
+        IsPresent = source.IsPresent
+    };
 
     public async Task<BitmapSource> LoadImageAsync(
         string filePath,

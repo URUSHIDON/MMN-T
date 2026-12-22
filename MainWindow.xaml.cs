@@ -27,6 +27,11 @@ namespace MangaMeeyaNext
 
         private readonly AppSettings _settings;
         private readonly ImageCacheService _imageCache;
+        private readonly PluginCatalogSettings _pluginCatalogSettings;
+        private readonly PluginCatalogService _pluginCatalog;
+        private readonly SusieImageLoaderService _susieLoader;
+        private bool _closeCleanupStarted;
+        private bool _closingAfterCleanup;
         private CancellationTokenSource? _displayLoadCts;
         private CancellationTokenSource? _prefetchCts;
         private int _displayRequestId;
@@ -70,6 +75,13 @@ namespace MangaMeeyaNext
             _gestureSettings = GestureSettings.Load();
             _settings.Normalize();
             _imageCache = new ImageCacheService(CacheBudgetCalculator.ResolveBytes(_settings));
+            _pluginCatalogSettings = PluginCatalogSettings.Load();
+            _pluginCatalog = new PluginCatalogService();
+            _pluginCatalog.Refresh(_pluginCatalogSettings);
+            _pluginCatalogSettings.Save();
+            _susieLoader = new SusieImageLoaderService(
+                ResolveSusieBridgePath, _pluginCatalogSettings.Plugins);
+            Loaded += Window_Loaded;
             _spreadMode = _settings.SpreadMode;
             _rightToLeft = _settings.RightToLeft;
             _coverAlone = _settings.CoverAlone;
@@ -146,8 +158,56 @@ namespace MangaMeeyaNext
 
         private void PluginManagerMenuItem_Click(object sender, RoutedEventArgs e)
         {
-            var window = new PluginManagerWindow { Owner = this };
+            SyncRuntimePluginState();
+            var window = new PluginManagerWindow(
+                _pluginCatalogSettings, ReloadSusiePluginsAsync) { Owner = this };
             window.ShowDialog();
+            SyncRuntimePluginState();
+        }
+
+        private static string ResolveSusieBridgePath(SusiePluginArchitecture architecture)
+        {
+            string folder = architecture switch
+            {
+                SusiePluginArchitecture.X86 => "x86",
+                SusiePluginArchitecture.X64 => "x64",
+                _ => throw new NotSupportedException($"未対応のSusieプラグインbit数です: {architecture}")
+            };
+            return Path.Combine(AppContext.BaseDirectory, "SusieBridge", folder, "SusieBridge.exe");
+        }
+
+        private async void Window_Loaded(object sender, RoutedEventArgs e)
+        {
+            if (_settings.SusieLoaderMode == SusieLoaderMode.StandardOnly) return;
+            try
+            {
+                await _susieLoader.InitializeAsync();
+                SyncRuntimePluginState();
+                _pluginCatalogSettings.Save();
+            }
+            catch (Exception ex)
+            {
+                CacheStatusText.Text = $"Susieプラグイン初期化エラー: {ex.Message}";
+            }
+        }
+
+        private async Task ReloadSusiePluginsAsync(IReadOnlyList<SusiePluginEntry> plugins)
+        {
+            await _susieLoader.ReloadAsync(plugins);
+            SyncRuntimePluginState();
+            _pluginCatalogSettings.Save();
+        }
+
+        private void SyncRuntimePluginState()
+        {
+            foreach (SusiePluginEntry runtime in _susieLoader.Plugins)
+            {
+                SusiePluginEntry? saved = _pluginCatalogSettings.Plugins.FirstOrDefault(
+                    item => string.Equals(item.Path, runtime.Path, StringComparison.OrdinalIgnoreCase));
+                if (saved == null) continue;
+                saved.LastError = runtime.LastError;
+                if (!runtime.IsEnabled) saved.IsEnabled = false;
+            }
         }
 
         private void OpenFileMenuItem_Click(object sender, RoutedEventArgs e)
@@ -284,7 +344,15 @@ namespace MangaMeeyaNext
                     cancellationToken);
             }
 
-            return _imageCache.GetAsync(sourceKey, cancellationToken);
+            string fullPath = Path.GetFullPath(sourceKey);
+            return _imageCache.GetDecodedAsync(
+                fullPath,
+                token => _susieLoader.LoadImageAsync(
+                    fullPath,
+                    standardToken => ImageCacheService.DecodeFileAsync(fullPath, standardToken),
+                    _settings.SusieLoaderMode,
+                    token),
+                cancellationToken);
         }
 
         private string GetImageDisplayName(string sourceKey)
@@ -1277,8 +1345,13 @@ namespace MangaMeeyaNext
         }
 
         // アプリ終了時に設定を保存
-        private void Window_Closing(object? sender, System.ComponentModel.CancelEventArgs e)
+        private async void Window_Closing(object? sender, System.ComponentModel.CancelEventArgs e)
         {
+            if (_closingAfterCleanup) return;
+            e.Cancel = true;
+            if (_closeCleanupStarted) return;
+            _closeCleanupStarted = true;
+
             _settings.MenuBarVisible = MenuBarVisibilityMenuItem.IsChecked;
             _settings.ToolBarVisible = ToolBarVisibilityMenuItem.IsChecked;
             _settings.SpreadMode = _spreadMode;
@@ -1289,6 +1362,19 @@ namespace MangaMeeyaNext
             _prefetchCts = null;
             _imageCache.SetPinnedPaths(Array.Empty<string>());
             _imageCache.Dispose();
+
+            try
+            {
+                await _susieLoader.DisposeAsync();
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(
+                    $"Susieブリッジを終了できませんでした。\\n\\n{ex.Message}",
+                    "終了処理エラー",
+                    MessageBoxButton.OK,
+                    MessageBoxImage.Warning);
+            }
 
             try
             {
@@ -1304,6 +1390,9 @@ namespace MangaMeeyaNext
                     MessageBoxButton.OK,
                     MessageBoxImage.Warning);
             }
+
+            _closingAfterCleanup = true;
+            Close();
         }
 
         private sealed class NaturalFileNameComparer : IComparer<string>

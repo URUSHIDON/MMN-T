@@ -15,4 +15,13 @@
   <ItemGroup>
     <PackageReference Include="SharpCompress" Version="0.50.12" />
   </ItemGroup>
+
+  <Target Name="PublishSusieBridgeExecutables"
+          AfterTargets="Build"
+          Inputs="$(MSBuildProjectDirectory)\\SusieBridge\\Program.cs;$(MSBuildProjectDirectory)\\SusieBridge\\SusieBridge.csproj;$(MSBuildProjectDirectory)\\SusieBridgeProtocol.cs"
+          Outputs="$(OutDir)SusieBridge\\x86\\SusieBridge.exe;$(OutDir)SusieBridge\\x64\\SusieBridge.exe"
+          Condition="'$(DesignTimeBuild)' != 'true'">
+    <Exec Command="dotnet publish &quot;$(MSBuildProjectDirectory)\\SusieBridge\\SusieBridge.csproj&quot; --configuration &quot;$(Configuration)&quot; --runtime win-x86 --self-contained true --output &quot;$(OutDir)SusieBridge\\x86&quot; --nologo" />
+    <Exec Command="dotnet publish &quot;$(MSBuildProjectDirectory)\\SusieBridge\\SusieBridge.csproj&quot; --configuration &quot;$(Configuration)&quot; --runtime win-x64 --self-contained true --output &quot;$(OutDir)SusieBridge\\x64&quot; --nologo" />
+  </Target>
 </Project>

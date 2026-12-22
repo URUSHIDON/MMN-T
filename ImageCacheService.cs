@@ -137,6 +137,19 @@ public sealed class ImageCacheService : IDisposable
         catch { /* 失敗・キャンセル済みの読み込みも完了扱いで待機する。 */ }
     }
 
+    public static async Task<BitmapSource> DecodeFileAsync(
+        string path, CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(path);
+        cancellationToken.ThrowIfCancellationRequested();
+        await using Stream stream = new FileStream(
+            path, FileMode.Open, FileAccess.Read,
+            FileShare.ReadWrite | FileShare.Delete,
+            bufferSize: 128 * 1024,
+            options: FileOptions.SequentialScan);
+        return DecodeBitmap(stream);
+    }
+
     private static BitmapSource DecodeBitmap(Stream stream)
     {
         BitmapDecoder decoder = BitmapDecoder.Create(
