@@ -13,6 +13,7 @@ public static class ImageHeaderReader
 {
     private const int MaximumJpegSegments = 4096;
     private const int MaximumTiffEntries = 4096;
+    private const long MaximumHeaderScanBytes = 16L * 1024 * 1024;
 
     public static ImageDimensions? TryReadDimensions(Stream stream)
     {
@@ -97,20 +98,24 @@ public static class ImageHeaderReader
 
     private static ImageDimensions? ReadJpegDimensions(Stream stream)
     {
+        long scanned = 2; // SOI
+        Span<byte> lengthBytes = stackalloc byte[2];
+        Span<byte> frame = stackalloc byte[5];
+
         for (int segment = 0; segment < MaximumJpegSegments; segment++)
         {
             int prefix;
             do
             {
                 prefix = stream.ReadByte();
-                if (prefix < 0) return null;
+                if (prefix < 0 || ++scanned > MaximumHeaderScanBytes) return null;
             } while (prefix != 0xFF);
 
             int marker;
             do
             {
                 marker = stream.ReadByte();
-                if (marker < 0) return null;
+                if (marker < 0 || ++scanned > MaximumHeaderScanBytes) return null;
             } while (marker == 0xFF);
 
             if (marker == 0x00) return null;
@@ -118,21 +123,25 @@ public static class ImageHeaderReader
             if (marker == 0xD8 || marker == 0x01 || marker is >= 0xD0 and <= 0xD7)
                 continue;
 
-            Span<byte> lengthBytes = stackalloc byte[2];
             if (!ReadExactly(stream, lengthBytes)) return null;
+            scanned += 2;
+            if (scanned > MaximumHeaderScanBytes) return null;
             int length = BinaryPrimitives.ReadUInt16BigEndian(lengthBytes);
             if (length < 2) return null;
 
             if (IsStartOfFrame(marker))
             {
-                Span<byte> frame = stackalloc byte[5];
-                if (length < 7 || !ReadExactly(stream, frame)) return null;
+                if (length < 8 || !ReadExactly(stream, frame)) return null;
                 int height = BinaryPrimitives.ReadUInt16BigEndian(frame[1..3]);
                 int width = BinaryPrimitives.ReadUInt16BigEndian(frame[3..5]);
                 return width > 0 && height > 0 ? new ImageDimensions(width, height) : null;
             }
 
-            if (!SkipExactly(stream, length - 2)) return null;
+            int payloadLength = length - 2;
+            if (scanned + payloadLength > MaximumHeaderScanBytes ||
+                !SkipExactly(stream, payloadLength))
+                return null;
+            scanned += payloadLength;
         }
 
         return null;
@@ -152,7 +161,8 @@ public static class ImageHeaderReader
         if (magic != 42) return null; // BigTIFFは別形式として後続対応。
 
         uint ifdOffset = ReadUInt32(header[2..6], littleEndian);
-        if (ifdOffset < 8 || !SkipExactly(stream, (long)ifdOffset - 8))
+        if (ifdOffset < 8 || ifdOffset > MaximumHeaderScanBytes ||
+            !SkipExactly(stream, (long)ifdOffset - 8))
             return null;
 
         Span<byte> countBytes = stackalloc byte[2];

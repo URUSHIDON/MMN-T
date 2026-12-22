@@ -473,6 +473,15 @@ internal static class Program
             Equal<ImageDimensions?>(null, ImageHeaderReader.TryReadDimensions(stream));
         });
 
+
+        Run("巨大なTIFF IFDオフセットを上限内で拒否", () =>
+        {
+            byte[] header = { (byte)'I', (byte)'I', 42, 0, 1, 0, 0, 1 };
+            using var stream = new MemoryStream(header);
+            Equal<ImageDimensions?>(null, ImageHeaderReader.TryReadDimensions(stream));
+            Equal(8L, stream.Position);
+        });
+
         Console.WriteLine($"結果: 成功 {_passed} / 失敗 {_failed}");
         if (_failed > 0)
             Environment.ExitCode = 1;
