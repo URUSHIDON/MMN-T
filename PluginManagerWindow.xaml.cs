@@ -1,0 +1,127 @@
+using Microsoft.Win32;
+using System;
+using System.Collections.ObjectModel;
+using System.Linq;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Input;
+
+namespace MangaMeeyaNext;
+
+public partial class PluginManagerWindow : Window
+{
+    private readonly PluginCatalogService _catalog = new();
+    private readonly PluginCatalogSettings _settings;
+    private readonly ObservableCollection<SusiePluginEntry> _visiblePlugins = new();
+
+    public PluginManagerWindow()
+    {
+        InitializeComponent();
+        _settings = PluginCatalogSettings.Load();
+        PluginGrid.ItemsSource = _visiblePlugins;
+        RefreshCatalog();
+    }
+
+    private SusiePluginEntry? SelectedPlugin => PluginGrid.SelectedItem as SusiePluginEntry;
+
+    private void RefreshCatalog()
+    {
+        _catalog.Refresh(_settings);
+        _settings.Save();
+        ApplyFilter();
+    }
+
+    private void ApplyFilter()
+    {
+        string filter = (FilterCombo.SelectedItem as ComboBoxItem)?.Content?.ToString() ?? "すべて";
+        var items = _settings.Plugins.Where(p => filter switch
+        {
+            "有効" => p.IsEnabled && p.IsPresent && string.IsNullOrWhiteSpace(p.LastError),
+            "無効" => !p.IsEnabled && p.IsPresent,
+            "エラー" => !string.IsNullOrWhiteSpace(p.LastError) || !p.IsPresent,
+            _ => true
+        }).ToArray();
+        _visiblePlugins.Clear();
+        foreach (var item in items) _visiblePlugins.Add(item);
+    }
+
+    private void RegisterDirectory_Click(object sender, RoutedEventArgs e)
+    {
+        var dialog = new OpenFolderDialog { Title = "Susieプラグインのフォルダを選択" };
+        if (dialog.ShowDialog(this) != true) return;
+        try
+        {
+            PluginCatalogService.RegisterDirectory(_settings, dialog.FolderName);
+            RefreshCatalog();
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(this, ex.Message, "フォルダ登録エラー",
+                MessageBoxButton.OK, MessageBoxImage.Error);
+        }
+    }
+
+    private void Reload_Click(object sender, RoutedEventArgs e) => RefreshCatalog();
+
+    private void Unregister_Click(object sender, RoutedEventArgs e)
+    {
+        if (SelectedPlugin is not { } plugin) return;
+        if (MessageBox.Show(this, $"「{plugin.FileName}」の登録を解除します。ファイル自体は削除されません。",
+            "登録解除の確認", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
+        PluginCatalogService.UnregisterPlugin(_settings, plugin);
+        RefreshCatalog();
+    }
+
+    private void ToggleEnabled_Click(object sender, RoutedEventArgs e)
+    {
+        if (SelectedPlugin is not { } plugin) return;
+        plugin.IsEnabled = !plugin.IsEnabled;
+        _settings.Save();
+        ApplyFilter();
+    }
+
+    private void MoveUp_Click(object sender, RoutedEventArgs e) => MovePriority(-1);
+    private void MoveDown_Click(object sender, RoutedEventArgs e) => MovePriority(1);
+
+    private void MovePriority(int delta)
+    {
+        if (SelectedPlugin is not { } plugin) return;
+        int index = _settings.Plugins.IndexOf(plugin);
+        int target = Math.Clamp(index + delta, 0, _settings.Plugins.Count - 1);
+        if (index < 0 || target == index) return;
+        var other = _settings.Plugins[target];
+        (plugin.Priority, other.Priority) = (other.Priority, plugin.Priority);
+        _settings.Plugins = _settings.Plugins.OrderBy(p => p.Priority)
+            .ThenBy(p => p.FileName, StringComparer.OrdinalIgnoreCase).ToList();
+        _settings.Save();
+        ApplyFilter();
+        PluginGrid.SelectedItem = _visiblePlugins.FirstOrDefault(p => p.Path == plugin.Path);
+    }
+
+    private void Details_Click(object sender, RoutedEventArgs e) => ShowDetails();
+    private void PluginGrid_MouseDoubleClick(object sender, MouseButtonEventArgs e) => ShowDetails();
+
+    private void ShowDetails()
+    {
+        if (SelectedPlugin is not { } p) return;
+        var details = new Window
+        {
+            Title = "プラグイン詳細 - " + p.FileName, Owner = this,
+            Width = 640, Height = 330, WindowStartupLocation = WindowStartupLocation.CenterOwner,
+            Content = new TextBox
+            {
+                IsReadOnly = true, TextWrapping = TextWrapping.Wrap,
+                VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Margin = new Thickness(12),
+                Text = $"ファイル名: {p.FileName}\nパス: {p.Path}\n形式: {p.Extension}\nアーキテクチャ: {p.ArchitectureLabel}\n状態: {p.StatusLabel}\n有効: {p.IsEnabled}\n優先順位: {p.Priority}\n検出元: {p.SourceDirectory}\nエラー: {p.LastError}\n\n注: 現段階ではSPI DLLをロード・実行していません。"
+            }
+        };
+        details.ShowDialog();
+    }
+
+    private void FilterCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (IsInitialized) ApplyFilter();
+    }
+
+    private void Close_Click(object sender, RoutedEventArgs e) => Close();
+}

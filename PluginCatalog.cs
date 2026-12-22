@@ -1,0 +1,192 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Text.Json;
+
+namespace MangaMeeyaNext;
+
+public enum SusiePluginArchitecture { X86, X64, Arm64, Unsupported }
+
+public sealed class SusiePluginEntry
+{
+    public string Path { get; set; } = "";
+    public string FileName => System.IO.Path.GetFileName(Path);
+    public string Extension => System.IO.Path.GetExtension(Path).ToLowerInvariant();
+    public SusiePluginArchitecture Architecture { get; set; }
+    public bool IsEnabled { get; set; } = true;
+    public int Priority { get; set; }
+    public string SourceDirectory { get; set; } = "";
+    public string LastError { get; set; } = "";
+    public bool IsPresent { get; set; } = true;
+    public string ArchitectureLabel => Architecture switch
+    {
+        SusiePluginArchitecture.X86 => "32bit (x86)",
+        SusiePluginArchitecture.X64 => "64bit (x64)",
+        SusiePluginArchitecture.Arm64 => "64bit (ARM64)",
+        _ => "未対応"
+    };
+    public string StatusLabel => !IsPresent ? "ファイルなし"
+        : !string.IsNullOrWhiteSpace(LastError) ? "エラー"
+        : IsEnabled ? "有効（未検証）" : "無効";
+}
+
+public sealed class PluginCatalogSettings
+{
+    public int SchemaVersion { get; set; } = 1;
+    public List<string> RegisteredDirectories { get; set; } = new();
+    public List<string> IgnoredPluginPaths { get; set; } = new();
+    public List<SusiePluginEntry> Plugins { get; set; } = new();
+
+    private static string DirectoryPath => System.IO.Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "MangaMeeyaNext");
+    private static string FilePath => System.IO.Path.Combine(DirectoryPath, "plugins.json");
+
+    public static PluginCatalogSettings Load()
+    {
+        try
+        {
+            if (!File.Exists(FilePath)) return new PluginCatalogSettings();
+            var value = JsonSerializer.Deserialize<PluginCatalogSettings>(File.ReadAllText(FilePath))
+                ?? new PluginCatalogSettings();
+            value.RegisteredDirectories ??= new();
+            value.IgnoredPluginPaths ??= new();
+            value.Plugins ??= new();
+            value.Normalize();
+            return value;
+        }
+        catch { return new PluginCatalogSettings(); }
+    }
+
+    public void Save()
+    {
+        System.IO.Directory.CreateDirectory(DirectoryPath);
+        string temporary = FilePath + ".tmp";
+        File.WriteAllText(temporary, JsonSerializer.Serialize(this,
+            new JsonSerializerOptions { WriteIndented = true }));
+        if (File.Exists(FilePath))
+            File.Replace(temporary, FilePath, FilePath + ".bak", true);
+        else
+            File.Move(temporary, FilePath);
+    }
+
+    public void Normalize()
+    {
+        RegisteredDirectories = (RegisteredDirectories ?? new())
+            .Where(System.IO.Directory.Exists).Select(NormalizePath)
+            .Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        IgnoredPluginPaths = (IgnoredPluginPaths ?? new())
+            .Where(p => !string.IsNullOrWhiteSpace(p)).Select(NormalizePath)
+            .Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        Plugins ??= new();
+        foreach (var plugin in Plugins)
+        {
+            plugin.Path = NormalizePath(plugin.Path);
+            plugin.SourceDirectory = NormalizePath(plugin.SourceDirectory);
+            plugin.Priority = Math.Clamp(plugin.Priority, 0, 100000);
+        }
+        Plugins = Plugins.Where(p => !string.IsNullOrWhiteSpace(p.Path))
+            .GroupBy(p => p.Path, StringComparer.OrdinalIgnoreCase).Select(g => g.First()).ToList();
+    }
+
+    internal static string NormalizePath(string path)
+    {
+        try { return System.IO.Path.GetFullPath(path.Trim()); }
+        catch { return path.Trim(); }
+    }
+}
+
+public sealed class PluginCatalogService
+{
+    private readonly string _applicationPluginDirectory;
+    public PluginCatalogService(string? applicationBaseDirectory = null) =>
+        _applicationPluginDirectory = System.IO.Path.Combine(
+            applicationBaseDirectory ?? AppContext.BaseDirectory, "Plugins");
+
+    public void Refresh(PluginCatalogSettings settings)
+    {
+        settings.Normalize();
+        var roots = new List<string> { _applicationPluginDirectory };
+        roots.AddRange(settings.RegisteredDirectories);
+        var found = new Dictionary<string, (SusiePluginArchitecture Architecture, string Root)>(
+            StringComparer.OrdinalIgnoreCase);
+
+        foreach (string root in roots.Distinct(StringComparer.OrdinalIgnoreCase))
+        {
+            if (!System.IO.Directory.Exists(root)) continue;
+            try
+            {
+                foreach (string file in System.IO.Directory.EnumerateFiles(root, "*", SearchOption.TopDirectoryOnly))
+                {
+                    if (!IsSusiePluginFile(file)) continue;
+                    string full = PluginCatalogSettings.NormalizePath(file);
+                    if (settings.IgnoredPluginPaths.Contains(full, StringComparer.OrdinalIgnoreCase)) continue;
+                    found[full] = (GetArchitecture(full), PluginCatalogSettings.NormalizePath(root));
+                }
+            }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+        }
+
+        var existing = settings.Plugins.ToDictionary(p => p.Path, StringComparer.OrdinalIgnoreCase);
+        var result = new List<SusiePluginEntry>();
+        foreach (var item in found.OrderBy(p => System.IO.Path.GetFileName(p.Key), StringComparer.OrdinalIgnoreCase))
+        {
+            if (existing.TryGetValue(item.Key, out var plugin))
+            {
+                plugin.Architecture = item.Value.Architecture;
+                plugin.SourceDirectory = item.Value.Root;
+                plugin.IsPresent = true;
+                result.Add(plugin);
+            }
+            else
+            {
+                result.Add(new SusiePluginEntry
+                {
+                    Path = item.Key, Architecture = item.Value.Architecture,
+                    SourceDirectory = item.Value.Root, IsEnabled = true, IsPresent = true
+                });
+            }
+        }
+        foreach (var missing in settings.Plugins.Where(p => !found.ContainsKey(p.Path)))
+        {
+            missing.IsPresent = false;
+            result.Add(missing);
+        }
+        settings.Plugins = result.OrderBy(p => p.Priority)
+            .ThenBy(p => p.FileName, StringComparer.OrdinalIgnoreCase).ToList();
+    }
+
+    public static bool IsSusiePluginFile(string path)
+    {
+        string ext = System.IO.Path.GetExtension(path);
+        return ext.Equals(".spi", StringComparison.OrdinalIgnoreCase)
+            || ext.Equals(".sph", StringComparison.OrdinalIgnoreCase)
+            || ext.Equals(".spha", StringComparison.OrdinalIgnoreCase);
+    }
+
+    public static SusiePluginArchitecture GetArchitecture(string path) =>
+        System.IO.Path.GetExtension(path).ToLowerInvariant() switch
+        {
+            ".spi" => SusiePluginArchitecture.X86,
+            ".sph" => SusiePluginArchitecture.X64,
+            ".spha" => SusiePluginArchitecture.Arm64,
+            _ => SusiePluginArchitecture.Unsupported
+        };
+
+    public static void RegisterDirectory(PluginCatalogSettings settings, string directory)
+    {
+        if (!System.IO.Directory.Exists(directory)) throw new DirectoryNotFoundException(directory);
+        string full = PluginCatalogSettings.NormalizePath(directory);
+        if (!settings.RegisteredDirectories.Contains(full, StringComparer.OrdinalIgnoreCase))
+            settings.RegisteredDirectories.Add(full);
+        string prefix = full.TrimEnd(System.IO.Path.DirectorySeparatorChar) + System.IO.Path.DirectorySeparatorChar;
+        settings.IgnoredPluginPaths.RemoveAll(p => p.StartsWith(prefix, StringComparison.OrdinalIgnoreCase));
+    }
+
+    public static void UnregisterPlugin(PluginCatalogSettings settings, SusiePluginEntry plugin)
+    {
+        settings.IgnoredPluginPaths.Add(plugin.Path);
+        settings.Plugins.RemoveAll(p => p.Path.Equals(plugin.Path, StringComparison.OrdinalIgnoreCase));
+    }
+}

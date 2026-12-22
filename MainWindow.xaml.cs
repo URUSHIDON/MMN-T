@@ -144,6 +144,12 @@ namespace MangaMeeyaNext
                   ArchiveImageCollection.IsSupportedArchive(path))));
         }
 
+        private void PluginManagerMenuItem_Click(object sender, RoutedEventArgs e)
+        {
+            var window = new PluginManagerWindow { Owner = this };
+            window.ShowDialog();
+        }
+
         private void OpenFileMenuItem_Click(object sender, RoutedEventArgs e)
         {
             var dialog = new OpenFileDialog

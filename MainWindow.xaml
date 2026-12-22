@@ -82,6 +82,9 @@
                           Click="KeyConfigMenuItem_Click"/>
                 <MenuItem Header="マウスジェスチャー設定..."
                           Click="GestureConfigMenuItem_Click"/>
+                <Separator/>
+                <MenuItem Header="Susieプラグイン管理..."
+                          Click="PluginManagerMenuItem_Click"/>
             </MenuItem>
             <MenuItem Header="_ヘルプ"/>
         </Menu>
