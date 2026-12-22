@@ -1,4 +1,8 @@
 using MangaMeeyaNext;
+using System.IO;
+using System.Threading.Tasks;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
 
 namespace MangaMeeyaNext.Tests;
 
@@ -7,7 +11,8 @@ internal static class Program
     private static int _passed;
     private static int _failed;
 
-    private static void Main()
+    [STAThread]
+    private static async Task Main()
     {
         Run("単ページ表示は常に1枚", () =>
             Equal(3, End(6, 3, false, false)));
@@ -141,6 +146,62 @@ internal static class Program
                 CacheBudgetCalculator.ResolveBytes(settings, 128UL * 1024 * 1024 * 1024));
         });
 
+        await RunAsync("WPF画像デコードはフリーズ済み画像を返しファイルをロックしない", async () =>
+        {
+            string path = Path.Combine(Path.GetTempPath(), $"mangameeya-cache-{Guid.NewGuid():N}.png");
+            try
+            {
+                var source = BitmapSource.Create(
+                    2, 2, 96, 96, PixelFormats.Bgra32, null,
+                    new byte[16], 8);
+                var encoder = new PngBitmapEncoder();
+                encoder.Frames.Add(BitmapFrame.Create(source));
+                using (var output = new FileStream(path, FileMode.CreateNew, FileAccess.Write))
+                    encoder.Save(output);
+
+                using var cache = new ImageCacheService(1024 * 1024);
+                BitmapSource[] loaded = await Task.WhenAll(
+                    cache.GetAsync(path), cache.GetAsync(path));
+
+                Equal(true, ReferenceEquals(loaded[0], loaded[1]));
+                Equal(true, loaded[0].IsFrozen);
+                Equal(2, loaded[0].PixelWidth);
+                Equal(16L, cache.CurrentBytes);
+
+                // デコード後に元ファイルを削除できることを確認する。
+                File.Delete(path);
+                Equal(false, File.Exists(path));
+            }
+            finally
+            {
+                if (File.Exists(path)) File.Delete(path);
+            }
+        });
+
+        await RunAsync("破損画像のデコード失敗を呼び出し元へ返す", async () =>
+        {
+            string path = Path.Combine(Path.GetTempPath(), $"mangameeya-invalid-{Guid.NewGuid():N}.png");
+            try
+            {
+                await File.WriteAllBytesAsync(path, new byte[] { 1, 2, 3, 4, 5, 6 });
+                using var cache = new ImageCacheService(1024 * 1024);
+                bool failed = false;
+                try
+                {
+                    await cache.GetAsync(path);
+                }
+                catch
+                {
+                    failed = true;
+                }
+                Equal(true, failed);
+            }
+            finally
+            {
+                if (File.Exists(path)) File.Delete(path);
+            }
+        });
+
         Console.WriteLine($"結果: 成功 {_passed} / 失敗 {_failed}");
         if (_failed > 0)
             Environment.ExitCode = 1;
@@ -153,6 +214,21 @@ internal static class Program
         DisplayLayoutPlanner.NormalizeStartIndex(count, index, spread, cover, IsLandscape(landscapeIndex));
 
     private static Func<int, bool> IsLandscape(int index) => page => page == index;
+
+    private static async Task RunAsync(string name, Func<Task> test)
+    {
+        try
+        {
+            await test();
+            _passed++;
+            Console.WriteLine($"[成功] {name}");
+        }
+        catch (Exception ex)
+        {
+            _failed++;
+            Console.WriteLine($"[失敗] {name}: {ex.Message}");
+        }
+    }
 
     private static void Run(string name, Action test)
     {

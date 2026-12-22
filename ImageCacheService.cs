@@ -97,7 +97,13 @@ public sealed class ImageCacheService : IDisposable
 
     private static long EstimateDecodedBytes(BitmapSource bitmap)
     {
-        checked { return Math.Max(1L, (long)bitmap.PixelWidth * bitmap.PixelHeight * 4L); }
+        checked
+        {
+            // 32bpp未満は安全側に32bppとして扱い、高ビット深度画像は実形式に応じて見積もる。
+            int bitsPerPixel = Math.Max(32, bitmap.Format.BitsPerPixel);
+            long stride = (((long)bitmap.PixelWidth * bitsPerPixel + 31) / 32) * 4;
+            return Math.Max(1L, stride * bitmap.PixelHeight);
+        }
     }
 
     public void Dispose()
