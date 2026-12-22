@@ -630,6 +630,17 @@ namespace MangaMeeyaNext
                     CurrentImage.Visibility = Visibility.Collapsed;
                     LeftPageImage.Source = _rightToLeft ? second : first;
                     RightPageImage.Source = _rightToLeft ? first : second;
+                    // 失敗・空白側に前のページのサイズが残らないよう、いったん自動サイズへ戻す。
+                    if (LeftPageImage.Source is null)
+                    {
+                        LeftPageImage.Width = double.NaN;
+                        LeftPageImage.Height = double.NaN;
+                    }
+                    if (RightPageImage.Source is null)
+                    {
+                        RightPageImage.Width = double.NaN;
+                        RightPageImage.Height = double.NaN;
+                    }
 
                     Exception? leftError = _rightToLeft ? secondError : firstError;
                     Exception? rightError = _rightToLeft ? firstError : secondError;
