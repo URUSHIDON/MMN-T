@@ -462,8 +462,9 @@ internal static class Program
             Equal(true, CommandCatalog.PointerCommands.All(x => x.CanAssignToPointer && x.IsImplemented));
             Equal(true, CommandCatalog.ToolbarCommands.All(x => x.CanShowInToolbar && x.IsImplemented));
             Equal(true, CommandCatalog.All.All(x => CommandCatalog.Find(x.CommandId) == x));
-            Equal(11, CommandCatalog.All.Count);
+            Equal(12, CommandCatalog.All.Count);
             Equal(true, CommandCatalog.Find("GoToPage") is { IsImplemented: true, CanAssignToKeyboard: true, CanAssignToPointer: true, CanShowInToolbar: true });
+            Equal(true, CommandCatalog.Find("ShowThumbnails") is { IsImplemented: true, CanAssignToKeyboard: true, CanAssignToPointer: true, CanShowInToolbar: true });
         });
 
         Run("キー設定の既定割り当ては共通コマンドカタログから生成", () =>
@@ -475,11 +476,11 @@ internal static class Program
                     defaults.Single(x => x.CommandId == command.CommandId).Gestures);
         });
 
-        Run("ツールバーは実装済み10コマンドを候補として保持できる", () =>
+        Run("ツールバーは実装済み12コマンドを候補として保持できる", () =>
         {
             var settings = new ToolbarSettings();
             settings.Normalize();
-            Equal(11, settings.Buttons.Count);
+            Equal(12, settings.Buttons.Count);
             Equal(true, settings.Buttons.All(x => CommandCatalog.Find(x.CommandId)?.CanShowInToolbar == true));
             Equal(true, settings.Buttons.Where(x => x.CommandId is "FirstPage" or "LastPage" or "FitHeight" or "OriginalSize")
                 .All(x => !x.IsVisible));
@@ -606,6 +607,38 @@ internal static class Program
             Equal(-1, Normalize(0, 0, true, false));
             Equal(0, Normalize(3, -10, false, false));
             Equal(2, Normalize(3, 99, false, false));
+        });
+
+        Run("サムネイルは縦横比を維持して指定枠へ縮小", () =>
+        {
+            var source = BitmapSource.Create(
+                400, 200, 96, 96, PixelFormats.Bgra32, null,
+                new byte[400 * 200 * 4], 400 * 4);
+            BitmapSource thumbnail = ThumbnailImageProcessor.CreateThumbnail(source, 100, 100);
+            Equal(100, thumbnail.PixelWidth);
+            Equal(50, thumbnail.PixelHeight);
+            Equal(true, thumbnail.IsFrozen);
+        });
+
+        Run("サムネイルは小さい画像を拡大しない", () =>
+        {
+            var source = BitmapSource.Create(
+                20, 10, 96, 96, PixelFormats.Bgra32, null,
+                new byte[20 * 10 * 4], 20 * 4);
+            BitmapSource thumbnail = ThumbnailImageProcessor.CreateThumbnail(source, 100, 100);
+            Equal(20, thumbnail.PixelWidth);
+            Equal(10, thumbnail.PixelHeight);
+        });
+
+        Run("サムネイルの不正な表示枠を拒否", () =>
+        {
+            var source = BitmapSource.Create(
+                2, 2, 96, 96, PixelFormats.Bgra32, null,
+                new byte[16], 8);
+            bool rejected = false;
+            try { ThumbnailImageProcessor.CreateThumbnail(source, 0, 100); }
+            catch (ArgumentOutOfRangeException) { rejected = true; }
+            Equal(true, rejected);
         });
 
         Run("LRUは最近使われていない画像から解放", () =>
