@@ -1009,8 +1009,10 @@ internal static class Program
         Directory.CreateDirectory(tempDirectory);
         string supportedFile = Path.Combine(tempDirectory, "supported.tst");
         string unsupportedFile = Path.Combine(tempDirectory, "unsupported.jpg");
+        string slowFile = Path.Combine(tempDirectory, "slow.tst");
         await File.WriteAllTextAsync(supportedFile, "test");
         await File.WriteAllTextAsync(unsupportedFile, "test");
+        await File.WriteAllTextAsync(slowFile, "test");
 
         var plugin = new SusiePluginEntry
         {
@@ -1027,7 +1029,7 @@ internal static class Program
                     ? bridgePath
                     : throw new NotSupportedException("この結合テストではx64のみ使用します。"),
                 startupTimeout: TimeSpan.FromSeconds(10),
-                requestTimeout: TimeSpan.FromSeconds(10));
+                requestTimeout: TimeSpan.FromMilliseconds(500));
 
             await manager.StartPluginAsync(plugin);
             Equal(1, manager.ActivePluginPaths.Count);
@@ -1052,6 +1054,30 @@ internal static class Program
             Equal(40, payload.InfoBlock.Length);
             Equal(16, payload.Bits.Length);
             Equal("01020304050600000708090A0B0C0000", Convert.ToHexString(payload.Bits));
+
+            using (var cancellation = new CancellationTokenSource(TimeSpan.FromMilliseconds(150)))
+            {
+                bool canceled = false;
+                try
+                {
+                    await manager.GetPicturePayloadAsync(plugin, slowFile, cancellationToken: cancellation.Token);
+                }
+                catch (OperationCanceledException) { canceled = true; }
+                Equal(true, canceled);
+                Equal(0, manager.ActivePluginPaths.Count);
+            }
+
+            await manager.StartPluginAsync(plugin);
+            bool timedOut = false;
+            try { await manager.GetPicturePayloadAsync(plugin, slowFile); }
+            catch (OperationCanceledException) { timedOut = true; }
+            Equal(true, timedOut);
+            Equal(0, manager.ActivePluginPaths.Count);
+            Equal(true, plugin.IsEnabled);
+
+            await manager.StartPluginAsync(plugin);
+            SusiePicturePayload recovered = await manager.GetPicturePayloadAsync(plugin, supportedFile);
+            Equal("01020304050600000708090A0B0C0000", Convert.ToHexString(recovered.Bits));
 
             await manager.StopPluginAsync(plugin);
             Equal(0, manager.ActivePluginPaths.Count);
