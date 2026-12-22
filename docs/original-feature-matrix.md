@@ -99,4 +99,4 @@ Next現行値との差：
 
 ## 7. 2026-12-22 実装整合性監査の補足
 
-Susieの実装状態は段階を分けて扱う。x86/x64ブリッジ、名前付きパイプ、IF API（GetPluginInfo/IsSupported/GetPictureInfo/GetPicture）、GetPictureのDIBペイロード転送はCI用ネイティブDLLで確認済み。一方、SusieBridgeProcessManagerのx86/x64実要求結合テストはCI成功（run 50981812826）。MainWindow/ImageCacheServiceへのローダー統合と実プラグイン互換性は未完了。ブリッジ部品の実装を、アプリから利用可能なSusieローダー完成と混同しない。
+Susieの実装状態は段階を分けて扱う。x86/x64ブリッジ、名前付きパイプ、IF API（GetPluginInfo/IsSupported/GetPictureInfo/GetPicture）、GetPictureのDIBペイロード転送はCI用ネイティブDLLで確認済み。一方、SusieBridgeProcessManagerのx86/x64実要求結合テストはCI成功（run 50982255279）。MainWindow/ImageCacheServiceへのローダー統合と実プラグイン互換性は未完了。ブリッジ部品の実装を、アプリから利用可能なSusieローダー完成と混同しない。
