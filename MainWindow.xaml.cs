@@ -1459,7 +1459,21 @@ namespace MangaMeeyaNext
 
             ShutdownTimingDiagnostics.RecordElapsed("終了処理合計", shutdownTimer);
             _closingAfterCleanup = true;
-            Close();
+
+            // Closingイベントの実行中にCloseを再入させないよう、イベント処理が完全に戻った後に閉じる。
+            ShutdownTimingDiagnostics.Record("Close呼び出し予約");
+            Dispatcher.BeginInvoke(
+                new Action(() =>
+                {
+                    ShutdownTimingDiagnostics.Record("Close呼び出し実行");
+                    Close();
+                }),
+                System.Windows.Threading.DispatcherPriority.Normal);
+        }
+
+        private void Window_Closed(object? sender, EventArgs e)
+        {
+            ShutdownTimingDiagnostics.Record("ウィンドウClosedイベント");
         }
 
         private sealed class NaturalFileNameComparer : IComparer<string>
