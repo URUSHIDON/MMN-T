@@ -1127,4 +1127,5 @@ GitHub ActionsのWindowsランナーで.NET 10 Windows Desktopターゲットを
 - ウィンドウハンドルと追加データポインターはNULLを渡す。Susie APIの戻り値0は非対応、0以外は対応として扱う。非対応は正常応答（Success=true, FileSupported=false）であり、API呼び出しエラーと区別する。
 - IsSupported / IsSupportedWの両方がない場合、対象ファイルが存在しない場合、画像IF以外の場合はエラー応答とする。
 - CIではネイティブテストDLLのIsSupportedWを実際に呼び、.tstを対応、.jpgを非対応と判定する。
+- クライアントが名前付きパイプを閉じた際のEOFはBridgeワーカーの正常終了として扱い、切断後に次の制御フレームを待ち続けて異常終了しない。
 - 現段階でGetPictureInfo/GetPicture、メモリ入力、画像データIPC転送、メインアプリの画像ローダー統合は未実装。

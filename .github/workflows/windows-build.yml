@@ -81,21 +81,6 @@ jobs:
           Set-Content -Path $supportedFile -Value "test" -NoNewline
           Set-Content -Path $unsupportedFile -Value "test" -NoNewline
 
-          function Test-SusieSupport([string]$file, [string]$expected) {
-            $pipe = "MangaMeeyaNext-$([guid]::NewGuid().ToString('N'))"
-            $server = Start-Process -FilePath $bridge -ArgumentList @("--worker-server", $pipe) -PassThru -NoNewWindow
-            try {
-              & $bridge --pipe-is-supported-client $pipe $plugin $file
-              if ($LASTEXITCODE -ne 0) { throw "Susie IsSupported の呼び出しに失敗しました" }
-              if ($LASTEXITCODE -eq 0 -and $expected -eq "True") {
-                # 出力値は下の専用プロセス呼び出しで検証する
-              }
-            }
-            finally {
-              if (-not $server.HasExited) { Stop-Process -Id $server.Id -Force }
-            }
-          }
-
           $pipe = "MangaMeeyaNext-$([guid]::NewGuid().ToString('N'))"
           $server = Start-Process -FilePath $bridge -ArgumentList @("--worker-server", $pipe) -PassThru -NoNewWindow
           try {
@@ -105,7 +90,7 @@ jobs:
             }
           }
           finally {
-            if (-not $server.HasExited) { Stop-Process -Id $server.Id -Force }
+            if (-not $server.WaitForExit(1000)) { Stop-Process -Id $server.Id -Force -ErrorAction SilentlyContinue }
           }
 
           $pipe = "MangaMeeyaNext-$([guid]::NewGuid().ToString('N'))"
@@ -117,7 +102,7 @@ jobs:
             }
           }
           finally {
-            if (-not $server.HasExited) { Stop-Process -Id $server.Id -Force }
+            if (-not $server.WaitForExit(1000)) { Stop-Process -Id $server.Id -Force -ErrorAction SilentlyContinue }
           }
 
       - name: Susie GetPluginInfo DLLロード・ABIテスト
@@ -132,5 +117,5 @@ jobs:
             if ($LASTEXITCODE -ne 0) { throw "Susie GetPluginInfo の呼び出しに失敗しました" }
           }
           finally {
-            if (-not $server.HasExited) { Stop-Process -Id $server.Id -Force }
+            if (-not $server.WaitForExit(1000)) { Stop-Process -Id $server.Id -Force -ErrorAction SilentlyContinue }
           }

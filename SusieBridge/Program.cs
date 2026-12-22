@@ -62,9 +62,12 @@ internal static class Program
         {
             SusieBridgeRequest request;
             try { request = await SusieBridgeProtocol.ReadRequestAsync(pipe); }
-            catch (InvalidDataException)
+            catch (InvalidDataException ex)
             {
-                if (!pipe.IsConnected) return 0;
+                // クライアントが接続を閉じた際のEOFは正常終了として扱う。
+                // IsConnectedは切断直後にtrueのままの場合があるため、InnerExceptionも確認する。
+                if (!pipe.IsConnected || ex.InnerException is EndOfStreamException)
+                    return 0;
                 throw;
             }
 
