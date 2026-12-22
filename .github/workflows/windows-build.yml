@@ -27,3 +27,33 @@ jobs:
 
       - name: 表示単位ロジックの自動テスト
         run: dotnet run --project MangaMeeyaNext.Tests/MangaMeeyaNext.Tests.csproj --configuration Release
+
+      - name: x86/x64ブリッジを自己完結発行
+        run: |
+          dotnet publish SusieBridge/SusieBridge.csproj --configuration Release --runtime win-x86 --self-contained true --output artifacts/bridge-x86
+          dotnet publish SusieBridge/SusieBridge.csproj --configuration Release --runtime win-x64 --self-contained true --output artifacts/bridge-x64
+
+      - name: x86/x64プロセス起動・名前付きパイプ相互接続テスト
+        shell: pwsh
+        run: |
+          $bridge32 = (Resolve-Path "artifacts/bridge-x86/SusieBridge.exe").Path
+          $bridge64 = (Resolve-Path "artifacts/bridge-x64/SusieBridge.exe").Path
+          if ((& $bridge32 --probe) -ne "x86") { throw "x86ブリッジのプロセスbit数が不正です" }
+          if ((& $bridge64 --probe) -ne "x64") { throw "x64ブリッジのプロセスbit数が不正です" }
+
+          function Test-CrossBitnessPipe([string]$server, [string]$client, [string]$label) {
+            $pipe = "MangaMeeyaNext-$([guid]::NewGuid().ToString('N'))"
+            $serverProcess = Start-Process -FilePath $server -ArgumentList @("--pipe-server", $pipe) -PassThru -NoNewWindow
+            try {
+              & $client --pipe-client $pipe
+              if ($LASTEXITCODE -ne 0) { throw "$label のクライアントが失敗しました" }
+              if (-not $serverProcess.WaitForExit(10000)) { throw "$label のサーバーがタイムアウトしました" }
+              if ($serverProcess.ExitCode -ne 0) { throw "$label のサーバーが失敗しました: $($serverProcess.ExitCode)" }
+            }
+            finally {
+              if (-not $serverProcess.HasExited) { Stop-Process -Id $serverProcess.Id -Force }
+            }
+          }
+
+          Test-CrossBitnessPipe $bridge32 $bridge64 "x86サーバー/x64クライアント"
+          Test-CrossBitnessPipe $bridge64 $bridge32 "x64サーバー/x86クライアント"

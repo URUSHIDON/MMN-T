@@ -525,6 +525,35 @@ Nextは64bitプロセスを基本とするため、次の分離構成を採用�
 
 この構成は設計方針であり、ブリッジ実装・名前付きパイプの接続・SPI関数呼び出し・実際のプラグイン互換性は未実装・未検証。
 
+### Susie ABIの具体的な呼び出し要件と注意点（調査整理）
+
+公開されているTORO's Data Library「Susie 32bit / 64bit Plug-in仕様」（2026-02-11版）に基づく実装上の注意点。
+
+- 基本APIは `__stdcall` のC ABIで公開関数名を取得する。プラグインDLLは対応するブリッジプロセス内でのみ `LoadLibrary` / `GetProcAddress` を使用する。
+- IFの基本シーケンスは `GetPluginInfo(0)` で `00IN` を確認 → `IsSupported` → 必要に応じて `GetPictureInfo` → `GetPicture`。`GetPictureInfo` は実装されないプラグインもあるため任意扱いとし、返却値より `GetPicture` のBITMAPを最終的な画像情報として扱う。
+- AXの基本シーケンスは `GetPluginInfo(0)` で `00AM` を確認 → `IsSupported` → `GetArchiveInfo` → 各エントリの `GetFile`。`GetFileInfo` は無APIのプラグインがあるため任意扱いとする。`GetArchiveInfo` と後続APIはANSI/Unicodeの組を混在させない。
+- `GetPicture` / `GetFile` が返す `HLOCAL` はプラグイン側が `LocalAlloc` で確保する。受け取り側はブリッジ内で `LocalLock` して内容をコピーし、`LocalUnlock` / `LocalFree` で解放する。ハンドル・ポインターはプロセス外へ渡さず、コピー済みのサイズ・BITMAP情報・ピクセルデータだけをIPCへ渡す。
+- `IsSupported` の第2引数は原則として先頭2KiBのバッファを渡す。旧来のファイルハンドル渡しは現行Windowsで誤動作する可能性があるため使用しない。ファイルが2KiB未満でも2KiB分をゼロ埋めしたバッファを用意する。
+- Unicode版API（末尾 `W`）は任意実装。ANSI APIしかないプラグインではパス文字コードの制約が残るため、元のUnicodeパスをANSIへ無理に変換して破壊しない。メモリ入力・一時ファイル等の互換策は実プラグインで検証して決める。
+- `SUSIE_PROGRESS` は `__stdcall` コールバック。NULLを許容しないプラグインがあるため、キャンセル未対応の段階でもダミーコールバックを渡す方針とする。
+- API呼び出しのスレッド安全性はプラグインごとに異なる。一連の `IsSupported` から展開APIまでを同じブリッジ内スレッドで実行し、初期実装はプラグイン単位で直列化する。
+- 32bit/64bitで `LONG_PTR`・`HLOCAL` 等の幅と構造体レイアウトが異なる。`.spi` 用と `.sph` 用でABI宣言・構造体を分け、ポインター幅依存構造体を共通の固定レイアウトとして扱わない。
+
+参照：
+- TORO's Data Library「Susie 32bit / 64bit Plug-in仕様」https://toroidj.github.io/dlsphapi.html
+- Microsoft Learn「32 ビット アプリケーションの実行」https://learn.microsoft.com/ja-jp/windows/desktop/WinProg64/running-32-bit-applications
+- Microsoft Learn「Interprocess Communication Between 32-bit and 64-bit Applications」https://learn.microsoft.com/en-us/windows/win32/winprog64/interprocess-communication
+
+### x86/x64別プロセス方式の実現性検証
+
+Windows x64はWOW64によりx86アプリケーションを実行できる一方、x86プロセスにx64 DLL、x64プロセスにx86 DLLをロードすることはできない。従って、メインアプリ（x64）からx86ブリッジ（.spi用）とx64ブリッジ（.sph用）を起動する方式はOS仕様上実現可能である。ブリッジは外部プロセスなので、SPI DLLのアクセス違反・プロセス終了をメインアプリのプロセス境界で隔離できる。ただし、ハングの隔離には呼び出しタイムアウト後のブリッジ終了・再起動制御が別途必要。
+
+まずはSPI DLLをロードしないスモークテストで、次をCI上で確認する。
+- x86 / x64の自己完結ブリッジ実行ファイルをそれぞれ生成し、実プロセスのポインター幅が4 / 8 byteであることを確認する。
+- x86サーバーとx64クライアント、x64サーバーとx86クライアントの両方向で名前付きパイプのPing要求/応答を確認する。
+- この検証はプロセス起動とIPCの実現性のみを示す。SPIのABI呼び出し、画像転送、実プラグイン互換性、クラッシュ/ハング隔離の完成を意味しない。
+- ブリッジの配布形態（自己完結ランタイムの同梱方法・サイズ）、画像データ転送方式（パイプチャンク/共有メモリ）、ANSI専用プラグインへのUnicodeパス対応は、検証結果と実プラグイン調査後に確定する。
+
 ### 初期プラグイン管理基盤
 
 - `PluginCatalogService` がプラグインファイルを検出し、拡張子から対象アーキテクチャを分類する。
