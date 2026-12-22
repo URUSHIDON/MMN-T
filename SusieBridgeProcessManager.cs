@@ -183,11 +183,13 @@ public sealed class SusieBridgeProcessManager : IAsyncDisposable
                 process = null;
                 try
                 {
-                    await SendCoreAsync(worker, new SusieBridgeRequest
+                    SusieBridgeResponse pingResponse = await SendCoreAsync(worker, new SusieBridgeRequest
                     {
                         Operation = SusieBridgeOperations.Ping,
                         PluginPath = ""
                     }, _startupTimeout, cancellationToken).ConfigureAwait(false);
+                    if (!pingResponse.Success)
+                        throw new InvalidOperationException($"Susieブリッジの起動確認に失敗しました: {pingResponse.ErrorCode}: {pingResponse.ErrorMessage}");
                     _workers[key] = worker;
                     _failurePolicy.RecordSuccess(key);
                 }
@@ -235,19 +237,22 @@ public sealed class SusieBridgeProcessManager : IAsyncDisposable
         if (!_workers.TryGetValue(key, out Worker? worker))
             throw new InvalidOperationException("このプラグインのブリッジは起動していません。");
 
+        var request = new SusieBridgeRequest
+        {
+            RequestId = Guid.NewGuid().ToString("N"),
+            Operation = operation,
+            PluginPath = key,
+            FilePath = filePath,
+            InputOffset = inputOffset,
+            InputLength = inputLength,
+            InputIsMemory = inputIsMemory
+        };
+        // ローカル引数の検証はパイプ取得前に行い、不正要求で健全なBridgeを破棄しない。
+        SusieBridgeProtocol.ValidateRequest(request);
+
         await worker.RequestGate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            var request = new SusieBridgeRequest
-            {
-                RequestId = Guid.NewGuid().ToString("N"),
-                Operation = operation,
-                PluginPath = key,
-                FilePath = filePath,
-                InputOffset = inputOffset,
-                InputLength = inputLength,
-                InputIsMemory = inputIsMemory
-            };
             SusieBridgeResponse response = await SendCoreAsync(
                 worker, request, _requestTimeout, cancellationToken).ConfigureAwait(false);
             if (response.Success)
@@ -291,20 +296,22 @@ public sealed class SusieBridgeProcessManager : IAsyncDisposable
         if (!_workers.TryGetValue(key, out Worker? worker))
             throw new InvalidOperationException("このプラグインのブリッジは起動していません。");
 
+        var request = new SusieBridgeRequest
+        {
+            RequestId = Guid.NewGuid().ToString("N"),
+            Operation = SusieBridgeOperations.GetPicture,
+            PluginPath = key,
+            FilePath = Path.GetFullPath(filePath),
+            InputOffset = inputOffset
+        };
+        // 負のオフセット等のローカル入力エラーではBridgeを破棄しない。
+        SusieBridgeProtocol.ValidateRequest(request);
+
         await worker.RequestGate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             timeout.CancelAfter(_requestTimeout);
-            var request = new SusieBridgeRequest
-            {
-                RequestId = Guid.NewGuid().ToString("N"),
-                Operation = SusieBridgeOperations.GetPicture,
-                PluginPath = key,
-                FilePath = Path.GetFullPath(filePath),
-                InputOffset = inputOffset
-            };
-
             await SusieBridgeProtocol.WriteRequestAsync(worker.Pipe, request, timeout.Token)
                 .ConfigureAwait(false);
             SusieBridgeResponse response = await SusieBridgeProtocol.ReadResponseAsync(worker.Pipe, timeout.Token)

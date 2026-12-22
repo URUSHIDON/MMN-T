@@ -206,7 +206,7 @@ public static class SusieBridgeProtocol
         }
     }
 
-    private static void ValidateRequest(SusieBridgeRequest request)
+    internal static void ValidateRequest(SusieBridgeRequest request)
     {
         if (request.ProtocolVersion != CurrentVersion)
             throw new InvalidDataException($"未対応のプロトコルバージョンです: {request.ProtocolVersion}");

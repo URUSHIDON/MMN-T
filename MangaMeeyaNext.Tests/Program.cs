@@ -1058,6 +1058,18 @@ internal static class Program
             await manager.StartPluginAsync(secondPlugin);
             Equal(2, manager.ActivePluginPaths.Count);
 
+            bool invalidOperationRejected = false;
+            try { await manager.SendAsync(plugin, "invalid-operation", supportedFile); }
+            catch (InvalidDataException) { invalidOperationRejected = true; }
+            Equal(true, invalidOperationRejected);
+            Equal(2, manager.ActivePluginPaths.Count);
+
+            bool invalidOffsetRejected = false;
+            try { await manager.GetPicturePayloadAsync(plugin, supportedFile, inputOffset: -1); }
+            catch (InvalidDataException) { invalidOffsetRejected = true; }
+            Equal(true, invalidOffsetRejected);
+            Equal(2, manager.ActivePluginPaths.Count);
+
             SusieBridgeResponse supported = await manager.SendAsync(
                 plugin, SusieBridgeOperations.IsSupported, supportedFile);
             Equal(true, supported.Success);
