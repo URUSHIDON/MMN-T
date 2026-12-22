@@ -72,9 +72,12 @@ extern "C" __declspec(dllexport) int __stdcall GetPictureW(
     const wchar_t* extension = wcsrchr(fileName, L'.');
     if (extension == nullptr || _wcsicmp(extension, L".tst") != 0)
         return 2;
-    // ProcessManagerのキャンセル/タイムアウト試験用。呼び出し元はこのBridgeだけを破棄できること。
-    if (wcsstr(fileName, L"slow") != nullptr)
+    // ProcessManagerの直列化・キャンセル/タイムアウト試験用。
+    // 長時間処理中も同一プラグインへの別要求が混線せず、異常時はBridge単位で破棄できること。
+    if (wcsstr(fileName, L"very-slow") != nullptr)
         Sleep(3000);
+    else if (wcsstr(fileName, L"serialized") != nullptr)
+        Sleep(350);
 
     *infoHandle = nullptr;
     *bitsHandle = nullptr;

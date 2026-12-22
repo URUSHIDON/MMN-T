@@ -1021,11 +1021,13 @@ internal static class Program
         Directory.CreateDirectory(tempDirectory);
         string supportedFile = Path.Combine(tempDirectory, "supported.tst");
         string unsupportedFile = Path.Combine(tempDirectory, "unsupported.jpg");
-        string slowFile = Path.Combine(tempDirectory, "slow.tst");
+        string serializedFile = Path.Combine(tempDirectory, "serialized.tst");
+        string verySlowFile = Path.Combine(tempDirectory, "very-slow.tst");
         string secondPluginPath = Path.Combine(tempDirectory, "second-plugin" + Path.GetExtension(pluginPath));
         await File.WriteAllTextAsync(supportedFile, "test");
         await File.WriteAllTextAsync(unsupportedFile, "test");
-        await File.WriteAllTextAsync(slowFile, "test");
+        await File.WriteAllTextAsync(serializedFile, "test");
+        await File.WriteAllTextAsync(verySlowFile, "test");
         File.Copy(pluginPath, secondPluginPath);
 
         var plugin = new SusiePluginEntry
@@ -1050,7 +1052,7 @@ internal static class Program
                     ? bridgePath
                     : throw new NotSupportedException($"この試験では{architecture}のみ使用します。"),
                 startupTimeout: TimeSpan.FromSeconds(10),
-                requestTimeout: TimeSpan.FromMilliseconds(500));
+                requestTimeout: TimeSpan.FromMilliseconds(1200));
 
             await manager.StartPluginAsync(plugin);
             await manager.StartPluginAsync(secondPlugin);
@@ -1077,6 +1079,18 @@ internal static class Program
             Equal(16, payload.Bits.Length);
             Equal("01020304050600000708090A0B0C0000", Convert.ToHexString(payload.Bits));
 
+            // GetPictureのバイナリ転送中に同一プラグインへ別要求を出しても、要求単位で直列化される。
+            Task<SusiePicturePayload> serializedPictureTask =
+                manager.GetPicturePayloadAsync(plugin, serializedFile);
+            await Task.Delay(50);
+            Task<SusieBridgeResponse> serializedSupportedTask =
+                manager.SendAsync(plugin, SusieBridgeOperations.IsSupported, supportedFile);
+            SusiePicturePayload serializedPicture = await serializedPictureTask;
+            SusieBridgeResponse serializedSupported = await serializedSupportedTask;
+            Equal(16, serializedPicture.Bits.Length);
+            Equal(true, serializedSupported.Success);
+            Equal(true, serializedSupported.FileSupported);
+
             // 一方を停止しても、別プラグインのBridgeは継続利用できる。
             await manager.StopPluginAsync(plugin);
             Equal(1, manager.ActivePluginPaths.Count);
@@ -1093,7 +1107,7 @@ internal static class Program
                 bool canceled = false;
                 try
                 {
-                    await manager.GetPicturePayloadAsync(plugin, slowFile, cancellationToken: cancellation.Token);
+                    await manager.GetPicturePayloadAsync(plugin, verySlowFile, cancellationToken: cancellation.Token);
                 }
                 catch (OperationCanceledException) { canceled = true; }
                 Equal(true, canceled);
@@ -1102,7 +1116,7 @@ internal static class Program
 
             await manager.StartPluginAsync(plugin);
             bool timedOut = false;
-            try { await manager.GetPicturePayloadAsync(plugin, slowFile); }
+            try { await manager.GetPicturePayloadAsync(plugin, verySlowFile); }
             catch (OperationCanceledException) { timedOut = true; }
             Equal(true, timedOut);
             Equal(0, manager.ActivePluginPaths.Count);
