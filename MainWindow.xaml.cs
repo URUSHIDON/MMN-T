@@ -876,14 +876,19 @@ namespace MangaMeeyaNext
             {
                 var l = LeftPageImage.Source as BitmapSource;
                 var r = RightPageImage.Source as BitmapSource;
-                double w = (l?.Width ?? 0) + (r?.Width ?? 0);
-                double h = Math.Max(l?.Height ?? 0, r?.Height ?? 0);
+                // 片側が未読込（エラーまたは最終ページの空白）の場合も、反対側と同じ幅の枠として見開き全体を計算する。
+                double referenceWidth = l?.Width ?? r?.Width ?? 0;
+                double referenceHeight = Math.Max(l?.Height ?? 0, r?.Height ?? 0);
+                double leftWidth = l?.Width ?? referenceWidth;
+                double rightWidth = r?.Width ?? referenceWidth;
+                double w = leftWidth + rightWidth;
+                double h = Math.Max(l?.Height ?? referenceHeight, r?.Height ?? referenceHeight);
                 if (w <= 0 || h <= 0) return;
                 double sx = vw / w, sy = vh / h;
                 double z = _zoomMode switch { ZoomMode.FitWindow => Math.Min(sx, sy), ZoomMode.FitWidth => sx, ZoomMode.FitHeight => sy, ZoomMode.OriginalSize => 1, ZoomMode.Custom => _customZoom, _ => 1 };
-                // 片側が空白の最終見開きでも左右のページ枠を維持し、見開き全体を中央配置する。
-                double pageWidth = (l?.Width ?? r!.Width) * z;
-                double pageHeight = (l?.Height ?? r!.Height) * z;
+                // 左右どちらかが空白でも、残ったページを見開き時と同じページ幅で配置する。
+                double pageWidth = referenceWidth * z;
+                double pageHeight = referenceHeight * z;
                 LeftPageImage.Width = pageWidth;
                 RightPageImage.Width = pageWidth;
                 LeftPageImage.Height = l != null ? l.Height*z : pageHeight;
