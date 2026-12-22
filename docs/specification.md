@@ -538,7 +538,7 @@ Nextは64bitプロセスを基本とするため、次の分離構成を採用�
 - AXの基本シーケンスは `GetPluginInfo(0)` で `00AM` を確認 → `IsSupported` → `GetArchiveInfo` → 各エントリの `GetFile`。`GetFileInfo` は無APIのプラグインがあるため任意扱いとする。`GetArchiveInfo` と後続APIはANSI/Unicodeの組を混在させない。
 - `GetPicture` / `GetFile` が返す `HLOCAL` はプラグイン側が `LocalAlloc` で確保する。受け取り側はブリッジ内で `LocalLock` して内容をコピーし、`LocalUnlock` / `LocalFree` で解放する。ハンドル・ポインターはプロセス外へ渡さず、コピー済みのサイズ・BITMAP情報・ピクセルデータだけをIPCへ渡す。
 - `IsSupported` の第2引数は原則として先頭2KiBのバッファを渡す。旧来のファイルハンドル渡しは現行Windowsで誤動作する可能性があるため使用しない。ファイルが2KiB未満でも2KiB分をゼロ埋めしたバッファを用意する。
-- Unicode版API（末尾 `W`）は任意実装。ANSI APIしかないプラグインではパス文字コードの制約が残るため、元のUnicodeパスをANSIへ無理に変換して破壊しない。メモリ入力・一時ファイル等の互換策は実プラグインで検証して決める。
+- Unicode版API（末尾 `W`）は任意実装。ANSI APIしかないプラグインではディスクパスの文字コード制約が残るため、元のUnicodeパスをANSIへ無理に変換して破壊しない。メモリ入力（flag=1）は対応済みだが、ANSI専用実プラグインでの互換性は実機検証を継続する。
 - `SUSIE_PROGRESS` は `__stdcall` コールバック。NULLを許容しないプラグインがあるため、キャンセル未対応の段階でもダミーコールバックを渡す方針とする。
 - API呼び出しのスレッド安全性はプラグインごとに異なる。一連の `IsSupported` から展開APIまでを同じブリッジ内スレッドで実行し、初期実装はプラグイン単位で直列化する。
 - 32bit/64bitで `LONG_PTR`・`HLOCAL` 等の幅と構造体レイアウトが異なる。`.spi` 用と `.sph` 用でABI宣言・構造体を分け、ポインター幅依存構造体を共通の固定レイアウトとして扱わない。
@@ -1208,7 +1208,7 @@ GitHub ActionsのWindowsランナーで.NET 10 Windows Desktopターゲットを
 - GetPictureInfo/GetPicture要求でInputIsMemory=trueの場合、制御JSONにInputLengthを含め、その直後に生の画像データを続けて送信する。画像本体をBase64化して制御JSONへ埋め込まない。
 - 受信側は制御フレームを検証してからInputLength分だけを確保し、データを完全受信してから要求を処理する。途中切断は不正要求として拒否する。
 - メモリ入力はGetPictureInfo/GetPictureのみ許可し、ファイルパスなし、正のInputLength必須、InputOffsetは0または未指定とする。上限は512MiB。
-- この段階はBridge間の安全な転送路まで。SusieネイティブAPIへflag=1とメモリポインターを渡す処理、および書庫画像からの実利用は未実装。
+- この節はBridge間の安全な転送路を実装した初期段階の記録。SusieネイティブAPIへのflag=1渡しは後続の23.4.2で実装し、書庫画像への接続は21.8および23.8で実装した。
 - 自動テストではGetPicture/GetPictureInfoの往復、InputLength不一致・欠落・上限超過・途中切断を検証する。GitHub Actions run `51007490509`でReleaseビルド、x86/x64 Bridge配置、ネイティブIF結合テストを含む全工程成功、自動テスト70件成功・0件失敗。
 
 ### 23.4.2 SusieネイティブAPIのメモリ入力（flag=1）
@@ -1216,7 +1216,7 @@ GitHub ActionsのWindowsランナーで.NET 10 Windows Desktopターゲットを
 - GetPictureInfo/GetPictureの第1引数にBridge内アンマネージドバッファを渡し、第2引数に入力データ長、第3引数にflag=1を渡す。
 - メモリ入力ではファイルパスを渡さず、InputLengthと受信したバイト配列の長さ一致、0より大きいサイズ、512MiB上限、InputOffset=0を検証する。
 - 入力バッファはネイティブAPI呼び出しが戻るまで保持し、その後Bridge側で必ず解放する。プロセス間でポインター値を渡さない。
-- x86/x64ネイティブテストIF DLLは特定の7バイト入力を検証し、メモリ入力時のGetPictureInfoは320x240、GetPictureは既知の2x2 DIBを返す。GitHub Actions run `51009154124`でReleaseビルド、x86/x64 Bridge配置、ネイティブIF結合テストを含む全工程成功、自動テスト70件成功・0件失敗。書庫エントリからのメモリ入力ローダー結合も後続のE-97/F-16で確認する。
+- x86/x64ネイティブテストIF DLLは特定の7バイト入力を検証し、メモリ入力時のGetPictureInfoは320x240、GetPictureは既知の2x2 DIBを返す。GitHub Actions run `51009154124`でReleaseビルド、x86/x64 Bridge配置、ネイティブIF結合テストを含む全工程成功、自動テスト70件成功・0件失敗。書庫エントリからのメモリ入力ローダー結合はCI run `51010150808`でx86/x64双方の成功を確認した。
 
 ### 23.4 ペイロード上限の自動テスト（2026-12-22）
 - GitHub Actions run 50971318739で、512MiBを超える画像ペイロード長を制御応答として書き出す際に拒否する自動テストが成功。
@@ -1227,7 +1227,7 @@ GitHub ActionsのWindowsランナーで.NET 10 Windows Desktopターゲットを
 
 Susie GetPictureのBITMAPINFOと画素データは、SusieDibDecoderでWPF BitmapSourceへ変換する。初期対応形式は非圧縮BI_RGBの1/4/8/16/24/32bit、および16/32bit BI_BITFIELDS。1/4/8bitはRGBQUADパレットを解釈し、下から上の通常DIBは行順を反転してWPFの上から下の画素配列へ変換する。BITFIELDSはマスクを検証してBGRA32へ展開する。
 
-RLE/JPEG/PNG等の圧縮DIB、BI_ALPHABITFIELDS、未知のヘッダーや不正なマスクは初期段階では明示的に拒否する。画像寸法・画素数・必要バイト数を検証し、変換後のBitmapSourceはFreezeしてキャッシュから安全に共有する。SusieBridgeからのDIB取得と通常ディスク画像の既存ローダー経路への統合は実装済み。書庫画像へのSusieメモリ入力統合と実プラグイン互換性は後続工程。
+RLE/JPEG/PNG等の圧縮DIB、BI_ALPHABITFIELDS、未知のヘッダーや不正なマスクは初期段階では明示的に拒否する。画像寸法・画素数・必要バイト数を検証し、変換後のBitmapSourceはFreezeしてキャッシュから安全に共有する。SusieBridgeからのDIB取得、通常ディスク画像および書庫画像の既存ローダー経路への統合は実装済み。実プラグイン互換性は後続工程。
 
 
 ## Susie GetPictureペイロード受信クライアント
@@ -1237,7 +1237,7 @@ RLE/JPEG/PNG等の圧縮DIB、BI_ALPHABITFIELDS、未知のヘッダーや不正
 
 ## 23.5 DIBデコーダー実装状態の補足（2026-12-22）
 
-過去コミットで`SusieDibDecoder.cs`と対応テストが誤削除されたが、`93f70a1`で復元済み。復元後のCI run 50978688016でReleaseビルドと自動テスト成功を確認済み。SusieDibDecoderの対応形式は上記「Susie DIBからWPF画像への変換（初期対応）」に記載。メイン画像ローダー・キャッシュへの統合は未実装であり、別工程とする。
+過去コミットで`SusieDibDecoder.cs`と対応テストが誤削除されたが、`93f70a1`で復元済み。復元後のCI run 50978688016でReleaseビルドと自動テスト成功を確認済み。SusieDibDecoderの対応形式は上記「Susie DIBからWPF画像への変換（初期対応）」に記載。現在はSusieImageLoaderServiceから通常ディスク画像・書庫画像のキャッシュ経路へ統合済み。
 
 
 ## 23.6 SusieBridgeProcessManager結合テスト

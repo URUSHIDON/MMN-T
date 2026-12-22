@@ -213,7 +213,7 @@
 | E-54 | ペイロード上限 | 512MiB超の応答ペイロード長を与える | 大量メモリ確保や転送を行わず拒否 | CI確認済み（run 50971318739） |
 | E-55 | ペイロード途中切断 | 制御応答後に片方のデータブロックを途中で切断 | ReadPicturePayloadAsyncがInvalidDataExceptionを返す | 自動テスト追加・CI確認済み（run 50971003508） |
 | E-56 | ANSIフォールバック | GetPictureWなし・GetPictureのみのDLLで呼び出す | ANSI APIから画像を取得できる | 今後の追加テスト |
-| E-57 | GetPictureメモリ入力 | InputIsMemory=trueとInputLengthを指定してBridgeへ要求 | IPCの生データ転送は実装済み。Susie APIのflag=1呼び出しは未実装のため、現段階は明示的な未対応エラーとなる | IPC転送はE-94でCI確認待ち |
+| E-57 | GetPictureメモリ入力 | InputIsMemory=trueとInputLengthを指定し、GetPictureInfo/GetPictureを実行 | Bridge内で受信データをアンマネージドバッファへコピーし、Susie APIへflag=1とデータ長を渡す | CI成功（run 51009154124） |
 | E-58 | 実プラグイン互換性 | 複数の実在IFプラグインでDIB形式・画像を確認 | 対応形式のDIBを安全に取得できる。未対応形式はクラッシュせずエラーになる | 実機確認待ち |
 | E-59 | DIB画像表示統合（実機） | 実在Susie IFプラグインで画像を開き、BitmapSource変換と既存キャッシュ経由の表示を確認 | 画素形式・上下方向・パレット等を正しく扱い、ページ表示・先読みが正常動作する | Windows実機確認待ち |
 
@@ -313,7 +313,7 @@
 
 
 
-| F-16 | 書庫エントリからSusieメモリ入力までの結合 | ZIP内.tstエントリをカスタム拡張子フィルターで列挙し、Bridgeメモリ入力経由で画像をデコード | x86/x64で書庫エントリ→Susie GetPicture(flag=1)→DIB→Freeze済みBitmapSourceまで成功 | 自動テスト追加・CI実行待ち |
+| F-16 | 書庫エントリからSusieメモリ入力までの結合 | ZIP内.tstエントリをカスタム拡張子フィルターで列挙し、Bridgeメモリ入力経由で画像をデコード | x86/x64で書庫エントリ→Susie GetPicture(flag=1)→DIB→Freeze済みBitmapSourceまで成功 | CI成功（run 51010150808、70件成功/0件失敗） |
 
 | F-15 | Susieネイティブメモリ入力 | x86/x64テストIF DLLでGetPictureInfo/GetPictureのflag=1呼び出し、データ長、返却DIBを確認 | 両アーキテクチャでメモリ入力データが正しく渡り、DIBが返る。Releaseビルドと全自動テスト成功 | CI成功（run 51009154124、70件成功/0件失敗） |
 
@@ -337,7 +337,7 @@
 | E-91 | リロード後の置換プラグイン | E-89/E-90完了後にSusieOnlyで画像を開く | 新しいプラグイン一覧のBridgeで画像をデコードできる | CI成功（run 51001984759） |
 | E-92 | 読み込み中の終了・破棄競合 | Bridge起動済みローダーで画像読み込み中にDisposeAsyncを要求し、終了待機中に新しい読み込みも開始する | 進行中の読み込み完了後にBridge/パイプを解放し、待機中の新規要求は破棄後にObjectDisposedException等で拒否する。二重Disposeも安全 | CI成功（run 51005441074、x86/x64、68件成功/0件失敗） |
 | E-95 | GetPictureInfoメモリ入力 | x86/x64ネイティブIF DLLへ7バイトのメモリデータを渡す | flag=1、length=7で呼び出され、テストDLLが320x240を返す。Bridge内バッファはAPI復帰後に解放 | CI成功（run 51009154124） |
-| E-97 | 書庫内Susie拡張子のメモリ入力 | ZIP内の独自拡張子画像（.tst）をArchiveImageCollectionで列挙し、SusieImageLoaderServiceへメモリ入力する | プラグイン対応拡張子が書庫一覧に含まれ、GetPicture(flag=1)で2x2 DIBを取得し、Freeze済み画像になる | 自動テスト追加・CI実行待ち |
-| E-96 | GetPictureメモリ入力 | x86/x64ネイティブIF DLLへ7バイトのメモリデータを渡す | flag=1、length=7で呼び出され、既知の2x2 DIBが返り、通常のペイロード転送と同じ結果になる | 初回CIでGetPictureディスパッチ引数不足を検出、修正済み・再CI待ち |
+| E-97 | 書庫内Susie拡張子のメモリ入力 | ZIP内の独自拡張子画像（.tst）をArchiveImageCollectionで列挙し、SusieImageLoaderServiceへメモリ入力する | プラグイン対応拡張子が書庫一覧に含まれ、GetPicture(flag=1)で2x2 DIBを取得し、Freeze済み画像になる | CI成功（run 51010150808、x86/x64） |
+| E-96 | GetPictureメモリ入力 | x86/x64ネイティブIF DLLへ7バイトのメモリデータを渡す | flag=1、length=7で呼び出され、既知の2x2 DIBが返り、通常のペイロード転送と同じ結果になる | CI成功（run 51009154124） |
 | E-94 | Bridgeメモリ入力ペイロード転送 | GetPicture/GetPictureInfo要求にInputIsMemoryと生データを付けて送受信し、長さ不一致・上限超過・途中切断も試す | JSON制御フレーム直後の生データをInputLength分だけ受信し、欠落・不正・512MiB超過は割り当て/利用前に拒否する | CI成功（run 51007490509、70件成功/0件失敗） |
 | E-93 | Bridge再起動を挟む連続タイムアウト | 同一プラグインでGetPictureを3回タイムアウトさせ、その都度Bridgeを再起動する | 起動Pingでは障害履歴が消えず、3回目で当該プラグインだけがセッション内無効化され、別プラグインは継続動作する | CI成功（run 51006090273、x86/x64、68件成功/0件失敗） |
