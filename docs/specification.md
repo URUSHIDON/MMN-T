@@ -525,7 +525,7 @@ Nextは64bitプロセスを基本とするため、次の分離構成を採用�
 - SusieBridgeProcessManagerのStartPluginAsync/SendAsync/GetPicturePayloadAsyncを通したx86/x64実プロセス結合テストをCIで確認済み。起動Ping、IsSupportedのtrue/false、GetPictureInfo、GetPictureペイロード受信、同一プラグインへの並行要求の直列化、ローカル不正要求時のBridge維持、複数プラグインの分離、呼び出し元キャンセル、要求タイムアウト、ブリッジ破棄後の再起動・再取得、成功復旧時のLastError解除、正常停止を検証する。x86/x64ブリッジ単体のAPI/ABI試験は別のCI工程で継続する。
 - ProcessManagerの結合試験はテスト用x64 IF DLLによるもので、実在プラグインとの互換性やMainWindow/ImageCacheServiceへの統合を意味しない。
 
-ブリッジ層とSusieBridgeProcessManagerのx86/x64結合テストは実装済み。キャンセル・タイムアウト時の破棄と再起動も検証対象に含む。ネイティブクラッシュ隔離、実プラグイン互換性、メインアプリからの実行経路は未確認。
+ブリッジ層とSusieBridgeProcessManagerのx86/x64結合テストは実装・CI確認済み。キャンセル・タイムアウト時の破棄と再起動も確認済み。ネイティブクラッシュ隔離、実プラグイン互換性、メインアプリからの実行経路は未確認。
 
 ### Susie ABIの具体的な呼び出し要件と注意点（調査整理）
 
@@ -838,7 +838,7 @@ ZIPにはルート直下と`MangaMeeya v7.4b/`配下に同名ファイル群が�
 | ジェスチャー開始ボタン設定 | 実装済・直近コミット反映。直近テストで確認対象 |
 | 画像キャッシュ・先読み基盤 | 実装済・CI自動テスト成功。Windows実機で応答性・メモリ挙動の確認待ち |
 | ZIP/RAR書庫読み込み・MainWindow統合 | 実装済・ZIP自動テストあり。RAR実サンプル検証・Windows実機確認待ち |
-| Susieプラグイン管理 | 検出・管理UI・設定保存に加え、x86/x64ブリッジ、名前付きパイプ、IF API呼び出し、GetPicture DIB転送まで実装済。SusieBridgeProcessManagerとMainWindow/ImageCacheServiceの結合、実プラグイン互換性は未完了 |
+| Susieプラグイン管理 | 検出・管理UI・設定保存に加え、x86/x64ブリッジ、名前付きパイプ、IF API呼び出し、GetPicture DIB転送まで実装済。MainWindowからSusieBridgeProcessManagerを利用する画像ローダー/ImageCacheService統合、実プラグイン互換性は未完了 |
 | ブックリスト・本棚・目次 | 原版調査・Next採否検討中 |
 | サムネイル機能の拡張 | 原版調査・Next採否検討中 |
 | Avisynth相当の画像フィルタ | 方針検討中 |
