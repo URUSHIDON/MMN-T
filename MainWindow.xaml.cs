@@ -1397,6 +1397,10 @@ namespace MangaMeeyaNext
             if (_closeCleanupStarted) return;
             _closeCleanupStarted = true;
 
+            var shutdownTimer = System.Diagnostics.Stopwatch.StartNew();
+            var shutdownStage = System.Diagnostics.Stopwatch.StartNew();
+            ShutdownTimingDiagnostics.Record("終了処理開始");
+
             _settings.MenuBarVisible = MenuBarVisibilityMenuItem.IsChecked;
             _settings.ToolBarVisible = ToolBarVisibilityMenuItem.IsChecked;
             _settings.SpreadMode = _spreadMode;
@@ -1407,10 +1411,21 @@ namespace MangaMeeyaNext
             _prefetchCts = null;
             _imageCache.SetPinnedPaths(Array.Empty<string>());
             _imageCache.Dispose();
+            ShutdownTimingDiagnostics.RecordElapsed("画像キャッシュ停止", shutdownStage);
 
+            shutdownStage.Restart();
             try
             {
                 await _susieLoader.DisposeAsync();
+            }
+            finally
+            {
+                ShutdownTimingDiagnostics.RecordElapsed("Susieローダー破棄", shutdownStage);
+            }
+
+            try
+            {
+                await Task.CompletedTask;
             }
             catch (Exception ex)
             {
@@ -1421,11 +1436,16 @@ namespace MangaMeeyaNext
                     MessageBoxImage.Warning);
             }
 
+            shutdownStage.Restart();
             try
             {
                 _settings.Save();
                 _keyConfig.Save();
                 _gestureSettings.Save();
+            }
+            finally
+            {
+                ShutdownTimingDiagnostics.RecordElapsed("設定保存", shutdownStage);
             }
             catch (Exception ex)
             {
@@ -1436,6 +1456,7 @@ namespace MangaMeeyaNext
                     MessageBoxImage.Warning);
             }
 
+            ShutdownTimingDiagnostics.RecordElapsed("終了処理合計", shutdownTimer);
             _closingAfterCleanup = true;
             Close();
         }
