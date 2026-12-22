@@ -174,7 +174,11 @@ namespace MangaMeeyaNext
 
         private void SetSusieLoaderMode(SusieLoaderMode mode)
         {
-            if (_settings.SusieLoaderMode == mode) return;
+            if (_settings.SusieLoaderMode == mode)
+            {
+                UpdateSusieLoaderModeMenuItems();
+                return;
+            }
 
             SusieLoaderMode previousMode = _settings.SusieLoaderMode;
             _settings.SusieLoaderMode = mode;
@@ -195,7 +199,7 @@ namespace MangaMeeyaNext
                 UpdateSusieLoaderModeMenuItems();
                 MessageBox.Show(
                     this,
-                    $"Susie読み込み方式を保存できませんでした。\\n\\n{ex.Message}",
+                    $"Susie読み込み方式を保存できませんでした。\n\n{ex.Message}",
                     "設定保存エラー",
                     MessageBoxButton.OK,
                     MessageBoxImage.Warning);
