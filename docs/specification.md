@@ -522,7 +522,7 @@ Nextは64bitプロセスを基本とするため、次の分離構成を採用�
 - 制御フレームの要求/応答、x86/x64ブリッジの発行、名前付きパイプ接続、プラグインDLLのロード、GetPluginInfo、IsSupported、GetPictureInfo、GetPictureのIF API呼び出し、GetPictureのDIBペイロード転送まで実装済み。
 - 画像データ本体はJSON/Base64へ埋め込まず、制御応答の直後にBITMAPINFOブロックと画素データをバイナリ転送する。合計512MiB上限を設ける。
 - CIではx86/x64ブリッジのプロセス起動・名前付きパイプ相互接続、x86/x64のネイティブIFテストDLLを用いたGetPictureInfo/GetPicture、メモリ所有権とペイロード転送を検証する。
-- SusieBridgeProcessManagerのStartPluginAsync/SendAsync/GetPicturePayloadAsyncを通したx86/x64実プロセス結合テストをCIへ追加。起動Ping、IsSupportedのtrue/false、GetPictureInfo、GetPictureペイロード受信、同一プラグインへの並行要求の直列化、複数プラグインの分離、呼び出し元キャンセル、要求タイムアウト、ブリッジ破棄後の再起動・再取得、正常停止を検証する。x86/x64ブリッジ単体のAPI/ABI試験は別のCI工程で継続する。
+- SusieBridgeProcessManagerのStartPluginAsync/SendAsync/GetPicturePayloadAsyncを通したx86/x64実プロセス結合テストをCIへ追加。起動Ping、IsSupportedのtrue/false、GetPictureInfo、GetPictureペイロード受信、同一プラグインへの並行要求の直列化、複数プラグインの分離、呼び出し元キャンセル、要求タイムアウト、ブリッジ破棄後の再起動・再取得、成功復旧時のLastError解除、正常停止を検証する。x86/x64ブリッジ単体のAPI/ABI試験は別のCI工程で継続する。
 - ProcessManagerの結合試験はテスト用x64 IF DLLによるもので、実在プラグインとの互換性やMainWindow/ImageCacheServiceへの統合を意味しない。
 
 ブリッジ層とSusieBridgeProcessManagerのx86/x64結合テストは実装済み。キャンセル・タイムアウト時の破棄と再起動も検証対象に含む。ネイティブクラッシュ隔離、実プラグイン互換性、メインアプリからの実行経路は未確認。
@@ -563,7 +563,7 @@ Windows x64はWOW64によりx86アプリケーションを実行できる一方�
 - 名前付きパイプ名はアプリ起動インスタンスIDと正規化したプラグインパスのハッシュから生成し、同一アプリ内のプラグインごとに分離する。
 - 起動時にPingと要求ID一致を確認する。通常要求にも一意の要求IDを付け、プラグイン単位のSemaphoreで要求を直列化する。
 - 起動接続・要求応答にはタイムアウトを設ける。IPC切断・タイムアウト・不正応答等が起きた場合は該当ブリッジだけを終了する。
-- `SusieBridgeFailurePolicy` はプラグインごとに失敗を追跡し、既定で1分間に3回の起動/IPC失敗でそのプラグインを無効化する。成功時は連続失敗履歴を解除する。明示的な再有効化では履歴をリセットする。
+- `SusieBridgeFailurePolicy` はプラグインごとに失敗を追跡し、既定で1分間に3回の起動/IPC失敗でそのプラグインを無効化する。成功時は連続失敗履歴を解除し、SendAsync/GetPicturePayloadAsyncの成功時はプラグインのLastErrorもクリアする。明示的な再有効化では履歴をリセットする。
 - 現段階では自動再起動スケジューラ、前回起動時のクラッシュ記録の永続化、管理画面への状態連携は未実装。呼び出し元による再起動要求は失敗回数の上限で抑止する。
 - ブリッジの停止・障害処理・登録解除ではSPIファイルを削除・変更しない。
 - Bridge常駐サーバーはPingに加え、GetPluginInfo/IsSupported/GetPictureInfo/GetPictureを実行する。GetPictureはBITMAPINFOと画素データを制御応答に続けてバイナリ転送する。書庫AX API（GetArchiveInfo/GetFileInfo/GetFile）は未実装。
