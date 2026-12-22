@@ -56,13 +56,31 @@ public sealed class ImageCacheService : IDisposable
     /// 任意の画像ソースから読み込む。cacheKeyはソースの寿命中に一意かつ安定している必要がある。
     /// ストリームの生成処理は共有デコードタスク内で一度だけ実行する。
     /// </summary>
-    public async Task<BitmapSource> GetAsync(
+    public Task<BitmapSource> GetAsync(
         string cacheKey,
         Func<CancellationToken, Task<Stream>> openStreamAsync,
         CancellationToken cancellationToken = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(cacheKey);
         ArgumentNullException.ThrowIfNull(openStreamAsync);
+        return GetDecodedAsync(cacheKey, async token =>
+        {
+            await using Stream stream = await openStreamAsync(token).ConfigureAwait(false);
+            return DecodeBitmap(stream);
+        }, cancellationToken);
+    }
+
+    /// <summary>
+    /// 任意のデコーダーで生成したBitmapSourceを、通常画像と同じ共有読み込み・LRUキャッシュへ登録する。
+    /// デコーダーはバックグラウンドスレッドで実行され、返却画像はFreeze可能でなければならない。
+    /// </summary>
+    public async Task<BitmapSource> GetDecodedAsync(
+        string cacheKey,
+        Func<CancellationToken, Task<BitmapSource>> decodeAsync,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(cacheKey);
+        ArgumentNullException.ThrowIfNull(decodeAsync);
         ObjectDisposedException.ThrowIf(_disposed, this);
         cancellationToken.ThrowIfCancellationRequested();
 
@@ -72,7 +90,7 @@ public sealed class ImageCacheService : IDisposable
         var lazy = _inflight.GetOrAdd(
             cacheKey,
             key => new Lazy<Task<BitmapSource>>(
-                () => LoadAndCacheAsync(key, openStreamAsync),
+                () => LoadAndCacheAsync(key, decodeAsync),
                 LazyThreadSafetyMode.ExecutionAndPublication));
 
         return await lazy.Value.WaitAsync(cancellationToken).ConfigureAwait(false);
@@ -80,19 +98,18 @@ public sealed class ImageCacheService : IDisposable
 
     private async Task<BitmapSource> LoadAndCacheAsync(
         string cacheKey,
-        Func<CancellationToken, Task<Stream>> openStreamAsync)
+        Func<CancellationToken, Task<BitmapSource>> decodeAsync)
     {
         try
         {
             await _decodeSlots.WaitAsync(_shutdown.Token).ConfigureAwait(false);
             try
             {
-                BitmapSource bitmap = await Task.Run(async () =>
-                {
-                    await using Stream stream = await openStreamAsync(_shutdown.Token)
-                        .ConfigureAwait(false);
-                    return DecodeBitmap(stream);
-                }, _shutdown.Token).ConfigureAwait(false);
+                BitmapSource bitmap = await Task.Run(
+                    () => decodeAsync(_shutdown.Token), _shutdown.Token).ConfigureAwait(false);
+                if (bitmap.CanFreeze && !bitmap.IsFrozen) bitmap.Freeze();
+                if (!bitmap.IsFrozen)
+                    throw new InvalidOperationException("デコード画像をバックグラウンドスレッドから安全に共有できません。");
 
                 _cache.Add(cacheKey, bitmap, EstimateDecodedBytes(bitmap));
                 return bitmap;

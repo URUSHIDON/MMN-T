@@ -1159,6 +1159,31 @@ internal static class Program
 
             await manager.StopPluginAsync(plugin);
             Equal(0, manager.ActivePluginPaths.Count);
+
+            // 実際のローダーサービスを通し、GetPluginInfo→IsSupported→GetPicture→DIB変換を検証する。
+            var loaderPlugin = new SusiePluginEntry
+            {
+                Path = pluginPath,
+                Architecture = architecture,
+                IsEnabled = true,
+                IsPresent = true
+            };
+            await using var loader = new SusieImageLoaderService(
+                requestedArchitecture => requestedArchitecture == architecture
+                    ? bridgePath
+                    : throw new NotSupportedException(),
+                new[] { loaderPlugin },
+                startupTimeout: TimeSpan.FromSeconds(10),
+                requestTimeout: TimeSpan.FromSeconds(10));
+            await loader.InitializeAsync();
+            Equal("", loaderPlugin.LastError);
+            BitmapSource susieImage = await loader.LoadImageAsync(
+                supportedFile,
+                _ => throw new InvalidOperationException("この試験では標準デコーダーを使用しません。"),
+                SusieLoaderMode.SusieOnly);
+            Equal(2, susieImage.PixelWidth);
+            Equal(2, susieImage.PixelHeight);
+            Equal(true, susieImage.IsFrozen);
         }
         finally
         {
