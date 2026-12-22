@@ -25,9 +25,6 @@ jobs:
       - name: Releaseビルド
         run: dotnet build MangaMeeyaNext.csproj --configuration Release --no-restore
 
-      - name: 表示単位ロジックの自動テスト
-        run: dotnet run --project MangaMeeyaNext.Tests/MangaMeeyaNext.Tests.csproj --configuration Release
-
       - name: x86/x64ブリッジを自己完結発行
         run: |
           dotnet publish SusieBridge/SusieBridge.csproj --configuration Release --runtime win-x86 --self-contained true --output artifacts/bridge-x86
@@ -47,6 +44,15 @@ jobs:
             cmd.exe /d /s /c $command
             if ($LASTEXITCODE -ne 0) { throw "Susieテスト用$arch DLLのビルドに失敗しました" }
           }
+
+      - name: SusieBridgeProcessManager結合テスト
+        shell: pwsh
+        run: |
+          $env:MMN_SUSIE_INTEGRATION = "1"
+          $env:MMN_SUSIE_BRIDGE_X64 = (Resolve-Path "artifacts/bridge-x64/SusieBridge.exe").Path
+          $env:MMN_SUSIE_TEST_PLUGIN_X64 = (Resolve-Path "artifacts/susie-test-if-x64.dll").Path
+          dotnet run --project MangaMeeyaNext.Tests/MangaMeeyaNext.Tests.csproj --configuration Release
+          if ($LASTEXITCODE -ne 0) { throw "自動テストまたはSusieBridgeProcessManager結合テストに失敗しました" }
 
       - name: x86/x64プロセス起動・名前付きパイプ相互接続テスト
         shell: pwsh

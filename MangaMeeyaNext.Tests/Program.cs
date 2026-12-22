@@ -15,6 +15,8 @@ internal static class Program
     [STAThread]
     private static async Task Main()
     {
+        if (Environment.GetEnvironmentVariable("MMN_SUSIE_INTEGRATION") == "1")
+            await RunAsync("SusieBridgeProcessManagerの実プロセス結合テスト", RunSusieProcessManagerIntegrationAsync);
         await RunAsync("Susieブリッジ要求の制御フレーム往復", async () =>
         {
             var request = new SusieBridgeRequest
@@ -992,6 +994,75 @@ internal static class Program
             Environment.ExitCode = 1;
     }
 
+
+
+    private static async Task RunSusieProcessManagerIntegrationAsync()
+    {
+        string bridgePath = Environment.GetEnvironmentVariable("MMN_SUSIE_BRIDGE_X64")
+            ?? throw new InvalidOperationException("x64ブリッジのテストパスが設定されていません。");
+        string pluginPath = Environment.GetEnvironmentVariable("MMN_SUSIE_TEST_PLUGIN_X64")
+            ?? throw new InvalidOperationException("x64テストプラグインのパスが設定されていません。");
+        if (!File.Exists(bridgePath) || !File.Exists(pluginPath))
+            throw new FileNotFoundException("Susie結合テスト用のブリッジまたはDLLが見つかりません。");
+
+        string tempDirectory = Path.Combine(Path.GetTempPath(), "MangaMeeyaNext.SusieManagerTests." + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(tempDirectory);
+        string supportedFile = Path.Combine(tempDirectory, "supported.tst");
+        string unsupportedFile = Path.Combine(tempDirectory, "unsupported.jpg");
+        await File.WriteAllTextAsync(supportedFile, "test");
+        await File.WriteAllTextAsync(unsupportedFile, "test");
+
+        var plugin = new SusiePluginEntry
+        {
+            Path = pluginPath,
+            Architecture = SusiePluginArchitecture.X64,
+            IsEnabled = true,
+            IsPresent = true
+        };
+
+        try
+        {
+            await using var manager = new SusieBridgeProcessManager(
+                architecture => architecture == SusiePluginArchitecture.X64
+                    ? bridgePath
+                    : throw new NotSupportedException("この結合テストではx64のみ使用します。"),
+                startupTimeout: TimeSpan.FromSeconds(10),
+                requestTimeout: TimeSpan.FromSeconds(10));
+
+            await manager.StartPluginAsync(plugin);
+            Equal(1, manager.ActivePluginPaths.Count);
+
+            SusieBridgeResponse supported = await manager.SendAsync(
+                plugin, SusieBridgeOperations.IsSupported, supportedFile);
+            Equal(true, supported.Success);
+            Equal(true, supported.FileSupported);
+
+            SusieBridgeResponse unsupported = await manager.SendAsync(
+                plugin, SusieBridgeOperations.IsSupported, unsupportedFile);
+            Equal(true, unsupported.Success);
+            Equal(false, unsupported.FileSupported);
+
+            SusieBridgeResponse pictureInfo = await manager.SendAsync(
+                plugin, SusieBridgeOperations.GetPictureInfo, supportedFile);
+            Equal(true, pictureInfo.Success);
+            Equal(640, pictureInfo.PictureWidth);
+            Equal(480, pictureInfo.PictureHeight);
+
+            SusiePicturePayload payload = await manager.GetPicturePayloadAsync(plugin, supportedFile);
+            Equal(40, payload.InfoBlock.Length);
+            Equal(16, payload.Bits.Length);
+            Equal("01020304050600000708090A0B0C0000", Convert.ToHexString(payload.Bits));
+
+            await manager.StopPluginAsync(plugin);
+            Equal(0, manager.ActivePluginPaths.Count);
+        }
+        finally
+        {
+            try { Directory.Delete(tempDirectory, recursive: true); }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+        }
+    }
 
     private static byte[] CreateDibInfo(int width, int height, ushort bitCount,
         uint compression = 0, uint colorsUsed = 0, int headerSize = 40)
