@@ -32,6 +32,7 @@ namespace MangaMeeyaNext
         private readonly SusieImageLoaderService _susieLoader;
         private bool _closeCleanupStarted;
         private bool _closingAfterCleanup;
+        private Task _susieInitializationTask = Task.CompletedTask;
         private CancellationTokenSource? _displayLoadCts;
         private CancellationTokenSource? _prefetchCts;
         private int _displayRequestId;
@@ -109,8 +110,9 @@ namespace MangaMeeyaNext
             e.Handled = true;
         }
 
-        private void Window_Drop(object sender, DragEventArgs e)
+        private async void Window_Drop(object sender, DragEventArgs e)
         {
+            await EnsureSusiePluginsInitializedAsync();
             if (!e.Data.GetDataPresent(DataFormats.FileDrop) ||
                 e.Data.GetData(DataFormats.FileDrop) is not string[] paths)
             {
@@ -152,7 +154,8 @@ namespace MangaMeeyaNext
                 Directory.Exists(path) ||
                 (File.Exists(path) &&
                  (IsSupportedImageFile(path) ||
-                  ArchiveImageCollection.IsSupportedArchive(path))));
+                  ArchiveImageCollection.IsSupportedArchive(path) ||
+                  _settings.SusieLoaderMode != SusieLoaderMode.StandardOnly)));
         }
 
         private void PluginManagerMenuItem_Click(object sender, RoutedEventArgs e)
@@ -178,6 +181,12 @@ namespace MangaMeeyaNext
         private async void Window_Loaded(object sender, RoutedEventArgs e)
         {
             if (_settings.SusieLoaderMode == SusieLoaderMode.StandardOnly) return;
+            _susieInitializationTask = InitializeSusiePluginsAsync();
+            await _susieInitializationTask;
+        }
+
+        private async Task InitializeSusiePluginsAsync()
+        {
             try
             {
                 await _susieLoader.InitializeAsync();
@@ -188,6 +197,12 @@ namespace MangaMeeyaNext
             {
                 CacheStatusText.Text = $"Susieプラグイン初期化エラー: {ex.Message}";
             }
+        }
+
+        private async Task EnsureSusiePluginsInitializedAsync()
+        {
+            if (_settings.SusieLoaderMode != SusieLoaderMode.StandardOnly)
+                await _susieInitializationTask;
         }
 
         private async Task ReloadSusiePluginsAsync(IReadOnlyList<SusiePluginEntry> plugins)
@@ -212,8 +227,9 @@ namespace MangaMeeyaNext
             }
         }
 
-        private void OpenFileMenuItem_Click(object sender, RoutedEventArgs e)
+        private async void OpenFileMenuItem_Click(object sender, RoutedEventArgs e)
         {
+            await EnsureSusiePluginsInitializedAsync();
             var dialog = new OpenFileDialog
             {
                 Title = "画像ファイル・書庫を開く",
@@ -234,8 +250,9 @@ namespace MangaMeeyaNext
             }
         }
 
-        private void OpenFolderMenuItem_Click(object sender, RoutedEventArgs e)
+        private async void OpenFolderMenuItem_Click(object sender, RoutedEventArgs e)
         {
+            await EnsureSusiePluginsInitializedAsync();
             var dialog = new OpenFolderDialog
             {
                 Title = "画像フォルダを開く",
