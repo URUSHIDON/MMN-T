@@ -49,6 +49,8 @@ jobs:
         shell: pwsh
         run: |
           $env:MMN_SUSIE_INTEGRATION = "1"
+          $env:MMN_SUSIE_BRIDGE_X86 = (Resolve-Path "artifacts/bridge-x86/SusieBridge.exe").Path
+          $env:MMN_SUSIE_TEST_PLUGIN_X86 = (Resolve-Path "artifacts/susie-test-if-x86.dll").Path
           $env:MMN_SUSIE_BRIDGE_X64 = (Resolve-Path "artifacts/bridge-x64/SusieBridge.exe").Path
           $env:MMN_SUSIE_TEST_PLUGIN_X64 = (Resolve-Path "artifacts/susie-test-if-x64.dll").Path
           dotnet run --project MangaMeeyaNext.Tests/MangaMeeyaNext.Tests.csproj --configuration Release

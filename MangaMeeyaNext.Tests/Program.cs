@@ -998,26 +998,47 @@ internal static class Program
 
     private static async Task RunSusieProcessManagerIntegrationAsync()
     {
-        string bridgePath = Environment.GetEnvironmentVariable("MMN_SUSIE_BRIDGE_X64")
-            ?? throw new InvalidOperationException("x64ブリッジのテストパスが設定されていません。");
-        string pluginPath = Environment.GetEnvironmentVariable("MMN_SUSIE_TEST_PLUGIN_X64")
-            ?? throw new InvalidOperationException("x64テストプラグインのパスが設定されていません。");
-        if (!File.Exists(bridgePath) || !File.Exists(pluginPath))
-            throw new FileNotFoundException("Susie結合テスト用のブリッジまたはDLLが見つかりません。");
+        await RunSusieProcessManagerArchitectureAsync(
+            SusiePluginArchitecture.X86,
+            Environment.GetEnvironmentVariable("MMN_SUSIE_BRIDGE_X86"),
+            Environment.GetEnvironmentVariable("MMN_SUSIE_TEST_PLUGIN_X86"));
+        await RunSusieProcessManagerArchitectureAsync(
+            SusiePluginArchitecture.X64,
+            Environment.GetEnvironmentVariable("MMN_SUSIE_BRIDGE_X64"),
+            Environment.GetEnvironmentVariable("MMN_SUSIE_TEST_PLUGIN_X64"));
+    }
 
-        string tempDirectory = Path.Combine(Path.GetTempPath(), "MangaMeeyaNext.SusieManagerTests." + Guid.NewGuid().ToString("N"));
+    private static async Task RunSusieProcessManagerArchitectureAsync(
+        SusiePluginArchitecture architecture, string? bridgePath, string? pluginPath)
+    {
+        if (string.IsNullOrWhiteSpace(bridgePath) || string.IsNullOrWhiteSpace(pluginPath))
+            throw new InvalidOperationException($"{architecture}結合テストの実行ファイル/DLLパスが設定されていません。");
+        if (!File.Exists(bridgePath) || !File.Exists(pluginPath))
+            throw new FileNotFoundException($"{architecture}結合テスト用のブリッジまたはDLLが見つかりません。");
+
+        string tempDirectory = Path.Combine(Path.GetTempPath(),
+            "MangaMeeyaNext.SusieManagerTests." + architecture + "." + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(tempDirectory);
         string supportedFile = Path.Combine(tempDirectory, "supported.tst");
         string unsupportedFile = Path.Combine(tempDirectory, "unsupported.jpg");
         string slowFile = Path.Combine(tempDirectory, "slow.tst");
+        string secondPluginPath = Path.Combine(tempDirectory, "second-plugin" + Path.GetExtension(pluginPath));
         await File.WriteAllTextAsync(supportedFile, "test");
         await File.WriteAllTextAsync(unsupportedFile, "test");
         await File.WriteAllTextAsync(slowFile, "test");
+        File.Copy(pluginPath, secondPluginPath);
 
         var plugin = new SusiePluginEntry
         {
             Path = pluginPath,
-            Architecture = SusiePluginArchitecture.X64,
+            Architecture = architecture,
+            IsEnabled = true,
+            IsPresent = true
+        };
+        var secondPlugin = new SusiePluginEntry
+        {
+            Path = secondPluginPath,
+            Architecture = architecture,
             IsEnabled = true,
             IsPresent = true
         };
@@ -1025,14 +1046,15 @@ internal static class Program
         try
         {
             await using var manager = new SusieBridgeProcessManager(
-                architecture => architecture == SusiePluginArchitecture.X64
+                requestedArchitecture => requestedArchitecture == architecture
                     ? bridgePath
-                    : throw new NotSupportedException("この結合テストではx64のみ使用します。"),
+                    : throw new NotSupportedException($"この試験では{architecture}のみ使用します。"),
                 startupTimeout: TimeSpan.FromSeconds(10),
                 requestTimeout: TimeSpan.FromMilliseconds(500));
 
             await manager.StartPluginAsync(plugin);
-            Equal(1, manager.ActivePluginPaths.Count);
+            await manager.StartPluginAsync(secondPlugin);
+            Equal(2, manager.ActivePluginPaths.Count);
 
             SusieBridgeResponse supported = await manager.SendAsync(
                 plugin, SusieBridgeOperations.IsSupported, supportedFile);
@@ -1055,6 +1077,17 @@ internal static class Program
             Equal(16, payload.Bits.Length);
             Equal("01020304050600000708090A0B0C0000", Convert.ToHexString(payload.Bits));
 
+            // 一方を停止しても、別プラグインのBridgeは継続利用できる。
+            await manager.StopPluginAsync(plugin);
+            Equal(1, manager.ActivePluginPaths.Count);
+            SusieBridgeResponse secondStillWorks = await manager.SendAsync(
+                secondPlugin, SusieBridgeOperations.IsSupported, supportedFile);
+            Equal(true, secondStillWorks.Success);
+            Equal(true, secondStillWorks.FileSupported);
+            await manager.StopPluginAsync(secondPlugin);
+            Equal(0, manager.ActivePluginPaths.Count);
+
+            await manager.StartPluginAsync(plugin);
             using (var cancellation = new CancellationTokenSource(TimeSpan.FromMilliseconds(150)))
             {
                 bool canceled = false;
