@@ -93,7 +93,6 @@ public sealed class SusieImageLoaderService : IAsyncDisposable
         }
     }
 
-    private readonly SusieBridgeProcessManager _bridge;
     private SusiePluginEntry[] _plugins;
     private readonly SemaphoreSlim _initializeGate = new(1, 1);
     private readonly AsyncReaderWriterGate _operationGate = new();
@@ -298,21 +297,21 @@ public sealed class SusieImageLoaderService : IAsyncDisposable
                 return await LoadWithSusieAsync(filePath, cancellationToken).ConfigureAwait(false);
 
             if (mode == SusieLoaderMode.StandardFirst)
-        {
-            Exception standardError;
-            try { return await standardDecoder(cancellationToken).ConfigureAwait(false); }
-            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
-            catch (Exception ex) { standardError = ex; }
-
-            try { return await LoadWithSusieAsync(filePath, cancellationToken).ConfigureAwait(false); }
-            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
-            catch (Exception susieError)
             {
-                throw new InvalidOperationException(
-                    $"標準ローダーとSusieローダーの両方で画像を読み込めませんでした。標準: {standardError.Message} / Susie: {susieError.Message}",
-                    new AggregateException(standardError, susieError));
+                Exception standardError;
+                try { return await standardDecoder(cancellationToken).ConfigureAwait(false); }
+                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
+                catch (Exception ex) { standardError = ex; }
+
+                try { return await LoadWithSusieAsync(filePath, cancellationToken).ConfigureAwait(false); }
+                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
+                catch (Exception susieError)
+                {
+                    throw new InvalidOperationException(
+                        $"標準ローダーとSusieローダーの両方で画像を読み込めませんでした。標準: {standardError.Message} / Susie: {susieError.Message}",
+                        new AggregateException(standardError, susieError));
+                }
             }
-        }
 
             if (mode == SusieLoaderMode.SusieFirst)
             {
