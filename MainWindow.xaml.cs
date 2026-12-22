@@ -290,6 +290,9 @@ namespace MangaMeeyaNext
 
         private void LoadImagesFromFolder(string folderPath, string? selectedFile)
         {
+            // フォルダ選択が保留中の書庫オープンより新しい操作であることを記録する。
+            _sourceOpenRequestId++;
+            Mouse.OverrideCursor = null;
             try
             {
                 var files = Directory.EnumerateFiles(folderPath)
@@ -567,12 +570,7 @@ namespace MangaMeeyaNext
                     }
                 }
 
-                /* old header block removed */
-                /*
-                var decoder = BitmapDecoder.Create(
-                    stream, BitmapCreateOptions.DelayCreation, BitmapCacheOption.None);
 
-                */
             }
             catch
             {

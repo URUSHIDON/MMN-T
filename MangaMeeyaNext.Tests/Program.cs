@@ -425,6 +425,35 @@ internal static class Program
             }
         });
 
+
+        await RunAsync("書庫エントリから画像ヘッダー寸法を取得", async () =>
+        {
+            string path = Path.Combine(Path.GetTempPath(), $"mangameeya-archive-header-{Guid.NewGuid():N}.zip");
+            byte[] pngBytes = CreateTinyPngBytes();
+            try
+            {
+                using (var file = new FileStream(path, FileMode.CreateNew, FileAccess.ReadWrite))
+                using (var zip = new System.IO.Compression.ZipArchive(
+                    file, System.IO.Compression.ZipArchiveMode.Create, leaveOpen: false))
+                {
+                    var entry = zip.CreateEntry("page.png");
+                    await using var stream = entry.Open();
+                    await stream.WriteAsync(pngBytes);
+                }
+
+                using var collection = ArchiveImageCollection.Open(path);
+                using Stream imageStream = collection.OpenImageStream(collection.Images[0]);
+                var decoder = BitmapDecoder.Create(
+                    imageStream, BitmapCreateOptions.DelayCreation, BitmapCacheOption.None);
+                Equal(2, decoder.Frames[0].PixelWidth);
+                Equal(2, decoder.Frames[0].PixelHeight);
+            }
+            finally
+            {
+                if (File.Exists(path)) File.Delete(path);
+            }
+        });
+
         Console.WriteLine($"結果: 成功 {_passed} / 失敗 {_failed}");
         if (_failed > 0)
             Environment.ExitCode = 1;

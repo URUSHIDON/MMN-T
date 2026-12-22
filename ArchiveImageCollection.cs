@@ -76,10 +76,6 @@ public sealed class ArchiveImageCollection : IDisposable
     }
 
     /// <summary>
-    /// 指定エントリをメモリストリームへ読み込む。
-    /// 書庫インスタンスへのアクセスは直列化し、solid RAR等での同時アクセス競合を避ける。
-    /// </summary>
-    /// <summary>
     /// 画像ヘッダーの確認など、短時間の同期読み取り用ストリームを開く。
     /// Disposeまで書庫アクセスゲートを保持し、他のエントリ読み込みと競合させない。
     /// </summary>
@@ -88,12 +84,14 @@ public sealed class ArchiveImageCollection : IDisposable
         ArgumentNullException.ThrowIfNull(image);
         ObjectDisposedException.ThrowIf(_disposed, this);
         ValidateImageEntry(image);
+        IArchiveEntry entry = _imageEntries[image.Index];
+        ValidateReadableEntry(entry);
 
         _archiveGate.Wait();
         try
         {
             ObjectDisposedException.ThrowIf(_disposed, this);
-            Stream inner = _imageEntries[image.Index].OpenEntryStream();
+            Stream inner = entry.OpenEntryStream();
             return new ArchiveEntryLeaseStream(inner, _archiveGate);
         }
         catch
@@ -110,6 +108,17 @@ public sealed class ArchiveImageCollection : IDisposable
             throw new ArgumentException("この書庫に属さない画像エントリです。", nameof(image));
     }
 
+    private void ValidateReadableEntry(IArchiveEntry entry)
+    {
+        if (entry.Size < 0 || entry.Size > _maximumImageBytes)
+            throw new InvalidDataException(
+                $"画像エントリの展開サイズが上限を超えています（上限: {_maximumImageBytes:N0} bytes）。");
+        if (entry.IsEncrypted)
+            throw new InvalidOperationException("この画像エントリは暗号化されています。パスワード対応は後続工程で追加します。");
+        if (!entry.IsComplete)
+            throw new InvalidDataException("書庫の分割ボリュームが不足しているため、この画像を完全に読み込めません。");
+    }
+
     public async Task<MemoryStream> OpenImageAsync(
         ArchiveImageEntry image,
         CancellationToken cancellationToken = default)
@@ -120,13 +129,7 @@ public sealed class ArchiveImageCollection : IDisposable
 
         ValidateImageEntry(image);
         IArchiveEntry entry = _imageEntries[image.Index];
-        if (entry.Size < 0 || entry.Size > _maximumImageBytes)
-            throw new InvalidDataException(
-                $"画像エントリの展開サイズが上限を超えています（上限: {_maximumImageBytes:N0} bytes）。");
-        if (entry.IsEncrypted)
-            throw new InvalidOperationException("この画像エントリは暗号化されています。パスワード対応は後続工程で追加します。");
-        if (!entry.IsComplete)
-            throw new InvalidDataException("書庫の分割ボリュームが不足しているため、この画像を完全に読み込めません。");
+        ValidateReadableEntry(entry);
 
         await _archiveGate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
