@@ -45,7 +45,7 @@ public sealed class SusieImageLoaderService : IAsyncDisposable
         (extension ?? "").Trim().TrimStart('.');
 
     private static IEnumerable<string> ParseExtensions(string? value) =>
-        (value ?? "").Split(new[] { ';', ',', '|', ' ', '\\t', '\\r', '\\n' },
+        (value ?? "").Split(new[] { ';', ',', '|', ' ', '\t', '\r', '\n' },
             StringSplitOptions.RemoveEmptyEntries)
             .Select(NormalizeExtension)
             .Where(extension => extension.Length > 0);
