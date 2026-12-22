@@ -1352,19 +1352,12 @@ internal static class Program
                 Equal(true, continuedImage.IsFrozen);
             }
 
-            // 終了要求は進行中の読み込みを待ち、新しい読み込みは破棄完了後に拒否する。
-            var disposingLoader = new SusieImageLoaderService(
-                requestedArchitecture => requestedArchitecture == architecture
-                    ? bridgePath
-                    : throw new NotSupportedException(),
-                Array.Empty<SusiePluginEntry>(),
-                startupTimeout: TimeSpan.FromSeconds(10),
-                requestTimeout: TimeSpan.FromSeconds(10));
+            // Bridge起動済みローダーの終了要求は進行中の読み込みを待ち、後続要求を拒否する。
             var disposalDecoderStarted = new TaskCompletionSource<bool>(
                 TaskCreationOptions.RunContinuationsAsynchronously);
             var releaseDisposalDecoder = new TaskCompletionSource<BitmapSource>(
                 TaskCreationOptions.RunContinuationsAsynchronously);
-            Task<BitmapSource> activeDisposalLoad = disposingLoader.LoadImageAsync(
+            Task<BitmapSource> activeDisposalLoad = loader.LoadImageAsync(
                 supportedFile,
                 _ =>
                 {
@@ -1374,11 +1367,11 @@ internal static class Program
                 SusieLoaderMode.StandardFirst);
             await disposalDecoderStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
 
-            Task disposeTask = disposingLoader.DisposeAsync().AsTask();
+            Task disposeTask = loader.DisposeAsync().AsTask();
             await Task.Delay(100);
             Equal(false, disposeTask.IsCompleted);
 
-            Task<BitmapSource> loadQueuedForDisposal = disposingLoader.LoadImageAsync(
+            Task<BitmapSource> loadQueuedForDisposal = loader.LoadImageAsync(
                 supportedFile,
                 _ => throw new InvalidOperationException("破棄待ちの読み込みはデコーダーを開始してはいけません。"),
                 SusieLoaderMode.StandardFirst);
@@ -1400,7 +1393,8 @@ internal static class Program
             }
             catch (ObjectDisposedException) { disposedLoadRejected = true; }
             Equal(true, disposedLoadRejected);
-            await disposingLoader.DisposeAsync();
+            // 明示的な二重Disposeとawait usingによるスコープ終了時のDisposeが安全であることも確認。
+            await loader.DisposeAsync();
         }
         finally
         {
