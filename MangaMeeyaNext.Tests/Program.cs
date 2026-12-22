@@ -443,6 +443,7 @@ internal static class Program
 
                 using var collection = ArchiveImageCollection.Open(path);
                 using Stream imageStream = collection.OpenImageStream(collection.Images[0]);
+                Equal(true, imageStream.CanSeek);
                 var decoder = BitmapDecoder.Create(
                     imageStream, BitmapCreateOptions.DelayCreation, BitmapCacheOption.None);
                 Equal(2, decoder.Frames[0].PixelWidth);
