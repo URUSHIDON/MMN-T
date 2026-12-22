@@ -1,0 +1,187 @@
+using System.Buffers;
+using System.IO;
+using SharpCompress.Archives;
+using SharpCompress.Readers;
+
+namespace MangaMeeyaNext;
+
+/// <summary>
+/// 読み取り専用の書庫画像カタログ。
+/// 書庫内画像の一覧化と個別エントリの読み込みを担当し、WPF画像デコードには依存しない。
+/// </summary>
+public sealed class ArchiveImageCollection : IDisposable
+{
+    private const long DefaultMaximumImageBytes = 512L * 1024 * 1024;
+    private const int CopyBufferSize = 128 * 1024;
+
+    private readonly IArchive _archive;
+    private readonly IArchiveEntry[] _imageEntries;
+    private readonly SemaphoreSlim _archiveGate = new(1, 1);
+    private readonly long _maximumImageBytes;
+    private bool _disposed;
+
+    private ArchiveImageCollection(string archivePath, IArchive archive, long maximumImageBytes)
+    {
+        ArchivePath = Path.GetFullPath(archivePath);
+        _archive = archive;
+        _maximumImageBytes = maximumImageBytes;
+        _imageEntries = archive.Entries
+            .Where(entry => !entry.IsDirectory &&
+                !string.IsNullOrWhiteSpace(entry.Key) &&
+                IsSupportedImage(entry.Key))
+            .ToArray();
+
+        Images = Array.AsReadOnly(_imageEntries
+            .Select((entry, index) => new ArchiveImageEntry(
+                index, entry.Key!, GetDisplayName(entry.Key!), entry.Size,
+                entry.IsEncrypted, entry.IsComplete))
+            .ToArray());
+    }
+
+    public string ArchivePath { get; }
+    public IReadOnlyList<ArchiveImageEntry> Images { get; }
+    public long MaximumImageBytes => _maximumImageBytes;
+
+    public static bool IsSupportedArchive(string path)
+    {
+        string extension = Path.GetExtension(path);
+        return extension.Equals(".zip", StringComparison.OrdinalIgnoreCase) ||
+               extension.Equals(".rar", StringComparison.OrdinalIgnoreCase);
+    }
+
+    public static ArchiveImageCollection Open(
+        string archivePath,
+        long maximumImageBytes = DefaultMaximumImageBytes)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(archivePath);
+        if (!IsSupportedArchive(archivePath))
+            throw new NotSupportedException("対応していない書庫形式です。ZIPまたはRARを指定してください。");
+        if (maximumImageBytes <= 0)
+            throw new ArgumentOutOfRangeException(nameof(maximumImageBytes));
+
+        IArchive? archive = null;
+        try
+        {
+            archive = ArchiveFactory.OpenArchive(
+                Path.GetFullPath(archivePath), ReaderOptions.ForFilePath);
+            return new ArchiveImageCollection(archivePath, archive, maximumImageBytes);
+        }
+        catch
+        {
+            archive?.Dispose();
+            throw;
+        }
+    }
+
+    /// <summary>
+    /// 指定エントリをメモリストリームへ読み込む。
+    /// 書庫インスタンスへのアクセスは直列化し、solid RAR等での同時アクセス競合を避ける。
+    /// </summary>
+    public async Task<MemoryStream> OpenImageAsync(
+        ArchiveImageEntry image,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(image);
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        cancellationToken.ThrowIfCancellationRequested();
+
+        if (image.Index < 0 || image.Index >= _imageEntries.Length ||
+            !string.Equals(_imageEntries[image.Index].Key, image.EntryPath, StringComparison.Ordinal))
+            throw new ArgumentException("この書庫に属さない画像エントリです。", nameof(image));
+
+        IArchiveEntry entry = _imageEntries[image.Index];
+        if (entry.Size < 0 || entry.Size > _maximumImageBytes)
+            throw new InvalidDataException(
+                $"画像エントリの展開サイズが上限を超えています（上限: {_maximumImageBytes:N0} bytes）。");
+        if (entry.IsEncrypted)
+            throw new InvalidOperationException("この画像エントリは暗号化されています。パスワード対応は後続工程で追加します。");
+        if (!entry.IsComplete)
+            throw new InvalidDataException("書庫の分割ボリュームが不足しているため、この画像を完全に読み込めません。");
+
+        await _archiveGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            await using Stream input = await entry.OpenEntryStreamAsync(cancellationToken)
+                .ConfigureAwait(false);
+            var output = new MemoryStream((int)Math.Min(entry.Size, 16L * 1024 * 1024));
+            byte[] buffer = ArrayPool<byte>.Shared.Rent(CopyBufferSize);
+            try
+            {
+                long total = 0;
+                while (true)
+                {
+                    int read = await input.ReadAsync(
+                        buffer.AsMemory(0, CopyBufferSize), cancellationToken).ConfigureAwait(false);
+                    if (read == 0) break;
+
+                    total += read;
+                    if (total > _maximumImageBytes)
+                        throw new InvalidDataException(
+                            $"画像エントリの展開サイズが上限を超えています（上限: {_maximumImageBytes:N0} bytes）。");
+
+                    await output.WriteAsync(
+                        buffer.AsMemory(0, read), cancellationToken).ConfigureAwait(false);
+                }
+
+                output.Position = 0;
+                return output;
+            }
+            catch
+            {
+                output.Dispose();
+                throw;
+            }
+            finally
+            {
+                ArrayPool<byte>.Shared.Return(buffer);
+            }
+        }
+        finally
+        {
+            _archiveGate.Release();
+        }
+    }
+
+    private static bool IsSupportedImage(string entryPath)
+    {
+        string extension = Path.GetExtension(entryPath);
+        return extension.Equals(".jpg", StringComparison.OrdinalIgnoreCase) ||
+               extension.Equals(".jpeg", StringComparison.OrdinalIgnoreCase) ||
+               extension.Equals(".png", StringComparison.OrdinalIgnoreCase) ||
+               extension.Equals(".bmp", StringComparison.OrdinalIgnoreCase) ||
+               extension.Equals(".gif", StringComparison.OrdinalIgnoreCase) ||
+               extension.Equals(".tif", StringComparison.OrdinalIgnoreCase) ||
+               extension.Equals(".tiff", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static string GetDisplayName(string entryPath)
+    {
+        int separator = entryPath.LastIndexOfAny(new[] { '/', '\\' });
+        return separator >= 0 ? entryPath[(separator + 1)..] : entryPath;
+    }
+
+    public void Dispose()
+    {
+        if (_disposed) return;
+        _archiveGate.Wait();
+        try
+        {
+            if (_disposed) return;
+            _disposed = true;
+            _archive.Dispose();
+        }
+        finally
+        {
+            _archiveGate.Release();
+        }
+    }
+}
+
+public sealed record ArchiveImageEntry(
+    int Index,
+    string EntryPath,
+    string DisplayName,
+    long UncompressedSize,
+    bool IsEncrypted,
+    bool IsComplete);

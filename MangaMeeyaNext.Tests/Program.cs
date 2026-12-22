@@ -202,6 +202,126 @@ internal static class Program
             }
         });
 
+
+        await RunAsync("ZIP書庫から対応画像だけを格納順で列挙", async () =>
+        {
+            string path = Path.Combine(Path.GetTempPath(), $"mangameeya-archive-{Guid.NewGuid():N}.zip");
+            try
+            {
+                using (var file = new FileStream(path, FileMode.CreateNew, FileAccess.ReadWrite))
+                using (var zip = new System.IO.Compression.ZipArchive(
+                    file, System.IO.Compression.ZipArchiveMode.Create, leaveOpen: false))
+                {
+                    foreach (string name in new[] { "chapter/page10.jpg", "notes.txt", "chapter/page2.png" })
+                    {
+                        var entry = zip.CreateEntry(name);
+                        await using var stream = entry.Open();
+                        await stream.WriteAsync(new byte[] { 1, 2, 3, 4 });
+                    }
+                }
+
+                using var collection = ArchiveImageCollection.Open(path);
+                Equal(2, collection.Images.Count);
+                Equal("chapter/page10.jpg", collection.Images[0].EntryPath);
+                Equal("page10.jpg", collection.Images[0].DisplayName);
+                Equal("chapter/page2.png", collection.Images[1].EntryPath);
+                Equal(4L, collection.Images[0].UncompressedSize);
+            }
+            finally
+            {
+                if (File.Exists(path)) File.Delete(path);
+            }
+        });
+
+        await RunAsync("ZIP書庫の画像エントリを安全に読み出す", async () =>
+        {
+            string path = Path.Combine(Path.GetTempPath(), $"mangameeya-archive-read-{Guid.NewGuid():N}.zip");
+            byte[] expected = { 10, 20, 30, 40, 50 };
+            try
+            {
+                using (var file = new FileStream(path, FileMode.CreateNew, FileAccess.ReadWrite))
+                using (var zip = new System.IO.Compression.ZipArchive(
+                    file, System.IO.Compression.ZipArchiveMode.Create, leaveOpen: false))
+                {
+                    var entry = zip.CreateEntry("image.jpg");
+                    await using var stream = entry.Open();
+                    await stream.WriteAsync(expected);
+                }
+
+                using var collection = ArchiveImageCollection.Open(path);
+                using MemoryStream image = await collection.OpenImageAsync(collection.Images[0]);
+                Equal(true, image.ToArray().SequenceEqual(expected));
+                Equal(true, image.CanSeek);
+                Equal(0L, image.Position);
+            }
+            finally
+            {
+                if (File.Exists(path)) File.Delete(path);
+            }
+        });
+
+        await RunAsync("書庫画像の展開上限を読み込み前に検証", async () =>
+        {
+            string path = Path.Combine(Path.GetTempPath(), $"mangameeya-archive-limit-{Guid.NewGuid():N}.zip");
+            try
+            {
+                using (var file = new FileStream(path, FileMode.CreateNew, FileAccess.ReadWrite))
+                using (var zip = new System.IO.Compression.ZipArchive(
+                    file, System.IO.Compression.ZipArchiveMode.Create, leaveOpen: false))
+                {
+                    var entry = zip.CreateEntry("large.png");
+                    await using var stream = entry.Open();
+                    await stream.WriteAsync(new byte[32]);
+                }
+
+                using var collection = ArchiveImageCollection.Open(path, maximumImageBytes: 16);
+                bool rejected = false;
+                try { using var ignored = await collection.OpenImageAsync(collection.Images[0]); }
+                catch (InvalidDataException) { rejected = true; }
+                Equal(true, rejected);
+            }
+            finally
+            {
+                if (File.Exists(path)) File.Delete(path);
+            }
+        });
+
+        await RunAsync("書庫画像読み込みはキャンセルを尊重", async () =>
+        {
+            string path = Path.Combine(Path.GetTempPath(), $"mangameeya-archive-cancel-{Guid.NewGuid():N}.zip");
+            try
+            {
+                using (var file = new FileStream(path, FileMode.CreateNew, FileAccess.ReadWrite))
+                using (var zip = new System.IO.Compression.ZipArchive(
+                    file, System.IO.Compression.ZipArchiveMode.Create, leaveOpen: false))
+                {
+                    var entry = zip.CreateEntry("image.png");
+                    await using var stream = entry.Open();
+                    await stream.WriteAsync(new byte[] { 1 });
+                }
+
+                using var collection = ArchiveImageCollection.Open(path);
+                using var cts = new CancellationTokenSource();
+                cts.Cancel();
+                bool cancelled = false;
+                try { using var ignored = await collection.OpenImageAsync(collection.Images[0], cts.Token); }
+                catch (OperationCanceledException) { cancelled = true; }
+                Equal(true, cancelled);
+            }
+            finally
+            {
+                if (File.Exists(path)) File.Delete(path);
+            }
+        });
+
+        Run("対応書庫拡張子を限定", () =>
+        {
+            Equal(true, ArchiveImageCollection.IsSupportedArchive("book.ZIP"));
+            Equal(true, ArchiveImageCollection.IsSupportedArchive("book.rar"));
+            Equal(false, ArchiveImageCollection.IsSupportedArchive("book.7z"));
+            Equal(false, ArchiveImageCollection.IsSupportedArchive("book.exe"));
+        });
+
         Console.WriteLine($"結果: 成功 {_passed} / 失敗 {_failed}");
         if (_failed > 0)
             Environment.ExitCode = 1;
