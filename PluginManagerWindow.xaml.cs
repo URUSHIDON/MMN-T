@@ -89,10 +89,14 @@ public partial class PluginManagerWindow : Window
         int index = _settings.Plugins.IndexOf(plugin);
         int target = Math.Clamp(index + delta, 0, _settings.Plugins.Count - 1);
         if (index < 0 || target == index) return;
-        var other = _settings.Plugins[target];
-        (plugin.Priority, other.Priority) = (other.Priority, plugin.Priority);
-        _settings.Plugins = _settings.Plugins.OrderBy(p => p.Priority)
+        var ordered = _settings.Plugins
+            .OrderBy(p => p.Priority)
             .ThenBy(p => p.FileName, StringComparer.OrdinalIgnoreCase).ToList();
+        ordered.Remove(plugin);
+        ordered.Insert(target, plugin);
+        for (int i = 0; i < ordered.Count; i++)
+            ordered[i].Priority = i;
+        _settings.Plugins = ordered;
         _settings.Save();
         ApplyFilter();
         PluginGrid.SelectedItem = _visiblePlugins.FirstOrDefault(p => p.Path == plugin.Path);

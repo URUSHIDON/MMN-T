@@ -73,12 +73,13 @@ public sealed class PluginCatalogSettings
     public void Normalize()
     {
         RegisteredDirectories = (RegisteredDirectories ?? new())
-            .Where(System.IO.Directory.Exists).Select(NormalizePath)
+            .Where(p => !string.IsNullOrWhiteSpace(p)).Select(NormalizePath)
             .Distinct(StringComparer.OrdinalIgnoreCase).ToList();
         IgnoredPluginPaths = (IgnoredPluginPaths ?? new())
             .Where(p => !string.IsNullOrWhiteSpace(p)).Select(NormalizePath)
             .Distinct(StringComparer.OrdinalIgnoreCase).ToList();
         Plugins ??= new();
+        Plugins = Plugins.Where(p => p is not null).ToList();
         foreach (var plugin in Plugins)
         {
             plugin.Path = NormalizePath(plugin.Path);
@@ -89,8 +90,9 @@ public sealed class PluginCatalogSettings
             .GroupBy(p => p.Path, StringComparer.OrdinalIgnoreCase).Select(g => g.First()).ToList();
     }
 
-    internal static string NormalizePath(string path)
+    internal static string NormalizePath(string? path)
     {
+        if (string.IsNullOrWhiteSpace(path)) return "";
         try { return System.IO.Path.GetFullPath(path.Trim()); }
         catch { return path.Trim(); }
     }
