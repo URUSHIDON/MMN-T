@@ -34,11 +34,6 @@ public static class DisplayLayoutPlanner
         if (nextIndex >= pageCount || isLandscape(nextIndex))
             return startIndex;
 
-        // 次の次が結合見開き画像なら、その直前ページも単独にする。
-        // そのページを前の見開きへ巻き込まないよう、ここで組み合わせを切る。
-        if (nextIndex + 1 < pageCount && isLandscape(nextIndex + 1))
-            return startIndex;
-
         return nextIndex;
     }
 
