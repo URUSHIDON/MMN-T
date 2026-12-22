@@ -35,7 +35,7 @@ internal static class Program
                     new AppSettings { SusieLoaderMode = mode });
                 AppSettings restored = System.Text.Json.JsonSerializer.Deserialize<AppSettings>(json)!;
                 Equal(mode, restored.SusieLoaderMode);
-                Equal(true, json.Contains($"\"SusieLoaderMode\": \"{mode}\""));
+                Equal(true, json.Contains($"\"SusieLoaderMode\":\"{mode}\""));
             }
         });
         await RunAsync("Susieブリッジ要求の制御フレーム往復", async () =>
