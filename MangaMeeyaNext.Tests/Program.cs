@@ -1184,6 +1184,40 @@ internal static class Program
             await manager.StopPluginAsync(plugin);
             Equal(0, manager.ActivePluginPaths.Count);
 
+            // Bridge再起動のPing成功では障害履歴を消さず、連続タイムアウトで当該プラグインだけを無効化する。
+            string repeatedTimeoutPluginPath = Path.Combine(
+                tempDirectory, "repeated-timeout-plugin" + Path.GetExtension(pluginPath));
+            File.Copy(pluginPath, repeatedTimeoutPluginPath);
+            var repeatedTimeoutPlugin = new SusiePluginEntry
+            {
+                Path = repeatedTimeoutPluginPath,
+                Architecture = architecture,
+                IsEnabled = true,
+                IsPresent = true
+            };
+            await manager.StartPluginAsync(secondPlugin);
+            for (int failure = 1; failure <= 3; failure++)
+            {
+                await manager.StartPluginAsync(repeatedTimeoutPlugin);
+                bool repeatedRequestTimedOut = false;
+                try
+                {
+                    await manager.GetPicturePayloadAsync(
+                        repeatedTimeoutPlugin, verySlowFile);
+                }
+                catch (OperationCanceledException) { repeatedRequestTimedOut = true; }
+                Equal(true, repeatedRequestTimedOut);
+                Equal(failure < 3, repeatedTimeoutPlugin.IsEnabled);
+            }
+            Equal(false, string.IsNullOrWhiteSpace(repeatedTimeoutPlugin.LastError));
+            Equal(1, manager.ActivePluginPaths.Count);
+            SusieBridgeResponse unaffectedPluginResponse = await manager.SendAsync(
+                secondPlugin, SusieBridgeOperations.IsSupported, supportedFile);
+            Equal(true, unaffectedPluginResponse.Success);
+            Equal(true, unaffectedPluginResponse.FileSupported);
+            await manager.StopPluginAsync(secondPlugin);
+            Equal(0, manager.ActivePluginPaths.Count);
+
             // 実際のローダーサービスを通し、GetPluginInfo→IsSupported→GetPicture→DIB変換を検証する。
             var loaderPlugin = new SusiePluginEntry
             {

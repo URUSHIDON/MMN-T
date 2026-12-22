@@ -191,7 +191,6 @@ public sealed class SusieBridgeProcessManager : IAsyncDisposable
                     if (!pingResponse.Success)
                         throw new InvalidOperationException($"Susieブリッジの起動確認に失敗しました: {pingResponse.ErrorCode}: {pingResponse.ErrorMessage}");
                     _workers[key] = worker;
-                    _failurePolicy.RecordSuccess(key);
                 }
                 catch
                 {
