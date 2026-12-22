@@ -41,6 +41,10 @@ public sealed class SusieBridgeResponse
     public string? ErrorMessage { get; init; }
     /// <summary>別経路で転送するデータのバイト数。現段階ではデータ本体の転送は未実装。</summary>
     public long PayloadLength { get; init; }
+    public string? PluginApiType { get; init; }
+    public string? PluginName { get; init; }
+    public string? DefaultExtension { get; init; }
+    public string? PluginInformation { get; init; }
 }
 
 /// <summary>
@@ -187,5 +191,10 @@ public static class SusieBridgeProtocol
             throw new InvalidDataException("失敗応答にはエラーコードが必要です。");
         if ((response.ErrorCode?.Length ?? 0) > 128 || (response.ErrorMessage?.Length ?? 0) > 4096)
             throw new InvalidDataException("エラー情報が長すぎます。");
+        if ((response.PluginApiType?.Length ?? 0) > 16 ||
+            (response.PluginName?.Length ?? 0) > 1024 ||
+            (response.DefaultExtension?.Length ?? 0) > 256 ||
+            (response.PluginInformation?.Length ?? 0) > 4096)
+            throw new InvalidDataException("プラグイン情報が長すぎます。");
     }
 }

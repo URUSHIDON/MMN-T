@@ -51,6 +51,28 @@ internal static class Program
             Equal(SusieBridgeOperations.Ping, received.Operation);
         });
 
+
+        await RunAsync("Susieプラグイン情報応答の制御フレーム往復", async () =>
+        {
+            var response = new SusieBridgeResponse
+            {
+                RequestId = "plugin-info-test",
+                Success = true,
+                PluginApiType = "00IN",
+                PluginName = "テスト画像プラグイン",
+                DefaultExtension = "tst",
+                PluginInformation = "CI用のテストプラグイン"
+            };
+            using var stream = new MemoryStream();
+            await SusieBridgeProtocol.WriteResponseAsync(stream, response);
+            stream.Position = 0;
+            SusieBridgeResponse received = await SusieBridgeProtocol.ReadResponseAsync(stream);
+            Equal(response.PluginApiType, received.PluginApiType);
+            Equal(response.PluginName, received.PluginName);
+            Equal(response.DefaultExtension, received.DefaultExtension);
+            Equal(response.PluginInformation, received.PluginInformation);
+        });
+
         await RunAsync("Susieブリッジ応答の制御フレーム往復", async () =>
         {
             var response = new SusieBridgeResponse

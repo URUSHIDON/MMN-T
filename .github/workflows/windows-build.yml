@@ -33,6 +33,18 @@ jobs:
           dotnet publish SusieBridge/SusieBridge.csproj --configuration Release --runtime win-x86 --self-contained true --output artifacts/bridge-x86
           dotnet publish SusieBridge/SusieBridge.csproj --configuration Release --runtime win-x64 --self-contained true --output artifacts/bridge-x64
 
+      - name: Susieテスト用ネイティブIFプラグインをビルド
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force artifacts | Out-Null
+          $vswhere = Join-Path ${env:ProgramFiles(x86)} "Microsoft Visual Studio/Installer/vswhere.exe"
+          $vs = & $vswhere -latest -products * -property installationPath
+          if (-not $vs) { throw "Visual Studio Build Tools が見つかりません" }
+          $devCmd = Join-Path $vs "Common7/Tools/VsDevCmd.bat"
+          $command = "`"$devCmd`" -arch=x64 -host_arch=x64 && cl /nologo /LD /O2 /Fe:artifacts\\susie-test-if.dll SusieBridge.Tests\\NativeTestPlugin.cpp"
+          cmd.exe /d /s /c $command
+          if ($LASTEXITCODE -ne 0) { throw "Susieテスト用DLLのビルドに失敗しました" }
+
       - name: x86/x64プロセス起動・名前付きパイプ相互接続テスト
         shell: pwsh
         run: |
@@ -57,3 +69,18 @@ jobs:
 
           Test-CrossBitnessPipe $bridge32 $bridge64 "x86サーバー/x64クライアント"
           Test-CrossBitnessPipe $bridge64 $bridge32 "x64サーバー/x86クライアント"
+
+      - name: Susie GetPluginInfo DLLロード・ABIテスト
+        shell: pwsh
+        run: |
+          $bridge = (Resolve-Path "artifacts/bridge-x64/SusieBridge.exe").Path
+          $plugin = (Resolve-Path "artifacts/susie-test-if.dll").Path
+          $pipe = "MangaMeeyaNext-$([guid]::NewGuid().ToString('N'))"
+          $server = Start-Process -FilePath $bridge -ArgumentList @("--worker-server", $pipe) -PassThru -NoNewWindow
+          try {
+            & $bridge --pipe-plugin-info-client $pipe $plugin
+            if ($LASTEXITCODE -ne 0) { throw "Susie GetPluginInfo の呼び出しに失敗しました" }
+          }
+          finally {
+            if (-not $server.HasExited) { Stop-Process -Id $server.Id -Force }
+          }
