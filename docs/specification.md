@@ -456,7 +456,7 @@ NextではZIP・RARを重要対応対象とする。LZH等はライセンス・�
 - 書庫内画像のキーは書庫インスタンスごとの仮想キーとし、実ファイルパスとキャッシュキーを混同しない。
 - 横長画像判定はImageHeaderReaderでPNG/JPEG/GIF/BMP/TIFFのヘッダーを直接解析する。シーク不可の書庫ストリームに対応し、画像全体のメモリ展開を避ける。JPEGマーカー数・TIFF IFDエントリ数に上限を設け、ヘッダー走査は最大16MiBに制限する。切り詰めデータや異常に遠いIFDオフセットは安全に判定失敗として扱う。BigTIFF、特殊TIFFの寸法オフセット形式など未対応ケースは通常ページ扱いとなる可能性がある。
 - 書庫切替時は旧表示・先読みをキャンセルし、既に開始済みのデコード処理が完了してから旧書庫を破棄する。
-- Susie IFプラグインのDLLロード、GetPluginInfo/IsSupported/GetPictureInfo/GetPicture呼び出し、GetPictureのDIBペイロード転送、WPF BitmapSourceへの変換基盤まで実装済み。SusieBridgeProcessManagerを介したx86/x64実プロセス結合テストはCI成功（run 50982255279）。MainWindow/ImageCacheServiceへのローダー統合は未実装。
+- Susie IFプラグインのDLLロード、GetPluginInfo/IsSupported/GetPictureInfo/GetPicture呼び出し、GetPictureのDIBペイロード転送、WPF BitmapSourceへの変換基盤に加え、SusieImageLoaderServiceと通常ディスク画像のMainWindow/ImageCacheService統合まで実装済み。x86/x64テスト用ネイティブIF DLLによるサービス結合とBridge出力配置はCI確認済み。実在プラグイン互換性とWindows実機表示は未確認。
 - RAR4/RAR5、solid、分割書庫、暗号化書庫の対応範囲は、実際のサンプルで追加検証が必要。パスワード入力・複数ボリューム不足時のUI処理は未実装。ZIP/RARの書庫切替・画像表示・高速ページ送り・フォルダへの切替・終了時のファイル解放は実機テスト対象。
 
 ## 9.3 Susieプラグイン [合意・管理基盤/IFブリッジ初期実装済]
@@ -470,7 +470,7 @@ NextではZIP・RARを重要対応対象とする。LZH等はライセンス・�
   3. プラグイン優先、失敗時標準ローダー
   4. プラグインのみ
 - 初期設定は「標準ローダー優先、失敗時プラグイン」（`StandardFirst`）。`settings.json`の`SusieLoaderMode`に文字列で保存し、`StandardOnly` / `StandardFirst` / `SusieFirst` / `SusieOnly`を使用する。不正値・未知値は安全側の`StandardFirst`へ補正する。
-- 優先順位設定のデータモデルと既定値は実装済み。設定UIおよび画像読み込み経路への適用は後続工程。
+- ローダー優先順位設定は`settings.json`のデータモデルと通常ディスク画像の読み込み経路へ統合済み。既定値は`StandardFirst`。専用設定UIは未実装で、JSON直接編集による設定段階。
 - プラグインごとの優先順位を設定可能。未指定はファイル名順。
 - ファイル形式ごとに最速ローダーを自動選択する高度な方式は、複雑化や不具合のリスクがあるため現段階では保留する。
 - プラグイン管理画面は有効・無効・エラーのフィルタを初期実装。検索フィルタや詳細条件フィルタは初期対象外とする。
@@ -486,7 +486,7 @@ NextではZIP・RARを重要対応対象とする。LZH等はライセンス・�
 - 登録解除は登録情報の除外のみで、プラグインファイル自体を削除・移動しない。
 - 管理画面は有効・無効・エラーのフィルタ、列ヘッダーソート、優先順位変更、詳細別ウィンドウを備える。
 - 管理設定は `%AppData%\\MangaMeeyaNext\\plugins.json` に保存する。
-- プラグイン管理UI/PluginCatalog自身はDLLをロードしない。「有効」は管理上の有効設定であり、実行互換性の検証済みを意味しない。別プロセスのSusieBridgeにはDLLロード・IF API呼び出し機能を実装済みだが、現時点ではMainWindow/画像ローダーから起動・利用していない。管理画面の「リロード」は現段階ではカタログ再スキャンであり、実行中ブリッジのリロードではない。 `settings.json`にはローダー優先順位の既定値`StandardFirst`と4方式の文字列設定を追加済みだが、現段階では読み込み経路に未適用。
+- プラグイン管理UI/PluginCatalog自身はDLLをロードしない。「有効」は管理上の有効設定であり、実プラグインとの互換性検証済みを意味しない。MainWindow起動後、`StandardOnly`以外ではSusieImageLoaderServiceが有効な画像IFをBridge経由で検証・起動する。管理画面の「リロード」はカタログを再スキャンしたうえで、実行中Bridgeを停止・再起動して設定を反映する。プラグイン設定の変更は明示的なリロードまで実行中ローダーへ反映しない。
 
 ### ABI調査結果とNextの設計方針（2026-12-22）
 
@@ -525,9 +525,9 @@ Nextは64bitプロセスを基本とするため、次の分離構成を採用�
 - 画像データ本体はJSON/Base64へ埋め込まず、制御応答の直後にBITMAPINFOブロックと画素データをバイナリ転送する。合計512MiB上限を設ける。
 - CIではx86/x64ブリッジのプロセス起動・名前付きパイプ相互接続、x86/x64のネイティブIFテストDLLを用いたGetPictureInfo/GetPicture、メモリ所有権とペイロード転送を検証する。
 - SusieBridgeProcessManagerのStartPluginAsync/SendAsync/GetPicturePayloadAsyncを通したx86/x64実プロセス結合テストをCIで確認済み。起動Ping、IsSupportedのtrue/false、GetPictureInfo、GetPictureペイロード受信、同一プラグインへの並行要求の直列化、ローカル不正要求時のBridge維持、複数プラグインの分離、呼び出し元キャンセル、要求タイムアウト、ブリッジ破棄後の再起動・再取得、成功復旧時のLastError解除、正常停止を検証する。x86/x64ブリッジ単体のAPI/ABI試験は別のCI工程で継続する。
-- ProcessManagerの結合試験はテスト用x64 IF DLLによるもので、実在プラグインとの互換性やMainWindow/ImageCacheServiceへの統合を意味しない。
+- ProcessManagerの結合試験はx86/x64のテスト用ネイティブIF DLLによるもので、実在プラグインとの互換性やWindows実機での画像表示を保証しない。MainWindow/ImageCacheServiceへの通常ディスク画像経路の統合は別途ソースで確認済み。
 
-ブリッジ層とSusieBridgeProcessManagerのx86/x64結合テストは実装・CI確認済み。キャンセル・タイムアウト時の破棄と再起動も確認済み。ネイティブクラッシュ隔離、実プラグイン互換性、メインアプリからの実行経路は未確認。
+ブリッジ層とSusieBridgeProcessManagerのx86/x64結合テストは実装・CI確認済み。キャンセル・タイムアウト時の破棄と再起動も確認済み。通常ディスク画像のMainWindow/ImageCacheService実行経路もソース統合済みだが、実在プラグイン互換性とWindows実機表示は未確認。ネイティブクラッシュそのものの隔離も未確認。
 
 ### Susie ABIの具体的な呼び出し要件と注意点（調査整理）
 
@@ -576,7 +576,7 @@ Windows x64はWOW64によりx86アプリケーションを実行できる一方�
 - `PluginCatalogService` がプラグインファイルを検出し、拡張子から対象アーキテクチャを分類する。
 - `PluginCatalogSettings` が登録フォルダ、登録解除対象、有効状態、優先順位を保存する。
 - 管理画面から外部フォルダ登録、リロード、有効・無効切替、登録解除、優先順位変更、詳細表示を行う。
-- プラグイン管理UIは検出・登録・有効状態・優先順位を管理する。別層のBridgeはIF DLLロード、基本API呼び出し、画像DIB転送を実装済み。SusieBridgeProcessManagerはプラグインごとの個別プロセス管理、名前付きパイプ割当て、要求直列化、タイムアウト・障害処理を実装し、x86/x64実プロセス結合テストがCI成功（run 50982255279）。管理UIからの実行経路とMainWindow/ImageCacheServiceへの画像ローダー統合は未完了。
+- プラグイン管理UIは検出・登録・有効状態・優先順位を管理する。別層のBridgeはIF DLLロード、基本API呼び出し、画像DIB転送を実装済み。SusieBridgeProcessManagerはプラグインごとの個別プロセス管理、名前付きパイプ割当て、要求直列化、タイムアウト・障害処理を実装し、x86/x64実プロセス結合テストがCI成功。MainWindow起動・終了、管理画面リロード、通常ディスク画像のローダー/キャッシュ経路までソース統合済み。実プラグイン互換性と実機動作は未確認。
 
 仕様参照先：
 - https://toro.d.dooo.jp/dlsphapi.html
@@ -840,7 +840,7 @@ ZIPにはルート直下と`MangaMeeya v7.4b/`配下に同名ファイル群が�
 | ジェスチャー開始ボタン設定 | 実装済・直近コミット反映。直近テストで確認対象 |
 | 画像キャッシュ・先読み基盤 | 実装済・CI自動テスト成功。Windows実機で応答性・メモリ挙動の確認待ち |
 | ZIP/RAR書庫読み込み・MainWindow統合 | 実装済・ZIP自動テストあり。RAR実サンプル検証・Windows実機確認待ち |
-| Susieプラグイン管理 | 検出・管理UI・設定保存に加え、x86/x64ブリッジ、名前付きパイプ、IF API呼び出し、GetPicture DIB転送まで実装済。MainWindowからSusieBridgeProcessManagerを利用する画像ローダー/ImageCacheService統合、実プラグイン互換性は未完了 |
+| Susieプラグイン | 検出・管理UI、x86/x64 Bridge/IF API/DIB転送、SusieImageLoaderService、通常ディスク画像のMainWindow/ImageCacheService統合、Bridge配置まで実装。CIはテスト用ネイティブIF DLLで検証済み。実プラグイン互換性・Windows実機表示は未確認 |
 | ブックリスト・本棚・目次 | 原版調査・Next採否検討中 |
 | サムネイル機能の拡張 | 原版調査・Next採否検討中 |
 | Avisynth相当の画像フィルタ | 方針検討中 |
@@ -851,7 +851,7 @@ ZIPにはルート直下と`MangaMeeya v7.4b/`配下に同名ファイル群が�
 
 - 直前コミット `48a7c7e` の差分で削除されていたのは `SusieDibDecoder.cs` と `MangaMeeyaNext.Tests/Program.cs` 内のDIBテスト74行。いずれも `93f70a1` で復元済み。該当コミット差分上、ほかのファイル削除は確認されなかった。
 - DIBデコーダー本体と既存テストは復元後のCI run 50978688016でReleaseビルド・自動テスト成功を確認。
-- Susieのブリッジ層は、プロセス・名前付きパイプ・IF API呼び出し・GetPictureペイロード転送まで実装されている。SusieBridgeProcessManagerのx86/x64実要求結合テストもCI確認済み。MainWindow/ImageCacheServiceへの接続は未完了であり、管理画面から画像ローダー経由で実プラグインを利用できる状態ではない。
+- Susieのブリッジ層に加え、SusieImageLoaderService、MainWindowの通常ディスク画像経路、ImageCacheService共通キャッシュ、プラグイン管理画面の実行Bridgeリロード、終了時破棄までソース統合されている。CIはテスト用ネイティブIF DLLとBridge配置を検証済みだが、実在プラグインの互換性・Windows実機表示は未確認。
 - キーボード/マウス/ジェスチャー/ツールバーは初期実装済みだが、コマンドカタログは11種類。原版175コマンドやサイドボタン、ダブルクリック、長押し等を含む完全再現ではない。
 - キャッシュの容量・先読み設定値は `settings.json` に保存されるが、これらを編集する専用の一般ユーザー向け設定画面は未実装。JSON直接編集で変更する段階。
 - ログ管理、ZIPログ出力、エラー詳細の開閉状態保存、設定バックアップ/世代管理/インポート・エクスポート、ウィンドウ位置復元は合意・設計項目であり、現行mainで実装済みとは扱わない。
@@ -882,10 +882,12 @@ ZIPにはルート直下と`MangaMeeya v7.4b/`配下に同名ファイル群が�
 - [実装済] ZIP/RAR書庫の画像エントリ列挙・読み込み、画像キャッシュとのストリーム連携、MainWindowの書庫オープンUI。
 - [実機確認待ち] RAR4/RAR5・solid・分割書庫等の実サンプル検証。
 - [未実装] パスワード入力、不足ボリュームUI、エラー表示・再試行。
-- [実装済] Susieプラグイン検出・管理UI・優先順位・カタログ再スキャン操作。
-- [実装済・CI確認済] x86/x64ブリッジプロセス、名前付きパイプ、IFのGetPluginInfo/IsSupported/GetPictureInfo/GetPicture、GetPicture DIBペイロード転送。
-- [実装・CI結合確認済] SusieBridgeProcessManagerのx86/x64実プロセス結合（起動、IF要求、DIB受信、同一プラグイン要求直列化、複数プラグイン分離、キャンセル/タイムアウト後の再起動）。
-- [未完了] MainWindow/ImageCacheServiceへのローダー統合、実プラグイン互換性確認、ネイティブクラッシュ隔離の結合検証。
+- [UI実装済] Susieプラグイン検出・管理UI、登録/有効状態/優先順位の操作。
+- [基盤実装済・CI検証済] x86/x64 Bridge、名前付きパイプ、IF API、GetPicture DIB転送、SusieDibDecoder。
+- [アプリ統合済] SusieImageLoaderService、通常ディスク画像のMainWindow/ImageCacheService経路、4方式のローダー選択、プラグインリロード、終了時Bridge破棄、Bridge実行ファイルのビルド出力配置。
+- [CI検証済] x86/x64テスト用ネイティブIF DLLによるローダーサービス結合、Releaseビルド、Bridge出力配置確認。
+- [Windows実機確認待ち] 実在Susieプラグインによる画像表示、実ファイル形式の互換性、リロード/終了時の実プロセス挙動。
+- [未完了] 書庫エントリのSusieメモリ入力、AX書庫API、ネイティブクラッシュそのものの隔離検証。
 
 ## Phase 4：サムネイル・ファイルブラウズ
 - サムネイル一覧・表紙サムネイル。
@@ -1239,7 +1241,7 @@ RLE/JPEG/PNG等の圧縮DIB、BI_ALPHABITFIELDS、未知のヘッダーや不正
 - `StandardOnly` / `StandardFirst` / `SusieFirst` / `SusieOnly`の4方式をローダーサービスで扱う。既定値は`StandardFirst`。キャンセルはフォールバック対象にせず、そのまま呼び出し元へ伝える。
 - `ImageCacheService.GetDecodedAsync`を追加し、任意デコーダーの結果も既存の共有読み込み・同時実行制限・LRU・ピン留め・容量管理へ登録できるようにする。
 - CIではx86/x64のネイティブテストIF DLLを使い、GetPluginInfoからIsSupported、GetPicture、DIB→BitmapSource変換、StandardFirstのフォールバック、StandardOnlyの標準デコーダー選択をサービス経由で検証する（run 50991669599）。自動テスト68件成功・0件失敗（run 50991669599）。
-- この段階ではMainWindowの通常画像読み込み経路、プラグイン管理画面のリロード操作、ブリッジ実行ファイルのアプリ出力先への自動配置はまだ接続していない。これらを完了するまで、ユーザー向けのSusie画像表示機能は完成扱いにしない。
+- この段階のサービス単体結合はCIで確認済み。MainWindow統合、管理画面リロード、Bridge配置は次節で実装した。サービス単体のCI成功を実プラグイン互換性やWindows実機表示の確認とは扱わない。
 
 
 ## 23.8 MainWindowへのSusieローダー統合（初期）
@@ -1251,7 +1253,7 @@ RLE/JPEG/PNG等の圧縮DIB、BI_ALPHABITFIELDS、未知のヘッダーや不正
 - プラグインの設定変更は実行中ローダーのスナップショットへ即時反映せず、明示的なリロードで反映する。プラグインDLLは引き続きBridgeプロセス内だけでロードする。
 - MainWindow終了時は画像キャッシュを停止し、SusieBridgeProcessManagerを非同期で破棄してからウィンドウを閉じる。
 - SusieBridgeの自己完結x86/x64実行ファイルは、メインプロジェクトの通常Build後にアプリ出力先の`SusieBridge/x86`・`SusieBridge/x64`へ自動発行する。Visual StudioのDebug/ReleaseビルドとCIで同じ配置規則を使用する。
-- CIではアプリ出力先の両Bridge実行ファイルの存在、x86/x64プロセス起動・IPC、および既存ネイティブIF結合テストを検証する（run 50991669599）。実在する第三者SusieプラグインとSusie専用画像形式のWindows実機確認は未実施。
+- CIではアプリ出力先の両Bridge実行ファイルの存在、x86/x64プロセス起動・IPC、および既存ネイティブIF結合テストを検証する（run 50992111990）。実在する第三者SusieプラグインとSusie専用画像形式のWindows実機確認は未実施。
 
 
 ### Susie対応拡張子による画像ファイル列挙
@@ -1260,3 +1262,13 @@ RLE/JPEG/PNG等の圧縮DIB、BI_ALPHABITFIELDS、未知のヘッダーや不正
 - 有効な画像IFが宣言する拡張子を、フォルダ走査・ファイル選択・ドラッグ＆ドロップの画像候補に追加する。拡張子の大文字小文字と先頭ドットの有無を吸収し、複数拡張子の区切り（セミコロン、カンマ、縦棒、空白）を扱う。
 - 対応拡張子のファイルは標準ローダー優先設定でも通常の画像キャッシュ経路へ入り、標準デコード失敗時にSusie IFを問い合わせる。
 - GetPluginInfoで宣言された拡張子は候補列挙用の情報であり、最終的な対応可否は各ファイルに対するIsSupportedの結果で判断する。
+
+
+## 23.9 Susie統合の状態境界（2026-12-22）
+
+- **UI実装済み：** プラグイン管理画面で登録・有効/無効・優先順位を操作できる。ローダー優先順位の専用設定UIは未実装で、`settings.json`の値を使う。
+- **基盤実装済み：** x86/x64 Bridge、Susie IF API、DIB受信・変換、SusieImageLoaderService、ImageCacheServiceの任意デコーダー経路。
+- **アプリ本体への統合済み：** 通常のディスク画像はMainWindowからローダーサービスを経由し、標準/ Susie優先順位設定を適用する。Susie画像は通常画像と同じキャッシュ・先読み経路を使う。書庫画像は従来のWPFストリーム経路のままで、Susieメモリ入力は未統合。
+- **CI検証済み：** Releaseビルド、x86/x64 Bridge出力配置、テスト用ネイティブIF DLLによるサービス結合。直近CI run `50992111990`。
+- **Windows実機確認待ち：** 実在プラグインによる実画像表示、Susie専用拡張子の列挙とファイル選択UI、管理画面リロード・終了時の実プロセス挙動。
+- **未検証のテスト範囲：** サービス結合テストは`SusieOnly`、`StandardFirst`、`StandardOnly`を確認している。`SusieFirst`の成功/フォールバック、複数プラグインのロード失敗後の継続は専用テスト未実施。これらをCI検証済みと記載しない。
