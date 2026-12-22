@@ -31,7 +31,9 @@ public sealed class SusiePluginEntry
     };
     public string StatusLabel => !IsPresent ? "ファイルなし"
         : !string.IsNullOrWhiteSpace(LastError) ? "エラー"
-        : IsEnabled ? "有効（未検証）" : "無効";
+        : !IsEnabled ? "無効"
+        : !string.IsNullOrWhiteSpace(DefaultExtension) ? "有効（画像IF確認済み）"
+        : "有効（未検証）";
 }
 
 public sealed class PluginCatalogSettings
@@ -87,6 +89,10 @@ public sealed class PluginCatalogSettings
         {
             plugin.Path = NormalizePath(plugin.Path);
             plugin.SourceDirectory = NormalizePath(plugin.SourceDirectory);
+            plugin.LastError ??= "";
+            plugin.DefaultExtension ??= "";
+            plugin.PluginName ??= "";
+            plugin.PluginFormatName ??= "";
             plugin.Priority = Math.Clamp(plugin.Priority, 0, 100000);
         }
         Plugins = Plugins.Where(p => !string.IsNullOrWhiteSpace(p.Path))

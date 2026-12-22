@@ -136,7 +136,7 @@ public partial class PluginManagerWindow : Window
             {
                 IsReadOnly = true, TextWrapping = TextWrapping.Wrap,
                 VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Margin = new Thickness(12),
-                Text = $"ファイル名: {p.FileName}\nパス: {p.Path}\n形式: {p.Extension}\nアーキテクチャ: {p.ArchitectureLabel}\n状態: {p.StatusLabel}\n有効: {p.IsEnabled}\n優先順位: {p.Priority}\n検出元: {p.SourceDirectory}\nエラー: {p.LastError}\n\n注: 現段階ではSPI DLLをロード・実行していません。"
+                Text = $"ファイル名: {p.FileName}\nプラグイン名: {p.PluginName}\n標準拡張子: {p.DefaultExtension}\n形式名: {p.PluginFormatName}\nパス: {p.Path}\n形式: {p.Extension}\nアーキテクチャ: {p.ArchitectureLabel}\n状態: {p.StatusLabel}\n有効: {p.IsEnabled}\n優先順位: {p.Priority}\n検出元: {p.SourceDirectory}\nエラー: {p.LastError}\n\n注: 有効/無効や優先順位の変更は「リロード」後に実行中のローダーへ反映されます。"
             }
         };
         details.ShowDialog();
