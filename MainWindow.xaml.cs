@@ -1497,7 +1497,9 @@ namespace MangaMeeyaNext
 
             bool recognized = _gestureMoved &&
                 GetGesturePathLength(_gesturePoints) >= _gestureSettings.MinimumDistance;
-            string gesture = recognized ? RecognizeGesture(_gesturePoints) : string.Empty;
+            string gesture = recognized
+                ? GesturePathRecognizer.Recognize(_gesturePoints, _gestureSettings)
+                : string.Empty;
 
             _gestureInProgress = false;
             if (ImageViewport.IsMouseCaptured) ImageViewport.ReleaseMouseCapture();
@@ -1538,77 +1540,6 @@ namespace MangaMeeyaNext
             return length;
         }
 
-        private string RecognizeGesture(IReadOnlyList<Point> points)
-        {
-            if (points.Count < 2) return string.Empty;
-            double epsilon = 18.0 - (_gestureSettings.Strictness / 100.0 * 16.0);
-            List<Point> simplified = SimplifyGesturePath(points, epsilon);
-            var directions = new List<string>();
-            for (int i = 1; i < simplified.Count; i++)
-            {
-                Vector delta = simplified[i] - simplified[i - 1];
-                if (delta.Length < _gestureSettings.MinimumDistance * 0.25) continue;
-                string direction = DirectionFromVector(delta, _gestureSettings.AllowDiagonal);
-                if (directions.Count == 0 || directions[^1] != direction)
-                    directions.Add(direction);
-            }
-            return string.Join(">", directions);
-        }
-
-        private static List<Point> SimplifyGesturePath(IReadOnlyList<Point> points, double epsilon)
-        {
-            if (points.Count <= 2) return points.ToList();
-            var keep = new bool[points.Count];
-            keep[0] = keep[^1] = true;
-            SimplifyGestureSegment(points, 0, points.Count - 1, epsilon, keep);
-            return points.Where((point, index) => keep[index]).ToList();
-        }
-
-        private static void SimplifyGestureSegment(IReadOnlyList<Point> points, int first, int last, double epsilon, bool[] keep)
-        {
-            if (last <= first + 1) return;
-            Vector line = points[last] - points[first];
-            double lengthSquared = line.LengthSquared;
-            double maxDistance = -1;
-            int selected = -1;
-            for (int i = first + 1; i < last; i++)
-            {
-                double distance;
-                if (lengthSquared <= double.Epsilon)
-                    distance = (points[i] - points[first]).Length;
-                else
-                {
-                    Vector offset = points[i] - points[first];
-                    double t = Math.Clamp((offset.X * line.X + offset.Y * line.Y) / lengthSquared, 0, 1);
-                    distance = (points[i] - (points[first] + t * line)).Length;
-                }
-                if (distance > maxDistance) { maxDistance = distance; selected = i; }
-            }
-            if (maxDistance > epsilon && selected > first)
-            {
-                keep[selected] = true;
-                SimplifyGestureSegment(points, first, selected, epsilon, keep);
-                SimplifyGestureSegment(points, selected, last, epsilon, keep);
-            }
-        }
-
-        private static string DirectionFromVector(Vector delta, bool allowDiagonal)
-        {
-            double degrees = Math.Atan2(delta.Y, delta.X) * 180.0 / Math.PI;
-            int sector = (int)Math.Round(degrees / (allowDiagonal ? 45.0 : 90.0)) * (allowDiagonal ? 1 : 2);
-            return (((sector % 8) + 8) % 8) switch
-            {
-                0 => "R",
-                1 => "DR",
-                2 => "D",
-                3 => "DL",
-                4 => "L",
-                5 => "UL",
-                6 => "U",
-                _ => "UR"
-            };
-        }
-
         private void UpdateGestureOverlay()
         {
             if (!_gestureInProgress) return;
@@ -1617,7 +1548,7 @@ namespace MangaMeeyaNext
                 ? new PointCollection(_gesturePoints)
                 : new PointCollection();
 
-            string recognized = RecognizeGesture(_gesturePoints);
+            string recognized = GesturePathRecognizer.Recognize(_gesturePoints, _gestureSettings);
             GestureDirectionText.Text = _gestureSettings.ShowRecognizedDirections
                 ? (string.IsNullOrEmpty(recognized) ? "方向を認識中…" : GestureSettings.FormatGesture(recognized))
                 : string.Empty;

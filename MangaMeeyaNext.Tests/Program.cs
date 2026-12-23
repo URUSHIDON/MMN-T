@@ -3,6 +3,7 @@ using System.Buffers.Binary;
 using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
+using System.Windows;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 
@@ -16,6 +17,63 @@ internal static class Program
     [STAThread]
     private static async Task Main()
     {
+        Run("ジェスチャー認識は短いL字の折れ曲がりを斜め1本へ潰さない", () =>
+        {
+            var settings = new GestureSettings
+            {
+                MinimumDistance = 35,
+                Strictness = 0,
+                AllowDiagonal = true
+            };
+            Point[] points = { new(0, 0), new(20, 0), new(20, 20) };
+            Equal("R>D", GesturePathRecognizer.Recognize(points, settings));
+        });
+
+        Run("ジェスチャー認識は8方向設定で斜め方向を認識する", () =>
+        {
+            var settings = new GestureSettings { AllowDiagonal = true };
+            Point[] points = { new(0, 0), new(50, 50) };
+            Equal("DR", GesturePathRecognizer.Recognize(points, settings));
+        });
+
+        Run("ジェスチャー認識は4方向設定で斜め移動を縦横へ分類する", () =>
+        {
+            var settings = new GestureSettings { AllowDiagonal = false };
+            Point[] points = { new(0, 0), new(30, 60) };
+            Equal("D", GesturePathRecognizer.Recognize(points, settings));
+        });
+
+        Run("ジェスチャー判定厳しさは折れ曲がりの保持に反映する", () =>
+        {
+            Point[] points = { new(0, 0), new(10, 5), new(40, 0) };
+            var tolerant = new GestureSettings
+            {
+                MinimumDistance = 35,
+                Strictness = 0,
+                AllowDiagonal = true
+            };
+            var strict = new GestureSettings
+            {
+                MinimumDistance = 35,
+                Strictness = 100,
+                AllowDiagonal = true
+            };
+            Equal("R", GesturePathRecognizer.Recognize(points, tolerant));
+            Equal("DR>R", GesturePathRecognizer.Recognize(points, strict));
+        });
+
+        Run("ジェスチャー認識は短い直線の揺れを単純化する", () =>
+        {
+            var settings = new GestureSettings
+            {
+                MinimumDistance = 35,
+                Strictness = 65,
+                AllowDiagonal = true
+            };
+            Point[] points = { new(0, 0), new(20, 2), new(40, -2), new(60, 0) };
+            Equal("R", GesturePathRecognizer.Recognize(points, settings));
+        });
+
         await RunAsync("大量フォルダーの自然順ソート中もキャンセルを定期確認する", async () =>
         {
             string folder = Path.Combine(Path.GetTempPath(), $"MangaMeeyaNext-sort-{Guid.NewGuid():N}");
