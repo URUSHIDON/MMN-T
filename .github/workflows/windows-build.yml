@@ -7,8 +7,83 @@ on:
     branches: [ main ]
   workflow_dispatch:
 
+# 同じPR/ブランチの古い実行は、新しい要求が来た時点で停止する。
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
 jobs:
+  changes:
+    name: 変更範囲の判定
+    runs-on: ubuntu-latest
+    outputs:
+      windows: ${{ steps.detect.outputs.windows }}
+    steps:
+      - name: ソースを取得
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Windows検証が必要か判定
+        id: detect
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PUSH_BEFORE: ${{ github.event.before }}
+          PUSH_SHA: ${{ github.sha }}
+        run: |
+          if [[ "$EVENT_NAME" == "pull_request" ]]; then
+            base="$PR_BASE_SHA"
+            head="$PR_HEAD_SHA"
+          elif [[ "$EVENT_NAME" == "push" ]]; then
+            base="$PUSH_BEFORE"
+            head="$PUSH_SHA"
+            if [[ "$base" =~ ^0+$ ]]; then
+              echo "windows=true" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+          else
+            # workflow_dispatch は明示実行なので必ずフル検証する。
+            echo "windows=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          if ! git cat-file -e "$base^{commit}" 2>/dev/null ||
+             ! git cat-file -e "$head^{commit}" 2>/dev/null; then
+            echo "比較対象を取得できないためWindows検証を実行します。"
+            echo "windows=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          files="$(git diff --name-only "$base" "$head")"
+          if [[ -z "$files" ]]; then
+            echo "変更ファイルを特定できないためWindows検証を実行します。"
+            echo "windows=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          windows=false
+          while IFS= read -r file; do
+            [[ -z "$file" ]] && continue
+            case "$file" in
+              *.md) ;;
+              *)
+                windows=true
+                break
+                ;;
+            esac
+          done <<< "$files"
+
+          echo "windows=$windows" >> "$GITHUB_OUTPUT"
+          echo "Windows検証が必要: $windows"
+          echo "$files"
+
   build:
+    name: Windows Release・Susie検証
+    needs: changes
+    if: needs.changes.outputs.windows == 'true'
     runs-on: windows-latest
     steps:
       - name: ソースを取得
@@ -82,7 +157,6 @@ jobs:
           Test-CrossBitnessPipe $bridge32 $bridge64 "x86サーバー/x64クライアント"
           Test-CrossBitnessPipe $bridge64 $bridge32 "x64サーバー/x86クライアント"
 
-
       - name: Susie IsSupported APIの実ロード・形式判定テスト
         shell: pwsh
         run: |
@@ -154,7 +228,6 @@ jobs:
               if (-not $server.WaitForExit(1000)) { Stop-Process -Id $server.Id -Force -ErrorAction SilentlyContinue }
             }
           }
-
 
       - name: Susie GetPicture x86/x64 DIB取得・メモリ所有権・IPC転送テスト
         shell: pwsh
