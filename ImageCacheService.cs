@@ -35,7 +35,7 @@ public sealed class ImageCacheService : IDisposable
                 LazyThreadSafetyMode.ExecutionAndPublication);
         }
 
-        public Task<BitmapSource> Task => _task.Value;
+        public Task<BitmapSource> CompletionTask => _task.Value;
 
         public bool TryAcquire(out Task<BitmapSource> task)
         {
@@ -225,11 +225,11 @@ public sealed class ImageCacheService : IDisposable
                 // 旧タスクを辞書から先に捨てないことで、書庫破棄側の完了待ちも維持する。
                 try
                 {
-                    await operation.Task.WaitAsync(cancellationToken).ConfigureAwait(false);
+                    await operation.CompletionTask.WaitAsync(cancellationToken).ConfigureAwait(false);
                 }
                 catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested) { }
                 catch (Exception) { }
-                if (operation.Task.IsCompleted)
+                if (operation.CompletionTask.IsCompleted)
                     RemoveInflight(cacheKey, operation);
                 continue;
             }
@@ -295,7 +295,7 @@ public sealed class ImageCacheService : IDisposable
             .Where(key => !string.IsNullOrWhiteSpace(key))
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .Select(key => _inflight.TryGetValue(key, out InflightLoad? item)
-                ? item.Task
+                ? item.CompletionTask
                 : null)
             .Where(task => task is not null)
             .Cast<Task<BitmapSource>>()
