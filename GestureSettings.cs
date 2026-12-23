@@ -69,8 +69,10 @@ namespace MangaMeeyaNext
         public void Normalize()
         {
             if (TriggerButton is not ("Right" or "Middle")) TriggerButton = "Right";
-            MinimumDistance = Math.Clamp(MinimumDistance, 15, 120);
-            Strictness = Math.Clamp(Strictness, 0, 100);
+            MinimumDistance = double.IsFinite(MinimumDistance)
+                ? Math.Clamp(MinimumDistance, 15, 120) : 35;
+            Strictness = double.IsFinite(Strictness)
+                ? Math.Clamp(Strictness, 0, 100) : 65;
             var oldDefaults = new Dictionary<string, string>
             {
                 ["NextPage"] = "L", ["PreviousPage"] = "R", ["FirstPage"] = "UL",
