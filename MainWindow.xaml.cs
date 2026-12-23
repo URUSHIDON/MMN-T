@@ -1233,16 +1233,26 @@ namespace MangaMeeyaNext
                         break;
                     }
 
-                    if (_spreadMode && direction > 0)
+                    try
                     {
-                        await EnsureLandscapeImagesAsync(
-                            currentIndex, Math.Min(_imageFiles.Count - 1, currentIndex + 1));
+                        if (_spreadMode && direction > 0)
+                        {
+                            await EnsureLandscapeImagesAsync(
+                                currentIndex, Math.Min(_imageFiles.Count - 1, currentIndex + 1));
+                        }
+                        else if (_spreadMode && direction < 0 &&
+                            !_previousDisplayStartCache.ContainsKey(currentIndex))
+                        {
+                            // 直接ページ指定などで履歴がない場合だけ、過去の寸法情報を非同期で準備する。
+                            await EnsureLandscapeImagesAsync(0, currentIndex - 1);
+                        }
                     }
-                    else if (_spreadMode && direction < 0 &&
-                        !_previousDisplayStartCache.ContainsKey(currentIndex))
+                    catch (OperationCanceledException)
                     {
-                        // 直接ページ指定などで履歴がない場合だけ、過去の寸法情報を非同期で準備する。
-                        await EnsureLandscapeImagesAsync(0, currentIndex - 1);
+                        // ソース切替で旧世代の寸法判定がキャンセルされた場合は、
+                        // async void の未処理例外にせず、古いページ移動を破棄する。
+                        _pendingPageDelta = 0;
+                        break;
                     }
 
                     if (sourceRequest != _sourceOpenRequestId)
@@ -1314,7 +1324,15 @@ namespace MangaMeeyaNext
             int sourceRequest = _sourceOpenRequestId;
             int navigationRequest = _navigationRequestId;
             _pendingPageDelta = 0;
-            await EnsureLandscapeImagesAsync(0, _imageFiles.Count - 1);
+            try
+            {
+                await EnsureLandscapeImagesAsync(0, _imageFiles.Count - 1);
+            }
+            catch (OperationCanceledException)
+            {
+                // ソース切替で旧世代の寸法判定がキャンセルされた場合はページ移動を破棄する。
+                return;
+            }
             if (navigationRequest != _navigationRequestId ||
                 sourceRequest != _sourceOpenRequestId || _closeCleanupStarted) return;
             _currentIndex = FindLastDisplayStartIndex();
