@@ -429,6 +429,7 @@ namespace MangaMeeyaNext
             var requestCts = new CancellationTokenSource();
             _archiveOpenCts = requestCts;
             CancelPendingPageSeek();
+            _pendingPageDelta = 0;
             int requestId = ++_sourceOpenRequestId;
             Mouse.OverrideCursor = Cursors.Wait;
             ArchiveImageCollection? opened = null;
@@ -668,6 +669,7 @@ namespace MangaMeeyaNext
             _archiveOpenCts?.Cancel();
             _folderEnumerationCts?.Cancel();
             CancelPendingPageSeek();
+            _pendingPageDelta = 0;
             var requestCts = new CancellationTokenSource();
             _folderEnumerationCts = requestCts;
             Mouse.OverrideCursor = Cursors.Wait;
