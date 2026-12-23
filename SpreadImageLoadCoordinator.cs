@@ -27,22 +27,28 @@ public static class SpreadImageLoadCoordinator
         ArgumentException.ThrowIfNullOrWhiteSpace(firstPath);
         cancellationToken.ThrowIfCancellationRequested();
 
-        (T? firstImage, Exception? firstError) =
-            await TryLoadAsync(loadAsync, firstPath, cancellationToken).ConfigureAwait(false);
-
         if (secondPath is null)
         {
+            (T? firstImage, Exception? firstError) =
+                await TryLoadAsync(loadAsync, firstPath, cancellationToken).ConfigureAwait(false);
             cancellationToken.ThrowIfCancellationRequested();
             return new SpreadImageLoadResult<T>(firstImage, firstError, null, null);
         }
 
-        cancellationToken.ThrowIfCancellationRequested();
-        (T? secondImage, Exception? secondError) =
-            await TryLoadAsync(loadAsync, secondPath, cancellationToken).ConfigureAwait(false);
+        // 両方の読み込みを先に開始し、片側の遅いI/Oやデコードで反対側を待たせない。
+        // TryLoadAsyncが個別の失敗を結果へ変換するため、片側の失敗はもう片側を中断しない。
+        Task<(T? Image, Exception? Error)> firstTask =
+            TryLoadAsync(loadAsync, firstPath, cancellationToken);
+        Task<(T? Image, Exception? Error)> secondTask =
+            TryLoadAsync(loadAsync, secondPath, cancellationToken);
 
+        (T? Image, Exception? Error)[] results =
+            await Task.WhenAll(firstTask, secondTask).ConfigureAwait(false);
         cancellationToken.ThrowIfCancellationRequested();
+
         return new SpreadImageLoadResult<T>(
-            firstImage, firstError, secondImage, secondError);
+            results[0].Image, results[0].Error,
+            results[1].Image, results[1].Error);
     }
 
     private static async Task<(T? Image, Exception? Error)> TryLoadAsync<T>(
