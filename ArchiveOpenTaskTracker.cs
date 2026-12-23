@@ -31,7 +31,10 @@ public sealed class ArchiveOpenTaskTracker
         {
             Task[] pending;
             lock (_sync)
+            {
+                _pending.RemoveWhere(task => task.IsCompleted);
                 pending = _pending.ToArray();
+            }
 
             if (pending.Length == 0)
                 return;
