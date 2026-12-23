@@ -54,14 +54,6 @@ public sealed class SusieBridgeFailurePolicy
         return disabled;
     }
 
-    public bool RecordFailure(SusiePluginEntry plugin, DateTimeOffset? now = null)
-    {
-        ArgumentNullException.ThrowIfNull(plugin);
-        bool disabled = RecordFailure(plugin.Path, now);
-        if (disabled) plugin.IsAutoDisabled = true;
-        return disabled;
-    }
-
     public void RecordSuccess(string pluginPath)
     {
         lock (_sync) _failures.Remove(Normalize(pluginPath));
