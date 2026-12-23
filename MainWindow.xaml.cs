@@ -992,9 +992,13 @@ namespace MangaMeeyaNext
         {
             return _landscapeImageCache.GetAsync(
                 path,
-                () => archiveSource is not null
-                    ? archiveSource.Collection.OpenImageStream(archiveSource.Entry)
-                    : new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete),
+                token =>
+                {
+                    token.ThrowIfCancellationRequested();
+                    return archiveSource is not null
+                        ? archiveSource.Collection.OpenImageStream(archiveSource.Entry, token)
+                        : new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+                },
                 cancellationToken);
         }
 

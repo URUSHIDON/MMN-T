@@ -99,6 +99,53 @@ internal static class Program
             Equal(2, openCount);
         });
 
+        await RunAsync("ソース切替時に古い横長画像判定の待機列をキャンセルする", async () =>
+        {
+            var cache = new ImageLandscapeCache();
+            var bothStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            int openCount = 0;
+
+            Func<CancellationToken, Stream> oldSource = _ =>
+            {
+                if (Interlocked.Increment(ref openCount) == 2)
+                    bothStarted.TrySetResult();
+                release.Task.GetAwaiter().GetResult();
+                return new MemoryStream(Array.Empty<byte>());
+            };
+
+            Task<bool> first = cache.GetAsync("old-image-1", oldSource);
+            Task<bool> second = cache.GetAsync("old-image-2", oldSource);
+            await bothStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            Task<bool> queued = cache.GetAsync("old-image-3", oldSource);
+
+            cache.Clear();
+
+            async Task ExpectCancellation(Task<bool> task)
+            {
+                try
+                {
+                    await task;
+                    throw new InvalidOperationException("旧ソースの判定待機がキャンセルされませんでした。");
+                }
+                catch (OperationCanceledException) { }
+            }
+
+            await Task.WhenAll(
+                ExpectCancellation(first),
+                ExpectCancellation(second),
+                ExpectCancellation(queued));
+            Equal(2, openCount);
+
+            release.SetResult();
+            await cache.GetAsync("new-image", _ => new MemoryStream(Array.Empty<byte>()))
+                .WaitAsync(TimeSpan.FromSeconds(5));
+            Equal(false, cache.TryGet("old-image-1", out _));
+            Equal(false, cache.TryGet("old-image-2", out _));
+            Equal(false, cache.TryGet("old-image-3", out _));
+            Equal(true, cache.TryGet("new-image", out _));
+        });
+
         await RunAsync("横長画像ヘッダーの同時読み取り数を全体で制限する", async () =>
         {
             var cache = new ImageLandscapeCache();
@@ -1832,6 +1879,49 @@ internal static class Program
             }
         });
 
+
+        await RunAsync("書庫ヘッダー読み取りのゲート待機をキャンセルできる", async () =>
+        {
+            string path = Path.Combine(Path.GetTempPath(), $"mangameeya-header-gate-cancel-{Guid.NewGuid():N}.zip");
+            try
+            {
+                using (var file = new FileStream(path, FileMode.CreateNew, FileAccess.ReadWrite))
+                using (var zip = new System.IO.Compression.ZipArchive(
+                    file, System.IO.Compression.ZipArchiveMode.Create, leaveOpen: false))
+                {
+                    foreach (string name in new[] { "one.png", "two.png" })
+                    {
+                        var entry = zip.CreateEntry(name);
+                        await using var stream = entry.Open();
+                        await stream.WriteAsync(new byte[] { 1, 2, 3 });
+                    }
+                }
+
+                using var collection = ArchiveImageCollection.Open(path);
+                using Stream firstLease = collection.OpenImageStream(collection.Images[0]);
+                using var cancellation = new CancellationTokenSource();
+                Task<Stream> waiting = Task.Run(() =>
+                    collection.OpenImageStream(collection.Images[1], cancellation.Token));
+                await Task.Delay(50);
+                cancellation.Cancel();
+
+                bool cancelled = false;
+                try
+                {
+                    using Stream ignored = await waiting.WaitAsync(TimeSpan.FromSeconds(5));
+                }
+                catch (OperationCanceledException) { cancelled = true; }
+                Equal(true, cancelled);
+
+                firstLease.Dispose();
+                using Stream nextLease = collection.OpenImageStream(collection.Images[1]);
+                Equal(true, nextLease.CanRead);
+            }
+            finally
+            {
+                if (File.Exists(path)) File.Delete(path);
+            }
+        });
 
         await RunAsync("書庫ヘッダー判定と画像展開が独立して進行する", async () =>
         {
