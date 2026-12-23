@@ -2388,16 +2388,24 @@ internal static class Program
 
         Run("BMPの不正なDIBサイズと画素オフセットを拒否", () =>
         {
-            byte[] bmp = new byte[38];
-            bmp[0] = (byte)'B';
-            bmp[1] = (byte)'M';
-            BinaryPrimitives.WriteUInt32LittleEndian(bmp.AsSpan(10, 4), 25);
-            BinaryPrimitives.WriteUInt32LittleEndian(bmp.AsSpan(14, 4), 12);
-            BinaryPrimitives.WriteUInt16LittleEndian(bmp.AsSpan(18, 2), 2);
-            BinaryPrimitives.WriteUInt16LittleEndian(bmp.AsSpan(20, 2), 3);
-            BinaryPrimitives.WriteUInt16LittleEndian(bmp.AsSpan(22, 2), 1);
-            using var stream = new MemoryStream(bmp);
-            Equal<ImageDimensions?>(null, ImageHeaderReader.TryReadDimensions(stream));
+            byte[] invalidDib = new byte[54];
+            invalidDib[0] = (byte)'B';
+            invalidDib[1] = (byte)'M';
+            BinaryPrimitives.WriteUInt32LittleEndian(invalidDib.AsSpan(10, 4), 54);
+            BinaryPrimitives.WriteUInt32LittleEndian(invalidDib.AsSpan(14, 4), 24);
+            using (var invalidDibStream = new MemoryStream(invalidDib))
+                Equal<ImageDimensions?>(null, ImageHeaderReader.TryReadDimensions(invalidDibStream));
+
+            byte[] invalidOffset = new byte[38];
+            invalidOffset[0] = (byte)'B';
+            invalidOffset[1] = (byte)'M';
+            BinaryPrimitives.WriteUInt32LittleEndian(invalidOffset.AsSpan(10, 4), 25);
+            BinaryPrimitives.WriteUInt32LittleEndian(invalidOffset.AsSpan(14, 4), 12);
+            BinaryPrimitives.WriteUInt16LittleEndian(invalidOffset.AsSpan(18, 2), 2);
+            BinaryPrimitives.WriteUInt16LittleEndian(invalidOffset.AsSpan(20, 2), 3);
+            BinaryPrimitives.WriteUInt16LittleEndian(invalidOffset.AsSpan(22, 2), 1);
+            using var invalidOffsetStream = new MemoryStream(invalidOffset);
+            Equal<ImageDimensions?>(null, ImageHeaderReader.TryReadDimensions(invalidOffsetStream));
         });
 
         Run("切り詰められた画像ヘッダーを安全に拒否", () =>
