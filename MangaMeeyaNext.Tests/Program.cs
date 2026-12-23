@@ -1577,7 +1577,8 @@ internal static class Program
                 }
                 catch (OperationCanceledException) { repeatedRequestTimedOut = true; }
                 Equal(true, repeatedRequestTimedOut);
-                Equal(failure < 3, repeatedTimeoutPlugin.IsEnabled);
+                Equal(true, repeatedTimeoutPlugin.IsEnabled);
+                Equal(failure >= 3, repeatedTimeoutPlugin.IsAutoDisabled);
             }
             Equal(false, string.IsNullOrWhiteSpace(repeatedTimeoutPlugin.LastError));
             Equal(1, manager.ActivePluginPaths.Count);
