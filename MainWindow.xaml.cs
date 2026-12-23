@@ -694,7 +694,7 @@ namespace MangaMeeyaNext
                 _displayedImagePaths = Array.Empty<string>();
                 _imageCache.SetPinnedPaths(Array.Empty<string>());
                 ImagePlaceholder.Text =
-                    $"画像を読み込めません\n{GetImageDisplayName(displayPaths[0])}";
+                    $"画像を読み込めません\n{GetImageDisplayName(displayPaths[0])}\n{ex.Message}";
                 ImageErrorDetailText.Text = ex.ToString();
                 ImageErrorDetailsToggle.Visibility = Visibility.Visible;
                 UpdateErrorDetailVisibility();
@@ -1557,7 +1557,7 @@ namespace MangaMeeyaNext
             {
                 MessageBox.Show(
                     this,
-                    $"エラー詳細の表示設定を保存できませんでした。\\n\\n{ex.Message}",
+                    $"エラー詳細の表示設定を保存できませんでした。\n\n{ex.Message}",
                     "設定保存エラー",
                     MessageBoxButton.OK,
                     MessageBoxImage.Warning);
