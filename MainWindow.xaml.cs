@@ -60,6 +60,7 @@ namespace MangaMeeyaNext
         private CancellationTokenSource? _pageSeekCts;
         private CancellationTokenSource? _lastPageNavigationCts;
         private CancellationTokenSource? _pageNormalizationCts;
+        private CancellationTokenSource? _pageNavigationCts;
 
         private sealed record ArchiveImageSource(
             ArchiveImageCollection Collection,
@@ -428,6 +429,7 @@ namespace MangaMeeyaNext
             var requestCts = new CancellationTokenSource();
             _archiveOpenCts = requestCts;
             CancelPendingPageSeek();
+            _pendingPageDelta = 0;
             int requestId = ++_sourceOpenRequestId;
             Mouse.OverrideCursor = Cursors.Wait;
             ArchiveImageCollection? opened = null;
@@ -667,6 +669,7 @@ namespace MangaMeeyaNext
             _archiveOpenCts?.Cancel();
             _folderEnumerationCts?.Cancel();
             CancelPendingPageSeek();
+            _pendingPageDelta = 0;
             var requestCts = new CancellationTokenSource();
             _folderEnumerationCts = requestCts;
             Mouse.OverrideCursor = Cursors.Wait;
@@ -1232,7 +1235,11 @@ namespace MangaMeeyaNext
         {
             if (_imageFiles.Count == 0 || offset == 0 || _closeCleanupStarted) return;
 
-            CancelPendingPageSeek();
+            // 同じ方向への連続入力は進行中の寸法判定を共有し、逆方向へ転じた場合だけ待機を解除する。
+            bool continuesSameDirection = _isProcessingNavigation &&
+                _pendingPageDelta != 0 &&
+                Math.Sign(_pendingPageDelta) == Math.Sign(offset);
+            CancelPendingPageSeek(cancelPageNavigation: !continuesSameDirection);
             _pendingPageDelta = Math.Clamp(_pendingPageDelta + Math.Sign(offset), -1000, 1000);
             if (_isProcessingNavigation) return;
 
@@ -1250,32 +1257,52 @@ namespace MangaMeeyaNext
                         break;
                     }
 
+                    var navigationCts = new CancellationTokenSource();
+                    _pageNavigationCts = navigationCts;
                     try
                     {
                         if (_spreadMode && direction > 0)
                         {
                             await EnsureLandscapeImagesAsync(
-                                currentIndex, Math.Min(_imageFiles.Count - 1, currentIndex + 1));
+                                currentIndex,
+                                Math.Min(_imageFiles.Count - 1, currentIndex + 1),
+                                navigationCts.Token);
                         }
                         else if (_spreadMode && direction < 0 &&
                             !_previousDisplayStartCache.ContainsKey(currentIndex))
                         {
                             // 直接ページ指定などで履歴がない場合だけ、過去の寸法情報を非同期で準備する。
-                            await EnsureLandscapeImagesAsync(0, currentIndex - 1);
+                            await EnsureLandscapeImagesAsync(
+                                0, currentIndex - 1, navigationCts.Token);
                         }
                     }
                     catch (OperationCanceledException)
                     {
-                        // ソース切替で旧世代の寸法判定がキャンセルされた場合は、
-                        // async void の未処理例外にせず、古いページ移動を破棄する。
-                        _pendingPageDelta = 0;
-                        break;
+                        // 逆方向への入力・ソース切替で古くなった待機だけを解除する。
+                        // 後続ページ操作が残っていれば、最新のソースと位置でループを続ける。
+                        if (_pendingPageDelta == 0 || _closeCleanupStarted || _imageFiles.Count == 0)
+                        {
+                            _pendingPageDelta = 0;
+                            break;
+                        }
+                        continue;
+                    }
+                    finally
+                    {
+                        if (ReferenceEquals(_pageNavigationCts, navigationCts))
+                            _pageNavigationCts = null;
+                        navigationCts.Dispose();
                     }
 
                     if (sourceRequest != _sourceOpenRequestId)
                     {
-                        _pendingPageDelta = 0;
-                        break;
+                        // ソース切替直後に新しいソースへのページ操作が入っていれば、それを捨てない。
+                        if (_pendingPageDelta == 0 || _closeCleanupStarted || _imageFiles.Count == 0)
+                        {
+                            _pendingPageDelta = 0;
+                            break;
+                        }
+                        continue;
                     }
 
                     // 読み込み待ち中に方向が反転／キャンセルされた場合、古い方向へは進まない。
@@ -1391,13 +1418,15 @@ namespace MangaMeeyaNext
         private int _pageSeekRequestId;
         private int _navigationRequestId;
 
-        private void CancelPendingPageSeek()
+        private void CancelPendingPageSeek(bool cancelPageNavigation = true)
         {
             _pageSeekRequestId++;
             _navigationRequestId++;
             _pageSeekCts?.Cancel();
             _lastPageNavigationCts?.Cancel();
             _pageNormalizationCts?.Cancel();
+            if (cancelPageNavigation)
+                _pageNavigationCts?.Cancel();
         }
 
         private async void PageSeekSlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
@@ -1410,6 +1439,7 @@ namespace MangaMeeyaNext
             _pageSeekCts?.Cancel();
             _lastPageNavigationCts?.Cancel();
             _pageNormalizationCts?.Cancel();
+            _pageNavigationCts?.Cancel();
             var requestCts = new CancellationTokenSource();
             _pageSeekCts = requestCts;
             try
@@ -1701,21 +1731,31 @@ namespace MangaMeeyaNext
                 int sourceRequest = _sourceOpenRequestId;
                 _pendingPageDelta = 0;
                 _previousDisplayStartCache.Clear();
-                int target;
+                var requestCts = new CancellationTokenSource();
+                _pageNormalizationCts = requestCts;
                 try
                 {
-                    target = await NormalizeDisplayStartIndexAsync(_currentIndex);
+                    int target = await NormalizeDisplayStartIndexAsync(
+                        _currentIndex, requestCts.Token);
+                    if (requestCts.IsCancellationRequested ||
+                        navigationRequest != _navigationRequestId ||
+                        sourceRequest != _sourceOpenRequestId || _closeCleanupStarted)
+                        return;
+
+                    _pendingPageDelta = 0;
+                    _currentIndex = target;
+                    ShowCurrentImage();
                 }
                 catch (OperationCanceledException)
                 {
-                    // ソース切替で古くなった表示設定の再配置は破棄する。
-                    return;
+                    // 後続のページ操作・ソース切替で古くなった表示設定の再配置を破棄する。
                 }
-                if (navigationRequest != _navigationRequestId ||
-                    sourceRequest != _sourceOpenRequestId || _closeCleanupStarted) return;
-                _pendingPageDelta = 0;
-                _currentIndex = target;
-                ShowCurrentImage();
+                finally
+                {
+                    if (ReferenceEquals(_pageNormalizationCts, requestCts))
+                        _pageNormalizationCts = null;
+                    requestCts.Dispose();
+                }
             }
         }
         private void SinglePageMenuItem_Click(object sender, RoutedEventArgs e) { _spreadMode = false; ApplyPageSettings(); }
