@@ -83,7 +83,7 @@ Next現行値との差：
 2. マウス設定の7グループ×8枠の意味、ダブルクリック/長押し/ドラッグ判定を資料と実機で確認する。
 3. AutoDisp・扉ページ・白紙挿入・ページ効果の概念を分離して仕様確定する。
 4. サムネイル、ブックリスト、履歴、しおり、マーカーのデータモデルを決める。
-5. Susie ABI/ブリッジのx86/x64 ProcessManager結合テスト（要求直列化、複数プラグイン分離、キャンセル/タイムアウト復旧）を継続確認する。MainWindow/ImageCacheServiceへのローダー統合と4方式の設定UIは実装・実機確認済み。第三者製の実在プラグイン互換性が未確認のため、Susie機能全体を完成扱いにしない。
+5. Susie ABI/ブリッジはx86/x64 ProcessManager結合テスト、要求直列化、複数プラグイン分離、キャンセル/タイムアウト復旧をCIで確認済み。MainWindow/ImageCacheServiceへの通常画像・書庫画像ローダー統合と4方式の設定UI・基本動作も実装・実機確認済み。今後は第三者製の実在プラグイン互換性、自動無効化の実機動作（E-31/E-106）、ネイティブクラッシュ隔離を確認する。
 
 ## 6. 根拠ファイル
 
@@ -99,7 +99,7 @@ Next現行値との差：
 
 ## 7. 2026-12-22 実装整合性監査の補足
 
-Susieの実装状態は段階を分けて扱う。x86/x64ブリッジ、名前付きパイプ、IF API（GetPluginInfo/IsSupported/GetPictureInfo/GetPicture）、GetPictureのDIBペイロード転送はCI用ネイティブDLLで確認済み。一方、SusieBridgeProcessManagerのx86/x64実要求結合テストはCI成功（run 50982255279）。MainWindow/ImageCacheServiceへのローダー統合と実プラグイン互換性は未完了。ブリッジ部品の実装を、アプリから利用可能なSusieローダー完成と混同しない。
+Susieの実装状態は段階を分けて扱う。x86/x64ブリッジ、名前付きパイプ、IF API（GetPluginInfo/IsSupported/GetPictureInfo/GetPicture）、GetPictureのDIBペイロード転送はCI用ネイティブDLLで確認済み。一方、SusieBridgeProcessManagerのx86/x64実要求結合テストはCI成功（run 50982255279）。MainWindow/ImageCacheServiceへの通常ディスク画像・書庫画像ローダー統合は実装済みで、4方式の設定UIと基本動作もWindows実機確認済み。第三者製の実在プラグイン互換性、障害閾値到達時の永続化・次回起動通知/手動復帰、ネイティブクラッシュ隔離は未確認。ブリッジ部品のCI成功と実在プラグイン全般の互換性は区別する。
 
 
 ## 8. 2026-12-23 現行実装との再照合
