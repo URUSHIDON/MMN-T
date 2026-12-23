@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -8,16 +9,38 @@ namespace MangaMeeyaNext;
 
 /// <summary>
 /// 画像ヘッダーの横長判定をバックグラウンドで共有・キャッシュする。
-/// 読み込み要求の待機だけをキャンセルでき、共有中のヘッダー読み取りは他の要求のために継続する。
+/// 同じ画像を複数要求が待機している間は共有し、最後の待機者が離れた未完了要求はキャンセルする。
 /// </summary>
 public sealed class ImageLandscapeCache
 {
+    private sealed class PendingRead
+    {
+        public PendingRead(
+            (long Generation, string Key) key,
+            string originalKey,
+            CancellationToken generationToken)
+        {
+            Key = key;
+            OriginalKey = originalKey;
+            Cancellation = CancellationTokenSource.CreateLinkedTokenSource(generationToken);
+        }
+
+        public (long Generation, string Key) Key { get; }
+        public string OriginalKey { get; }
+        public CancellationTokenSource Cancellation { get; }
+        public Task<bool> ReadTask { get; set; } = System.Threading.Tasks.Task.FromResult(false);
+        public int WaiterCount { get; set; }
+        public bool Completed { get; set; }
+    }
+
     private readonly object _gate = new();
     private readonly SemaphoreSlim _readSlots = new(2, 2);
     private readonly Dictionary<string, bool> _results =
         new(StringComparer.OrdinalIgnoreCase);
     private CancellationTokenSource _generationCancellation = new();
-    private readonly Dictionary<(long Generation, string Key), Task<bool>> _pending = new();
+    private readonly Dictionary<(long Generation, string Key), PendingRead> _pending = new();
+    // 待機者が離れた要求も、同期I/Oが終わるまでは書庫破棄待ちの対象に残す。
+    private readonly HashSet<PendingRead> _activeReads = new();
     private long _generation;
 
     public bool TryGet(string key, out bool isLandscape)
@@ -45,34 +68,40 @@ public sealed class ImageLandscapeCache
         ArgumentNullException.ThrowIfNull(openStream);
         cancellationToken.ThrowIfCancellationRequested();
 
-        Task<bool> readTask;
-        long generation;
-        CancellationToken generationToken;
-        string normalizedKey = key.ToUpperInvariant();
-        var pendingKey = default((long Generation, string Key));
-
+        PendingRead pendingRead;
         lock (_gate)
         {
             if (_results.TryGetValue(key, out bool cached))
                 return cached;
 
-            generation = _generation;
-            generationToken = _generationCancellation.Token;
-            pendingKey = (generation, normalizedKey);
-            if (!_pending.TryGetValue(pendingKey, out Task<bool>? existing))
+            var pendingKey = (_generation, key.ToUpperInvariant());
+            if (!_pending.TryGetValue(pendingKey, out PendingRead? existing) ||
+                existing is null || existing.Cancellation.IsCancellationRequested)
             {
-                readTask = Task.Run(async () =>
+                // タスク開始前に最初の待機者を登録し、即時完了との競合を防ぐ。
+                pendingRead = new PendingRead(
+                    pendingKey, key, _generationCancellation.Token)
                 {
-                    await _readSlots.WaitAsync(generationToken).ConfigureAwait(false);
+                    WaiterCount = 1
+                };
+                _pending[pendingKey] = pendingRead;
+                _activeReads.Add(pendingRead);
+                pendingRead.ReadTask = System.Threading.Tasks.Task.Run(async () =>
+                {
+                    bool slotAcquired = false;
                     try
                     {
-                        generationToken.ThrowIfCancellationRequested();
-                        using Stream stream = openStream(generationToken);
+                        await _readSlots.WaitAsync(pendingRead.Cancellation.Token)
+                            .ConfigureAwait(false);
+                        slotAcquired = true;
+                        pendingRead.Cancellation.Token.ThrowIfCancellationRequested();
+                        using Stream stream = openStream(pendingRead.Cancellation.Token);
                         ImageDimensions? dimensions = ImageHeaderReader.TryReadDimensions(stream);
-                        generationToken.ThrowIfCancellationRequested();
+                        pendingRead.Cancellation.Token.ThrowIfCancellationRequested();
                         return dimensions is { } size && size.Width > size.Height;
                     }
-                    catch (OperationCanceledException) when (generationToken.IsCancellationRequested)
+                    catch (OperationCanceledException)
+                        when (pendingRead.Cancellation.IsCancellationRequested)
                     {
                         throw;
                     }
@@ -83,48 +112,108 @@ public sealed class ImageLandscapeCache
                     }
                     finally
                     {
-                        _readSlots.Release();
+                        if (slotAcquired)
+                            _readSlots.Release();
                     }
                 });
 
-                // 待機側がキャンセル／破棄されても、完了結果の登録とタスク解放を行う。
-                _ = readTask.ContinueWith(
-                    completed =>
-                    {
-                        lock (_gate)
-                        {
-                            if (completed.Status == TaskStatus.RanToCompletion &&
-                                generation == _generation)
-                                _results[key] = completed.Result;
-
-                            if (_pending.TryGetValue(pendingKey, out Task<bool>? current) &&
-                                ReferenceEquals(current, completed))
-                                _pending.Remove(pendingKey);
-                        }
-                    },
+                _ = pendingRead.ReadTask.ContinueWith(
+                    completed => CompletePendingRead(pendingRead, completed),
                     CancellationToken.None,
                     TaskContinuationOptions.ExecuteSynchronously,
                     TaskScheduler.Default);
-                _pending.Add(pendingKey, readTask);
             }
             else
             {
-                readTask = existing;
+                pendingRead = existing;
+                pendingRead.WaiterCount++;
             }
         }
 
-        using var linkedCancellation = CancellationTokenSource.CreateLinkedTokenSource(
-            cancellationToken, generationToken);
-        bool result = await readTask.WaitAsync(linkedCancellation.Token).ConfigureAwait(false);
+        try
+        {
+            using var linkedCancellation = CancellationTokenSource.CreateLinkedTokenSource(
+                cancellationToken, pendingRead.Cancellation.Token);
+            return await pendingRead.ReadTask.WaitAsync(linkedCancellation.Token)
+                .ConfigureAwait(false);
+        }
+        finally
+        {
+            ReleaseWaiter(pendingRead);
+        }
+    }
+
+    private void CompletePendingRead(PendingRead pendingRead, Task<bool> completed)
+    {
+        bool disposeCancellation = false;
         lock (_gate)
         {
-            if (generation == _generation)
-                _results[key] = result;
-            if (_pending.TryGetValue(pendingKey, out Task<bool>? current) &&
-                ReferenceEquals(current, readTask))
-                _pending.Remove(pendingKey);
+            pendingRead.Completed = true;
+            if (completed.Status == TaskStatus.RanToCompletion &&
+                pendingRead.Key.Generation == _generation &&
+                !pendingRead.Cancellation.IsCancellationRequested)
+            {
+                _results[pendingRead.OriginalKey] = completed.Result;
+            }
+
+            if (_pending.TryGetValue(pendingRead.Key, out PendingRead? current) &&
+                ReferenceEquals(current, pendingRead))
+            {
+                _pending.Remove(pendingRead.Key);
+            }
+
+            if (pendingRead.WaiterCount == 0)
+            {
+                _activeReads.Remove(pendingRead);
+                disposeCancellation = true;
+            }
         }
-        return result;
+
+        if (disposeCancellation)
+            pendingRead.Cancellation.Dispose();
+    }
+
+    private void ReleaseWaiter(PendingRead pendingRead)
+    {
+        bool cancelRead = false;
+        bool disposeCancellation = false;
+        lock (_gate)
+        {
+            pendingRead.WaiterCount--;
+            if (pendingRead.WaiterCount == 0)
+            {
+                if (pendingRead.Completed)
+                {
+                    _activeReads.Remove(pendingRead);
+                    disposeCancellation = true;
+                }
+                else if (!pendingRead.ReadTask.IsCompleted)
+                {
+                    // 同じ画像を待つ他の要求がなければ、未開始のI/Oを含めて古い要求を止める。
+                    if (_pending.TryGetValue(pendingRead.Key, out PendingRead? current) &&
+                        ReferenceEquals(current, pendingRead))
+                    {
+                        _pending.Remove(pendingRead.Key);
+                    }
+                    cancelRead = true;
+                }
+                // Task完了後・継続処理前の競合窓では、完了継続側に後始末を任せる。
+            }
+        }
+
+        if (cancelRead)
+        {
+            try
+            {
+                pendingRead.Cancellation.Cancel();
+            }
+            catch (ObjectDisposedException)
+            {
+                // 読み取り完了の継続処理が先にCTSを破棄した場合は何もしない。
+            }
+        }
+        if (disposeCancellation)
+            pendingRead.Cancellation.Dispose();
     }
 
     /// <summary>フォルダー／書庫切替時に旧ソースの結果を無効化する。</summary>
@@ -132,7 +221,7 @@ public sealed class ImageLandscapeCache
         _ = ClearAndWaitForPendingReadsAsync();
 
     /// <summary>
-    /// 現在の世代を無効化して読み取り要求をキャンセルし、実行中のヘッダー読み取りが
+    /// 現在の世代を無効化して全ての読み取り要求をキャンセルし、実行中のヘッダー読み取りが
     /// ストリームを解放するまで待機する。書庫破棄前の同期に使用する。
     /// </summary>
     public Task ClearAndWaitForPendingReadsAsync()
@@ -143,13 +232,13 @@ public sealed class ImageLandscapeCache
         {
             _generation++;
             _results.Clear();
-            pendingReads = _pending.Values.Distinct().ToArray();
+            pendingReads = _activeReads.Select(read => read.ReadTask).ToArray();
             _pending.Clear();
             previousGeneration = _generationCancellation;
             _generationCancellation = new CancellationTokenSource();
         }
 
-        // 先にキャンセルして、SemaphoreSlim待機中の古い要求も速やかに解除する。
+        // 先にキャンセルして、SemaphoreSlim待機中と実行中の旧要求を解除する。
         previousGeneration.Cancel();
         previousGeneration.Dispose();
         return WaitForReadsToFinishAsync(pendingReads);
@@ -168,7 +257,7 @@ public sealed class ImageLandscapeCache
         }
         catch (OperationCanceledException)
         {
-            // ソース切替・終了に伴う世代キャンセルは正常な完了として扱う。
+            // ソース切替・終了・待機者不在に伴うキャンセルは正常な完了として扱う。
         }
         catch
         {

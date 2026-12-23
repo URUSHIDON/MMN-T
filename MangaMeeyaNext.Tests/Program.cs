@@ -173,6 +173,124 @@ internal static class Program
             Equal(2, openCount);
         });
 
+        await RunAsync("最後の待機者がキャンセルした横長画像判定は未開始の読み取り枠待ちも中止する", async () =>
+        {
+            var cache = new ImageLandscapeCache();
+            var bothStarted = new TaskCompletionSource(
+                TaskCreationOptions.RunContinuationsAsynchronously);
+            var release = new TaskCompletionSource(
+                TaskCreationOptions.RunContinuationsAsynchronously);
+            int opened = 0;
+            Func<CancellationToken, Stream> blocking = _ =>
+            {
+                if (Interlocked.Increment(ref opened) == 2)
+                    bothStarted.TrySetResult();
+                release.Task.GetAwaiter().GetResult();
+                return new MemoryStream(Array.Empty<byte>());
+            };
+
+            Task<bool> first = cache.GetAsync("occupied-1", blocking);
+            Task<bool> second = cache.GetAsync("occupied-2", blocking);
+            await bothStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+
+            using var cancellation = new CancellationTokenSource();
+            Task<bool> queued = cache.GetAsync(
+                "cancelled-before-open",
+                _ =>
+                {
+                    Interlocked.Increment(ref opened);
+                    return new MemoryStream(Array.Empty<byte>());
+                },
+                cancellation.Token);
+            cancellation.Cancel();
+
+            bool wasCancelled = false;
+            try { await queued; }
+            catch (OperationCanceledException) { wasCancelled = true; }
+            Equal(true, wasCancelled);
+
+            release.SetResult();
+            await Task.WhenAll(first, second).WaitAsync(TimeSpan.FromSeconds(5));
+            await cache.ClearAndWaitForPendingReadsAsync().WaitAsync(TimeSpan.FromSeconds(5));
+            Equal(2, opened);
+        });
+
+        await RunAsync("最後の待機者が離れた画像への新しい要求はキャンセル済みタスクを再利用しない", async () =>
+        {
+            var cache = new ImageLandscapeCache();
+            var started = new TaskCompletionSource(
+                TaskCreationOptions.RunContinuationsAsynchronously);
+            var release = new TaskCompletionSource(
+                TaskCreationOptions.RunContinuationsAsynchronously);
+            int opened = 0;
+
+            using var cancellation = new CancellationTokenSource();
+            Task<bool> oldWaiter = cache.GetAsync("same-image", _ =>
+            {
+                Interlocked.Increment(ref opened);
+                started.TrySetResult();
+                release.Task.GetAwaiter().GetResult();
+                return new MemoryStream(Array.Empty<byte>());
+            }, cancellation.Token);
+            await started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            cancellation.Cancel();
+
+            bool wasCancelled = false;
+            try { await oldWaiter; }
+            catch (OperationCanceledException) { wasCancelled = true; }
+            Equal(true, wasCancelled);
+
+            Task<bool> newWaiter = cache.GetAsync(
+                "same-image",
+                _ =>
+                {
+                    Interlocked.Increment(ref opened);
+                    return new MemoryStream(Array.Empty<byte>());
+                });
+
+            release.SetResult();
+            Equal(false, await newWaiter.WaitAsync(TimeSpan.FromSeconds(5)));
+            await cache.ClearAndWaitForPendingReadsAsync().WaitAsync(TimeSpan.FromSeconds(5));
+            Equal(2, opened);
+        });
+
+        await RunAsync("待機者ゼロになった実行中ヘッダー読み取りも書庫破棄まで追跡する", async () =>
+        {
+            var cache = new ImageLandscapeCache();
+            var started = new TaskCompletionSource(
+                TaskCreationOptions.RunContinuationsAsynchronously);
+            var release = new TaskCompletionSource(
+                TaskCreationOptions.RunContinuationsAsynchronously);
+            var streamDisposed = new TaskCompletionSource(
+                TaskCreationOptions.RunContinuationsAsynchronously);
+
+            using var cancellation = new CancellationTokenSource();
+            Task<bool> waiter = cache.GetAsync("archive://abandoned/0", _ =>
+            {
+                started.TrySetResult();
+                release.Task.GetAwaiter().GetResult();
+                return new TrackingStream(
+                    new MemoryStream(Array.Empty<byte>()),
+                    () => streamDisposed.TrySetResult());
+            }, cancellation.Token);
+
+            await started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            cancellation.Cancel();
+            bool wasCancelled = false;
+            try { await waiter; }
+            catch (OperationCanceledException) { wasCancelled = true; }
+            Equal(true, wasCancelled);
+
+            Task drain = cache.ClearAndWaitForPendingReadsAsync();
+            await Task.Yield();
+            Equal(false, drain.IsCompleted);
+
+            release.SetResult();
+            await drain.WaitAsync(TimeSpan.FromSeconds(5));
+            await streamDisposed.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            Equal(true, drain.IsCompleted);
+        });
+
         await RunAsync("ソース切替時に古い横長画像判定の待機列をキャンセルする", async () =>
         {
             var cache = new ImageLandscapeCache();

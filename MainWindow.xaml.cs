@@ -620,7 +620,16 @@ namespace MangaMeeyaNext
                 CancelPendingPageSeek();
                 _pendingPageDelta = 0;
                 int navigationRequest = _navigationRequestId;
-                int target = await NormalizeDisplayStartIndexAsync(selectedIndex);
+                int target;
+                try
+                {
+                    target = await NormalizeDisplayStartIndexAsync(selectedIndex);
+                }
+                catch (OperationCanceledException)
+                {
+                    // 書庫/フォルダー切替で古くなったサムネイル選択は破棄する。
+                    return;
+                }
                 if (navigationRequest != _navigationRequestId || _closeCleanupStarted) return;
                 _currentIndex = target;
                 ShowCurrentImage();
@@ -1373,9 +1382,9 @@ namespace MangaMeeyaNext
                     ShowCurrentImage();
                 }
             }
-            catch (OperationCanceledException) when (requestCts.IsCancellationRequested)
+            catch (OperationCanceledException)
             {
-                // スライダー操作が続いた場合は、最新の指定だけを処理する。
+                // スライダーの再操作・ソース世代切替で古くなった判定要求は正常に破棄する。
             }
             finally
             {
@@ -1397,7 +1406,16 @@ namespace MangaMeeyaNext
                 int navigationRequest = _navigationRequestId;
                 int sourceRequest = _sourceOpenRequestId;
                 _pendingPageDelta = 0;
-                int target = await NormalizeDisplayStartIndexAsync(dialog.SelectedPage - 1);
+                int target;
+                try
+                {
+                    target = await NormalizeDisplayStartIndexAsync(dialog.SelectedPage - 1);
+                }
+                catch (OperationCanceledException)
+                {
+                    // 書庫/フォルダー切替で古くなったページ指定は破棄する。
+                    return;
+                }
                 if (navigationRequest != _navigationRequestId ||
                     sourceRequest != _sourceOpenRequestId || _closeCleanupStarted) return;
                 _pendingPageDelta = 0;
@@ -1625,7 +1643,16 @@ namespace MangaMeeyaNext
                 int sourceRequest = _sourceOpenRequestId;
                 _pendingPageDelta = 0;
                 _previousDisplayStartCache.Clear();
-                int target = await NormalizeDisplayStartIndexAsync(_currentIndex);
+                int target;
+                try
+                {
+                    target = await NormalizeDisplayStartIndexAsync(_currentIndex);
+                }
+                catch (OperationCanceledException)
+                {
+                    // ソース切替で古くなった表示設定の再配置は破棄する。
+                    return;
+                }
                 if (navigationRequest != _navigationRequestId ||
                     sourceRequest != _sourceOpenRequestId || _closeCleanupStarted) return;
                 _pendingPageDelta = 0;
