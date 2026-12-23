@@ -1453,15 +1453,16 @@ internal static class Program
                 prefetchCancellation.Token);
             await decodeStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
 
-            Task<BitmapSource> display = cache.GetDecodedAsync(
-                "shared-page",
-                _ =>
-                {
-                    Interlocked.Increment(ref decodeCount);
-                    return Task.FromResult(CreateFrozenImage());
-                });
-
-            prefetchCancellation.Cancel();
+            Task<BitmapSource> display =
+                PrefetchPromotionCoordinator.StartDisplayAndCancelPrefetch(
+                    () => cache.GetDecodedAsync(
+                        "shared-page",
+                        _ =>
+                        {
+                            Interlocked.Increment(ref decodeCount);
+                            return Task.FromResult(CreateFrozenImage());
+                        }),
+                    () => prefetchCancellation.Cancel());
             bool prefetchCanceled = false;
             try { await prefetch; }
             catch (OperationCanceledException) { prefetchCanceled = true; }
