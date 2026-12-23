@@ -55,6 +55,7 @@ namespace MangaMeeyaNext
             new(StringComparer.OrdinalIgnoreCase);
         private int _sourceOpenRequestId;
         private readonly ArchiveOpenTaskTracker _archiveOpenTasks = new();
+        private CancellationTokenSource? _folderEnumerationCts;
 
         private sealed record ArchiveImageSource(
             ArchiveImageCollection Collection,
@@ -415,6 +416,7 @@ namespace MangaMeeyaNext
 
         private async Task LoadImagesFromArchiveAsync(string archivePath)
         {
+            _folderEnumerationCts?.Cancel();
             int requestId = ++_sourceOpenRequestId;
             Mouse.OverrideCursor = Cursors.Wait;
             ArchiveImageCollection? opened = null;
@@ -582,18 +584,29 @@ namespace MangaMeeyaNext
             (_activeSusieLoaderMode != SusieLoaderMode.StandardOnly &&
              _susieLoader.SupportsExtension(Path.GetExtension(path)));
 
-        private void LoadImagesFromFolder(string folderPath, string? selectedFile)
+        private async void LoadImagesFromFolder(string folderPath, string? selectedFile)
         {
             if (_closeCleanupStarted) return;
-            // フォルダ選択が保留中の書庫オープンより新しい操作であることを記録する。
-            _sourceOpenRequestId++;
-            Mouse.OverrideCursor = null;
+
+            // 新しいフォルダー要求を即時に採番し、旧列挙をキャンセルする。
+            int requestId = ++_sourceOpenRequestId;
+            _folderEnumerationCts?.Cancel();
+            var requestCts = new CancellationTokenSource();
+            _folderEnumerationCts = requestCts;
+            Mouse.OverrideCursor = Cursors.Wait;
+
             try
             {
-                var files = Directory.EnumerateFiles(folderPath)
-                    .Where(IsSupportedImageFile)
-                    .OrderBy(file => Path.GetFileName(file), NaturalFileNameComparer.Instance)
-                    .ToList();
+                List<string> files = await FolderImageEnumerator.EnumerateAsync(
+                    folderPath,
+                    IsSupportedImageFile,
+                    NaturalFileNameComparer.Instance,
+                    requestCts.Token);
+
+                if (requestCts.IsCancellationRequested ||
+                    requestId != _sourceOpenRequestId ||
+                    _closeCleanupStarted)
+                    return;
 
                 if (files.Count == 0)
                 {
@@ -630,19 +643,34 @@ namespace MangaMeeyaNext
                         string.Equals(file, selectedFile, StringComparison.OrdinalIgnoreCase));
 
                 if (_currentIndex < 0)
-                {
                     _currentIndex = 0;
-                }
 
                 ShowCurrentImage();
             }
+            catch (OperationCanceledException) when (requestCts.IsCancellationRequested)
+            {
+                // より新しいフォルダー/書庫要求、または終了処理で古い列挙を破棄する。
+            }
             catch (Exception ex)
             {
-                MessageBox.Show(
-                    $"フォルダを読み込めませんでした。\n\n{ex.Message}",
-                    "読み込みエラー",
-                    MessageBoxButton.OK,
-                    MessageBoxImage.Warning);
+                if (requestId == _sourceOpenRequestId && !_closeCleanupStarted)
+                {
+                    MessageBox.Show(
+                        this,
+                        $"フォルダを読み込めませんでした。\\n\\n{ex.Message}",
+                        "読み込みエラー",
+                        MessageBoxButton.OK,
+                        MessageBoxImage.Warning);
+                }
+            }
+            finally
+            {
+                if (ReferenceEquals(_folderEnumerationCts, requestCts))
+                    _folderEnumerationCts = null;
+                requestCts.Dispose();
+
+                if (requestId == _sourceOpenRequestId)
+                    Mouse.OverrideCursor = null;
             }
         }
 
@@ -1701,6 +1729,7 @@ namespace MangaMeeyaNext
             _settings.RightToLeft = _rightToLeft;
             _settings.CoverAlone = _coverAlone;
             _sourceOpenRequestId++;
+            _folderEnumerationCts?.Cancel();
             _displayLoadCts?.Cancel();
             _prefetchCts?.Cancel();
             _prefetchCts = null;
