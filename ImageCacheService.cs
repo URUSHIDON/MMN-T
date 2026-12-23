@@ -284,7 +284,8 @@ public sealed class ImageCacheService : IDisposable
 
     /// <summary>
     /// 指定したキャッシュキーの読み込みだけが完了するまで待機する。
-    /// LazyのValueを取得することで、登録直後でまだ実行開始していない要求も待機対象に含める。
+    /// タスク参照を取得することで、登録直後でまだ実行開始していない要求も待機対象に含める。
+    /// 待機自体は読み込みのキャンセル可否を変えず、終了処理はキャンセル済みタスクの完了も待つ。
     /// </summary>
     public async Task WaitForPendingLoadsAsync(IEnumerable<string> cacheKeys)
     {
