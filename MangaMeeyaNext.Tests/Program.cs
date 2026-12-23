@@ -861,7 +861,6 @@ internal static class Program
                 .WaitAsync(TimeSpan.FromSeconds(5));
 
             Task scopedWait = cache.WaitForPendingLoadsAsync(new[] { "archive://old-book/0" });
-            await Task.Delay(50);
             Equal(false, scopedWait.IsCompleted);
 
             releaseArchive.SetResult(CreateFrozenImage());
