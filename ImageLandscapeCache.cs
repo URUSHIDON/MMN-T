@@ -16,6 +16,7 @@ public sealed class ImageLandscapeCache
     private readonly SemaphoreSlim _readSlots = new(2, 2);
     private readonly Dictionary<string, bool> _results =
         new(StringComparer.OrdinalIgnoreCase);
+    private CancellationTokenSource _generationCancellation = new();
     private readonly Dictionary<(long Generation, string Key), Task<bool>> _pending = new();
     private long _generation;
 
@@ -26,9 +27,18 @@ public sealed class ImageLandscapeCache
             return _results.TryGetValue(key, out isLandscape);
     }
 
-    public async Task<bool> GetAsync(
+    public Task<bool> GetAsync(
         string key,
         Func<Stream> openStream,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(openStream);
+        return GetAsync(key, _ => openStream(), cancellationToken);
+    }
+
+    public async Task<bool> GetAsync(
+        string key,
+        Func<CancellationToken, Stream> openStream,
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(key);
@@ -37,6 +47,7 @@ public sealed class ImageLandscapeCache
 
         Task<bool> readTask;
         long generation;
+        CancellationToken generationToken;
         string normalizedKey = key.ToUpperInvariant();
         var pendingKey = default((long Generation, string Key));
 
@@ -46,17 +57,24 @@ public sealed class ImageLandscapeCache
                 return cached;
 
             generation = _generation;
+            generationToken = _generationCancellation.Token;
             pendingKey = (generation, normalizedKey);
             if (!_pending.TryGetValue(pendingKey, out Task<bool>? existing))
             {
                 readTask = Task.Run(async () =>
                 {
-                    await _readSlots.WaitAsync().ConfigureAwait(false);
+                    await _readSlots.WaitAsync(generationToken).ConfigureAwait(false);
                     try
                     {
-                        using Stream stream = openStream();
+                        generationToken.ThrowIfCancellationRequested();
+                        using Stream stream = openStream(generationToken);
                         ImageDimensions? dimensions = ImageHeaderReader.TryReadDimensions(stream);
+                        generationToken.ThrowIfCancellationRequested();
                         return dimensions is { } size && size.Width > size.Height;
+                    }
+                    catch (OperationCanceledException) when (generationToken.IsCancellationRequested)
+                    {
+                        throw;
                     }
                     catch
                     {
@@ -95,7 +113,9 @@ public sealed class ImageLandscapeCache
             }
         }
 
-        bool result = await readTask.WaitAsync(cancellationToken).ConfigureAwait(false);
+        using var linkedCancellation = CancellationTokenSource.CreateLinkedTokenSource(
+            cancellationToken, generationToken);
+        bool result = await readTask.WaitAsync(linkedCancellation.Token).ConfigureAwait(false);
         lock (_gate)
         {
             if (generation == _generation)
@@ -110,11 +130,19 @@ public sealed class ImageLandscapeCache
     /// <summary>フォルダー／書庫切替時に旧ソースの結果を無効化する。</summary>
     public void Clear()
     {
+        CancellationTokenSource previousGeneration;
         lock (_gate)
         {
             _generation++;
             _results.Clear();
             _pending.Clear();
+            previousGeneration = _generationCancellation;
+            _generationCancellation = new CancellationTokenSource();
         }
+
+        // 古いソースの待機列を解除する。実行中の同期ヘッダー読み取りは完了時に
+        // 世代トークンを再確認し、古い結果を新しいソースへ登録しない。
+        previousGeneration.Cancel();
+        previousGeneration.Dispose();
     }
 }
