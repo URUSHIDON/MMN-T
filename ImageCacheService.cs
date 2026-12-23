@@ -48,8 +48,16 @@ public sealed class ImageCacheService : IDisposable
                 }
 
                 _waiters++;
-                task = _task.Value;
-                return true;
+                try
+                {
+                    task = _task.Value;
+                    return true;
+                }
+                catch
+                {
+                    _waiters--;
+                    throw;
+                }
             }
         }
 
@@ -221,6 +229,8 @@ public sealed class ImageCacheService : IDisposable
                 }
                 catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested) { }
                 catch (Exception) { }
+                if (operation.Task.IsCompleted)
+                    RemoveInflight(cacheKey, operation);
                 continue;
             }
 
