@@ -256,6 +256,43 @@ internal static class Program
             Equal(false, cached);
         });
 
+        await RunAsync("待機者ゼロになった実行中ヘッダー読み取りも書庫破棄まで追跡する", async () =>
+        {
+            var cache = new ImageLandscapeCache();
+            var started = new TaskCompletionSource(
+                TaskCreationOptions.RunContinuationsAsynchronously);
+            var release = new TaskCompletionSource(
+                TaskCreationOptions.RunContinuationsAsynchronously);
+            var streamDisposed = new TaskCompletionSource(
+                TaskCreationOptions.RunContinuationsAsynchronously);
+
+            using var cancellation = new CancellationTokenSource();
+            Task<bool> waiter = cache.GetAsync("archive://abandoned/0", _ =>
+            {
+                started.TrySetResult();
+                release.Task.GetAwaiter().GetResult();
+                return new TrackingStream(
+                    new MemoryStream(Array.Empty<byte>()),
+                    () => streamDisposed.TrySetResult());
+            }, cancellation.Token);
+
+            await started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            cancellation.Cancel();
+            bool wasCancelled = false;
+            try { await waiter; }
+            catch (OperationCanceledException) { wasCancelled = true; }
+            Equal(true, wasCancelled);
+
+            Task drain = cache.ClearAndWaitForPendingReadsAsync();
+            await Task.Yield();
+            Equal(false, drain.IsCompleted);
+
+            release.SetResult();
+            await drain.WaitAsync(TimeSpan.FromSeconds(5));
+            await streamDisposed.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            Equal(true, drain.IsCompleted);
+        });
+
         await RunAsync("ソース切替時に古い横長画像判定の待機列をキャンセルする", async () =>
         {
             var cache = new ImageLandscapeCache();
