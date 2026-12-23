@@ -441,9 +441,11 @@ namespace MangaMeeyaNext
                     return;
                 }
 
+                ArchiveImageCollection archiveForSort = opened
+                    ?? throw new InvalidOperationException("書庫が開かれていません。");
                 ArchiveImageEntry[] entries = await Task.Run(
                     () => ArchiveImageEntrySorter.Sort(
-                        opened.Images, NaturalFileNameComparer.Instance, requestCts.Token),
+                        archiveForSort.Images, NaturalFileNameComparer.Instance, requestCts.Token),
                     requestCts.Token);
 
                 requestCts.Token.ThrowIfCancellationRequested();
