@@ -128,21 +128,51 @@ public sealed class ImageLandscapeCache
     }
 
     /// <summary>フォルダー／書庫切替時に旧ソースの結果を無効化する。</summary>
-    public void Clear()
+    public void Clear() =>
+        _ = ClearAndWaitForPendingReadsAsync();
+
+    /// <summary>
+    /// 現在の世代を無効化して読み取り要求をキャンセルし、実行中のヘッダー読み取りが
+    /// ストリームを解放するまで待機する。書庫破棄前の同期に使用する。
+    /// </summary>
+    public Task ClearAndWaitForPendingReadsAsync()
     {
+        Task<bool>[] pendingReads;
         CancellationTokenSource previousGeneration;
         lock (_gate)
         {
             _generation++;
             _results.Clear();
+            pendingReads = _pending.Values.Distinct().ToArray();
             _pending.Clear();
             previousGeneration = _generationCancellation;
             _generationCancellation = new CancellationTokenSource();
         }
 
-        // 古いソースの待機列を解除する。実行中の同期ヘッダー読み取りは完了時に
-        // 世代トークンを再確認し、古い結果を新しいソースへ登録しない。
+        // 先にキャンセルして、SemaphoreSlim待機中の古い要求も速やかに解除する。
         previousGeneration.Cancel();
         previousGeneration.Dispose();
+        return WaitForReadsToFinishAsync(pendingReads);
+    }
+
+    private static async Task WaitForReadsToFinishAsync(Task<bool>[] pendingReads)
+    {
+        if (pendingReads.Length == 0)
+            return;
+
+        try
+        {
+            // GetAsyncの待機側がキャンセル済みでも、実際の同期I/OとStream.Disposeの
+            // 完了を待つ。ArchiveImageCollectionの破棄はこの後に行う。
+            await Task.WhenAll(pendingReads).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            // ソース切替・終了に伴う世代キャンセルは正常な完了として扱う。
+        }
+        catch
+        {
+            // 個別ヘッダーの失敗で書庫解放を妨げない。
+        }
     }
 }

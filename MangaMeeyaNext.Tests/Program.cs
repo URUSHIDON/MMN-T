@@ -204,6 +204,42 @@ internal static class Program
             Equal(true, cache.TryGet("new-image", out _));
         });
 
+        await RunAsync("書庫破棄前に実行中の横長画像ヘッダー読み取り完了を待つ", async () =>
+        {
+            var cache = new ImageLandscapeCache();
+            var started = new TaskCompletionSource(
+                TaskCreationOptions.RunContinuationsAsynchronously);
+            var release = new TaskCompletionSource(
+                TaskCreationOptions.RunContinuationsAsynchronously);
+            var streamDisposed = new TaskCompletionSource(
+                TaskCreationOptions.RunContinuationsAsynchronously);
+
+            Task<bool> read = cache.GetAsync("archive://old/0", _ =>
+            {
+                started.TrySetResult();
+                release.Task.GetAwaiter().GetResult();
+                return new TrackingStream(
+                    new MemoryStream(Array.Empty<byte>()),
+                    () => streamDisposed.TrySetResult());
+            });
+
+            await started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            Task drain = cache.ClearAndWaitForPendingReadsAsync();
+            await Task.Yield();
+            Equal(false, drain.IsCompleted);
+
+            bool waiterCancelled = false;
+            try { await read; }
+            catch (OperationCanceledException) { waiterCancelled = true; }
+            Equal(true, waiterCancelled);
+
+            release.SetResult();
+            await drain.WaitAsync(TimeSpan.FromSeconds(5));
+            await streamDisposed.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            Equal(true, drain.IsCompleted);
+            Equal(false, cache.TryGet("archive://old/0", out _));
+        });
+
         await RunAsync("横長画像ヘッダーの同時読み取り数を全体で制限する", async () =>
         {
             var cache = new ImageLandscapeCache();
@@ -2645,6 +2681,41 @@ internal static class Program
         {
             _failed++;
             Console.WriteLine($"[失敗] {name}: {ex.Message}");
+        }
+    }
+
+    private sealed class TrackingStream : Stream
+    {
+        private readonly Stream _inner;
+        private readonly Action _onDispose;
+
+        public TrackingStream(Stream inner, Action onDispose)
+        {
+            _inner = inner;
+            _onDispose = onDispose;
+        }
+
+        public override bool CanRead => _inner.CanRead;
+        public override bool CanSeek => _inner.CanSeek;
+        public override bool CanWrite => _inner.CanWrite;
+        public override long Length => _inner.Length;
+        public override long Position { get => _inner.Position; set => _inner.Position = value; }
+        public override void Flush() => _inner.Flush();
+        public override int Read(byte[] buffer, int offset, int count) =>
+            _inner.Read(buffer, offset, count);
+        public override long Seek(long offset, SeekOrigin origin) => _inner.Seek(offset, origin);
+        public override void SetLength(long value) => _inner.SetLength(value);
+        public override void Write(byte[] buffer, int offset, int count) =>
+            _inner.Write(buffer, offset, count);
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing)
+            {
+                _inner.Dispose();
+                _onDispose();
+            }
+            base.Dispose(disposing);
         }
     }
 
