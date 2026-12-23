@@ -698,7 +698,7 @@ namespace MangaMeeyaNext
             _prefetchCts?.Cancel();
             _prefetchCts = null;
 
-            string[] displayPaths = Array.Empty<string>();
+            string[] displayPaths = new[] { _imageFiles[_currentIndex] };
             try
             {
                 // 現在ページと前後ページの寸法判定をバックグラウンドで完了させる。
