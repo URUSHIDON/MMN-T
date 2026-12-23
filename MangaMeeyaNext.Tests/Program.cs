@@ -1465,7 +1465,7 @@ internal static class Program
                 new ArchiveImageEntry(3, "page1.jpg", "page1.jpg", 1, false, true)
             };
             ArchiveImageEntry[] sorted = ArchiveImageEntrySorter.Sort(
-                entries, NaturalFileNameComparer.Instance);
+                entries, MainWindow.NaturalFileNameComparer.Instance);
             Equal(3, sorted[0].Index);
             Equal(1, sorted[1].Index);
             Equal(2, sorted[2].Index);

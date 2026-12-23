@@ -2106,7 +2106,7 @@ namespace MangaMeeyaNext
             ShutdownTimingDiagnostics.Record("ウィンドウClosedイベント");
         }
 
-        private sealed class NaturalFileNameComparer : IComparer<string>
+        internal sealed class NaturalFileNameComparer : IComparer<string>
         {
             public static NaturalFileNameComparer Instance { get; } = new();
 
