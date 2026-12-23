@@ -42,8 +42,8 @@ public partial class PluginManagerWindow : Window
         string filter = (FilterCombo.SelectedItem as ComboBoxItem)?.Content?.ToString() ?? "すべて";
         var items = _settings.Plugins.Where(p => filter switch
         {
-            "有効" => p.IsEnabled && p.IsPresent && string.IsNullOrWhiteSpace(p.LastError),
-            "無効" => !p.IsEnabled && p.IsPresent,
+            "有効" => p.IsEnabled && !p.IsAutoDisabled && p.IsPresent && string.IsNullOrWhiteSpace(p.LastError),
+            "無効" => (!p.IsEnabled || p.IsAutoDisabled) && p.IsPresent,
             "エラー" => !string.IsNullOrWhiteSpace(p.LastError) || !p.IsPresent,
             _ => true
         }).ToArray();
@@ -95,7 +95,16 @@ public partial class PluginManagerWindow : Window
     private void ToggleEnabled_Click(object sender, RoutedEventArgs e)
     {
         if (SelectedPlugin is not { } plugin) return;
-        plugin.IsEnabled = !plugin.IsEnabled;
+        if (plugin.IsAutoDisabled)
+        {
+            // 自動無効化されたプラグインは、明示的な操作で再有効化する。
+            plugin.IsAutoDisabled = false;
+            plugin.IsEnabled = true;
+        }
+        else
+        {
+            plugin.IsEnabled = !plugin.IsEnabled;
+        }
         _settings.Save();
         ApplyFilter();
     }
@@ -136,7 +145,7 @@ public partial class PluginManagerWindow : Window
             {
                 IsReadOnly = true, TextWrapping = TextWrapping.Wrap,
                 VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Margin = new Thickness(12),
-                Text = $"ファイル名: {p.FileName}\nプラグイン名: {p.PluginName}\n標準拡張子: {p.DefaultExtension}\n形式名: {p.PluginFormatName}\nパス: {p.Path}\n形式: {p.Extension}\nアーキテクチャ: {p.ArchitectureLabel}\n状態: {p.StatusLabel}\n有効: {p.IsEnabled}\n優先順位: {p.Priority}\n検出元: {p.SourceDirectory}\nエラー: {p.LastError}\n\n注: 有効/無効や優先順位の変更は「リロード」後に実行中のローダーへ反映されます。"
+                Text = $"ファイル名: {p.FileName}\nプラグイン名: {p.PluginName}\n標準拡張子: {p.DefaultExtension}\n形式名: {p.PluginFormatName}\nパス: {p.Path}\n形式: {p.Extension}\nアーキテクチャ: {p.ArchitectureLabel}\n状態: {p.StatusLabel}\n有効: {p.IsEnabled}\n一時無効化: {p.IsAutoDisabled}\n優先順位: {p.Priority}\n検出元: {p.SourceDirectory}\nエラー: {p.LastError}\n\n注: 有効/無効や優先順位の変更は「リロード」後に実行中のローダーへ反映されます。"
             }
         };
         details.ShowDialog();
