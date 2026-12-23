@@ -1577,12 +1577,12 @@ namespace MangaMeeyaNext
             {
                 await ArchiveDisposalCoordinator.DisposeAfterPendingLoadsAsync(
                     _imageCache.WaitForPendingLoadsAsync,
-                    archiveToDispose?.Dispose);
+                    () => archiveToDispose?.Dispose());
             }
             catch (Exception ex)
             {
                 MessageBox.Show(
-                    $"書庫を終了できませんでした。\\n\\n{ex.Message}",
+                    $"書庫を終了できませんでした。\n\n{ex.Message}",
                     "終了処理エラー",
                     MessageBoxButton.OK,
                     MessageBoxImage.Warning);
