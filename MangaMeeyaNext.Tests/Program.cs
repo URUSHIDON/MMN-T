@@ -278,25 +278,35 @@ internal static class Program
             Equal(true, canceled);
         });
 
-        await RunAsync("見開きの先頭読み込み中にキャンセルされたら2枚目を開始しない", async () =>
+        await RunAsync("見開き左右の読み込み中にキャンセルされたら両方を中断する", async () =>
         {
             using var cancellation = new CancellationTokenSource();
+            var bothStarted = new TaskCompletionSource(
+                TaskCreationOptions.RunContinuationsAsynchronously);
             int calls = 0;
             bool canceled = false;
+
+            Task<SpreadImageLoadResult<string>> loading = SpreadImageLoadCoordinator.LoadAsync(
+                async (path, token) =>
+                {
+                    if (Interlocked.Increment(ref calls) == 2)
+                        bothStarted.TrySetResult();
+                    await Task.Delay(Timeout.Infinite, token);
+                    return path;
+                },
+                "first", "second", cancellation.Token);
+
+            await bothStarted.Task.WaitAsync(TimeSpan.FromSeconds(2));
+            cancellation.Cancel();
+
             try
             {
-                await SpreadImageLoadCoordinator.LoadAsync(
-                    (path, token) =>
-                    {
-                        calls++;
-                        cancellation.Cancel();
-                        return Task.FromResult(path);
-                    },
-                    "first", "second", cancellation.Token);
+                await loading;
             }
             catch (OperationCanceledException) { canceled = true; }
+
             Equal(true, canceled);
-            Equal(1, calls);
+            Equal(2, calls);
         });
 
         Run("エラー詳細の展開状態は既定OFFで設定JSONへ保存される", () =>
