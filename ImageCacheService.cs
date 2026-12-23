@@ -85,20 +85,21 @@ public sealed class ImageCacheService : IDisposable
 
         private Task<BitmapSource> Start()
         {
-            _cancellation = CancellationTokenSource.CreateLinkedTokenSource(_shutdownToken);
+            var cancellation = CancellationTokenSource.CreateLinkedTokenSource(_shutdownToken);
+            _cancellation = cancellation;
             Task<BitmapSource> task;
             try
             {
-                task = _load(_cancellation.Token);
+                task = _load(cancellation.Token);
             }
             catch
             {
                 _onCompleted(this);
-                _cancellation.Dispose();
+                cancellation.Dispose();
                 throw;
             }
 
-            _ = ObserveCompletionAsync(task, _cancellation);
+            _ = ObserveCompletionAsync(task, cancellation);
             return task;
         }
 
