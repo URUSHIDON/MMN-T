@@ -404,12 +404,14 @@ namespace MangaMeeyaNext
             _prefetchCts?.Cancel();
             _prefetchCts = null;
             _activeArchive = null;
+            string[] previousArchiveKeys = _archiveImageSources.Keys.ToArray();
             _archiveImageSources.Clear();
 
-            // 既に開始済みの共有デコードが書庫ストリームを使い終えてから閉じる。
+            // 旧書庫の要求だけを待つ。別フォルダー/新しい書庫のデコードで
+            // 旧書庫のファイルハンドル解放が遅れないようにする。
             _ = Task.Run(async () =>
             {
-                await _imageCache.WaitForPendingLoadsAsync().ConfigureAwait(false);
+                await _imageCache.WaitForPendingLoadsAsync(previousArchiveKeys).ConfigureAwait(false);
                 previous.Dispose();
             });
         }
