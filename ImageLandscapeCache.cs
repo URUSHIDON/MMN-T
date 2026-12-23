@@ -76,7 +76,7 @@ public sealed class ImageLandscapeCache
 
             var pendingKey = (_generation, key.ToUpperInvariant());
             if (!_pending.TryGetValue(pendingKey, out PendingRead? existing) ||
-                existing.Cancellation.IsCancellationRequested)
+                existing is null || existing.Cancellation.IsCancellationRequested)
             {
                 // タスク開始前に最初の待機者を登録し、即時完了との競合を防ぐ。
                 pendingRead = new PendingRead(
