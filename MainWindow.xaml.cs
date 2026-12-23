@@ -224,6 +224,14 @@ namespace MangaMeeyaNext
             if (window.ShowDialog() != true || window.ResultSettings is not { } result)
                 return;
 
+            var previous = new PerformanceSettingsValues(
+                _settings.UseFixedCacheLimit,
+                _settings.CacheMemoryPercent,
+                _settings.CacheLimitMegabytes,
+                _settings.PrefetchForwardPages,
+                _settings.PrefetchBackwardPages,
+                _settings.DoublePrefetchInSpreadMode);
+
             _settings.UseFixedCacheLimit = result.UseFixedCacheLimit;
             _settings.CacheMemoryPercent = result.CacheMemoryPercent;
             _settings.CacheLimitMegabytes = result.CacheLimitMegabytes;
@@ -241,9 +249,15 @@ namespace MangaMeeyaNext
             }
             catch (Exception ex)
             {
+                _settings.UseFixedCacheLimit = previous.UseFixedCacheLimit;
+                _settings.CacheMemoryPercent = previous.CacheMemoryPercent;
+                _settings.CacheLimitMegabytes = previous.CacheLimitMegabytes;
+                _settings.PrefetchForwardPages = previous.PrefetchForwardPages;
+                _settings.PrefetchBackwardPages = previous.PrefetchBackwardPages;
+                _settings.DoublePrefetchInSpreadMode = previous.DoublePrefetchInSpreadMode;
                 MessageBox.Show(
                     this,
-                    $"先読み・キャッシュ設定を保存できませんでした。\\n\\n{ex.Message}",
+                    $"先読み・キャッシュ設定を保存できませんでした。\n\n{ex.Message}",
                     "設定保存エラー",
                     MessageBoxButton.OK,
                     MessageBoxImage.Warning);
