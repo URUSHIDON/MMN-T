@@ -16,6 +16,37 @@ internal static class Program
     [STAThread]
     private static async Task Main()
     {
+        await RunAsync("終了時の書庫破棄はキャッシュ読み込み完了後に実行する", async () =>
+        {
+            var pendingLoads = new TaskCompletionSource(
+                TaskCreationOptions.RunContinuationsAsynchronously);
+            bool archiveDisposed = false;
+            Task disposal = ArchiveDisposalCoordinator.DisposeAfterPendingLoadsAsync(
+                () => pendingLoads.Task,
+                () => archiveDisposed = true);
+
+            await Task.Yield();
+            Equal(false, archiveDisposed);
+            pendingLoads.SetResult();
+            await disposal.WaitAsync(TimeSpan.FromSeconds(5));
+            Equal(true, archiveDisposed);
+        });
+
+        await RunAsync("キャッシュ待機が失敗しても書庫破棄を実行する", async () =>
+        {
+            bool archiveDisposed = false;
+            bool waitFailed = false;
+            try
+            {
+                await ArchiveDisposalCoordinator.DisposeAfterPendingLoadsAsync(
+                    () => Task.FromException(new IOException("テスト用待機失敗")),
+                    () => archiveDisposed = true);
+            }
+            catch (IOException) { waitFailed = true; }
+            Equal(true, waitFailed);
+            Equal(true, archiveDisposed);
+        });
+
         await RunAsync("見開きの先頭画像が失敗しても後続画像を取得する", async () =>
         {
             SpreadImageLoadResult<string> result = await SpreadImageLoadCoordinator.LoadAsync(

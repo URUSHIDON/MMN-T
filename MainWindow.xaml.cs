@@ -1568,9 +1568,29 @@ namespace MangaMeeyaNext
             _displayLoadCts?.Cancel();
             _prefetchCts?.Cancel();
             _prefetchCts = null;
+            ArchiveImageCollection? archiveToDispose = _activeArchive;
+            _activeArchive = null;
+            _archiveImageSources.Clear();
             _imageCache.SetPinnedPaths(Array.Empty<string>());
             _imageCache.Dispose();
-            ShutdownTimingDiagnostics.RecordElapsed("画像キャッシュ停止", shutdownStage);
+            try
+            {
+                await ArchiveDisposalCoordinator.DisposeAfterPendingLoadsAsync(
+                    _imageCache.WaitForPendingLoadsAsync,
+                    archiveToDispose?.Dispose);
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(
+                    $"書庫を終了できませんでした。\\n\\n{ex.Message}",
+                    "終了処理エラー",
+                    MessageBoxButton.OK,
+                    MessageBoxImage.Warning);
+            }
+            finally
+            {
+                ShutdownTimingDiagnostics.RecordElapsed("画像キャッシュ・書庫停止", shutdownStage);
+            }
 
             shutdownStage.Restart();
             try
