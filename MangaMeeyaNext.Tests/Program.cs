@@ -43,6 +43,25 @@ internal static class Program
             Equal("D", GesturePathRecognizer.Recognize(points, settings));
         });
 
+        Run("ジェスチャー判定厳しさは折れ曲がりの保持に反映する", () =>
+        {
+            Point[] points = { new(0, 0), new(10, 5), new(30, 0) };
+            var tolerant = new GestureSettings
+            {
+                MinimumDistance = 35,
+                Strictness = 0,
+                AllowDiagonal = true
+            };
+            var strict = new GestureSettings
+            {
+                MinimumDistance = 35,
+                Strictness = 100,
+                AllowDiagonal = true
+            };
+            Equal("R", GesturePathRecognizer.Recognize(points, tolerant));
+            Equal("DR>R", GesturePathRecognizer.Recognize(points, strict));
+        });
+
         Run("ジェスチャー認識は短い直線の揺れを単純化する", () =>
         {
             var settings = new GestureSettings
