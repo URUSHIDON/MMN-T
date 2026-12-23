@@ -418,7 +418,7 @@ namespace MangaMeeyaNext
         private async Task LoadImagesFromArchiveAsync(string archivePath)
         {
             _folderEnumerationCts?.Cancel();
-            _pageSeekCts?.Cancel();
+            CancelPendingPageSeek();
             int requestId = ++_sourceOpenRequestId;
             Mouse.OverrideCursor = Cursors.Wait;
             ArchiveImageCollection? opened = null;
@@ -578,6 +578,7 @@ namespace MangaMeeyaNext
                 dialog.SelectedIndex is int selectedIndex &&
                 selectedIndex >= 0 && selectedIndex < _imageFiles.Count)
             {
+                CancelPendingPageSeek();
                 _currentIndex = await NormalizeDisplayStartIndexAsync(selectedIndex);
                 ShowCurrentImage();
             }
@@ -595,7 +596,7 @@ namespace MangaMeeyaNext
             // 新しいフォルダー要求を即時に採番し、旧列挙をキャンセルする。
             int requestId = ++_sourceOpenRequestId;
             _folderEnumerationCts?.Cancel();
-            _pageSeekCts?.Cancel();
+            CancelPendingPageSeek();
             var requestCts = new CancellationTokenSource();
             _folderEnumerationCts = requestCts;
             Mouse.OverrideCursor = Cursors.Wait;
@@ -1145,6 +1146,7 @@ namespace MangaMeeyaNext
         {
             if (_imageFiles.Count == 0 || offset == 0 || _closeCleanupStarted) return;
 
+            CancelPendingPageSeek();
             _pendingPageDelta = Math.Clamp(_pendingPageDelta + Math.Sign(offset), -1000, 1000);
             if (_isProcessingNavigation) return;
 
@@ -1229,6 +1231,7 @@ namespace MangaMeeyaNext
         {
             if (_imageFiles.Count > 0)
             {
+                CancelPendingPageSeek();
                 _pendingPageDelta = 0;
                 _currentIndex = 0;
                 ShowCurrentImage();
@@ -1238,6 +1241,7 @@ namespace MangaMeeyaNext
         private async void LastPageMenuItem_Click(object sender, RoutedEventArgs e)
         {
             if (_imageFiles.Count == 0) return;
+            CancelPendingPageSeek();
             int sourceRequest = _sourceOpenRequestId;
             _pendingPageDelta = 0;
             await EnsureLandscapeImagesAsync(0, _imageFiles.Count - 1);
@@ -1270,6 +1274,12 @@ namespace MangaMeeyaNext
         }
 
         private int _pageSeekRequestId;
+
+        private void CancelPendingPageSeek()
+        {
+            _pageSeekRequestId++;
+            _pageSeekCts?.Cancel();
+        }
 
         private async void PageSeekSlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
         {
@@ -1317,6 +1327,7 @@ namespace MangaMeeyaNext
             var dialog = new GoToPageWindow(_currentIndex + 1, _imageFiles.Count) { Owner = this };
             if (dialog.ShowDialog() == true)
             {
+                CancelPendingPageSeek();
                 int sourceRequest = _sourceOpenRequestId;
                 _pendingPageDelta = 0;
                 int target = await NormalizeDisplayStartIndexAsync(dialog.SelectedPage - 1);
@@ -1580,6 +1591,7 @@ namespace MangaMeeyaNext
 
         private async void ApplyPageSettings()
         {
+            CancelPendingPageSeek();
             SinglePageMenuItem.IsChecked = !_spreadMode;
             SpreadPageMenuItem.IsChecked = _spreadMode;
             RightToLeftMenuItem.IsChecked = _rightToLeft;
@@ -1931,7 +1943,7 @@ namespace MangaMeeyaNext
             _settings.CoverAlone = _coverAlone;
             _sourceOpenRequestId++;
             _folderEnumerationCts?.Cancel();
-            _pageSeekCts?.Cancel();
+            CancelPendingPageSeek();
             _displayLoadCts?.Cancel();
             _prefetchCts?.Cancel();
             _prefetchCts = null;
