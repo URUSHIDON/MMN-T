@@ -1112,6 +1112,37 @@ internal static class Program
         });
 
 
+        await RunAsync("書庫ヘッダー判定と画像展開が独立して進行する", async () =>
+        {
+            string path = Path.Combine(Path.GetTempPath(), $"mangameeya-archive-independent-{Guid.NewGuid():N}.zip");
+            byte[] pngBytes = CreateTinyPngBytes();
+            try
+            {
+                using (var file = new FileStream(path, FileMode.CreateNew, FileAccess.ReadWrite))
+                using (var zip = new System.IO.Compression.ZipArchive(
+                    file, System.IO.Compression.ZipArchiveMode.Create, leaveOpen: false))
+                {
+                    var entry = zip.CreateEntry("page.png");
+                    await using var stream = entry.Open();
+                    await stream.WriteAsync(pngBytes);
+                }
+
+                using var collection = ArchiveImageCollection.Open(path);
+                using Stream headerLease = collection.OpenImageStream(collection.Images[0]);
+                Task<MemoryStream> imageRead = collection.OpenImageAsync(collection.Images[0]);
+                Task completed = await Task.WhenAny(imageRead, Task.Delay(TimeSpan.FromSeconds(2)));
+                bool completedWhileHeaderHeld = ReferenceEquals(completed, imageRead);
+                headerLease.Dispose();
+                using MemoryStream image = await imageRead;
+                Equal(true, completedWhileHeaderHeld);
+                Equal(true, image.ToArray().SequenceEqual(pngBytes));
+            }
+            finally
+            {
+                if (File.Exists(path)) File.Delete(path);
+            }
+        });
+
         await RunAsync("シーク不可ストリームから主要画像形式の寸法を取得", async () =>
         {
             var fixtures = new (string Name, byte[] Bytes)[]
