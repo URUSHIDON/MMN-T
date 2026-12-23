@@ -81,7 +81,6 @@ jobs:
           echo "$files"
 
   build:
-    name: Windows Release・Susie検証
     needs: changes
     if: needs.changes.outputs.windows == 'true'
     runs-on: windows-latest
