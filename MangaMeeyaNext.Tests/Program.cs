@@ -16,6 +16,49 @@ internal static class Program
     [STAThread]
     private static async Task Main()
     {
+        await RunAsync("大量フォルダーの自然順ソート中もキャンセルを定期確認する", async () =>
+        {
+            string folder = Path.Combine(Path.GetTempPath(), $"MangaMeeyaNext-sort-{Guid.NewGuid():N}");
+            Directory.CreateDirectory(folder);
+            try
+            {
+                const int fileCount = 2048;
+                for (int i = 0; i < fileCount; i++)
+                {
+                    string path = Path.Combine(folder, $"page-{fileCount - i:D5}.jpg");
+                    await File.WriteAllBytesAsync(path, Array.Empty<byte>());
+                }
+
+                using var cancellation = new CancellationTokenSource();
+                int comparisons = 0;
+                var comparer = Comparer<string>.Create((left, right) =>
+                {
+                    if (Interlocked.Increment(ref comparisons) == 1)
+                        cancellation.Cancel();
+                    return StringComparer.Ordinal.Compare(left, right);
+                });
+
+                bool wasCancelled = false;
+                try
+                {
+                    await FolderImageEnumerator.EnumerateAsync(
+                        folder, _ => true, comparer, cancellation.Token)
+                        .WaitAsync(TimeSpan.FromSeconds(10));
+                }
+                catch (OperationCanceledException)
+                {
+                    wasCancelled = true;
+                }
+
+                Equal(true, wasCancelled);
+                Equal(true, comparisons > 0);
+            }
+            finally
+            {
+                Directory.Delete(folder, recursive: true);
+            }
+        });
+
         await RunAsync("横長画像ヘッダー判定は共有され、待機キャンセルとソース切替を分離する", async () =>
         {
             var cache = new ImageLandscapeCache();
