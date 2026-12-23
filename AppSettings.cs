@@ -94,7 +94,7 @@ namespace MangaMeeyaNext
                     WriteIndented = true
                 });
 
-            File.WriteAllText(SettingsFile, json);
+            AtomicFile.WriteAllText(SettingsFile, json);
         }
     }
 }

@@ -124,7 +124,7 @@ namespace MangaMeeyaNext
         {
             Normalize();
             Directory.CreateDirectory(ConfigDirectory);
-            File.WriteAllText(ConfigFile, JsonSerializer.Serialize(this, new JsonSerializerOptions { WriteIndented = true }));
+            AtomicFile.WriteAllText(ConfigFile, JsonSerializer.Serialize(this, new JsonSerializerOptions { WriteIndented = true }));
         }
     }
 }
