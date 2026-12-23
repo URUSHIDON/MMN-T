@@ -63,16 +63,21 @@ public sealed class PluginCatalogSettings
         catch { return new PluginCatalogSettings(); }
     }
 
-    public void Save()
+    public void Save() => Save(FilePath);
+
+    internal void Save(string filePath)
     {
-        System.IO.Directory.CreateDirectory(DirectoryPath);
-        string temporary = FilePath + ".tmp";
-        File.WriteAllText(temporary, JsonSerializer.Serialize(this,
+        string fullPath = System.IO.Path.GetFullPath(filePath);
+        string backupPath = fullPath + ".bak";
+        if (File.Exists(fullPath))
+        {
+            // 既存のバックアップを更新してから本体を原子的に置換する。
+            // バックアップ作成に失敗した場合は本体を変更しない。
+            File.Copy(fullPath, backupPath, overwrite: true);
+        }
+
+        AtomicFile.WriteAllText(fullPath, JsonSerializer.Serialize(this,
             new JsonSerializerOptions { WriteIndented = true }));
-        if (File.Exists(FilePath))
-            File.Replace(temporary, FilePath, FilePath + ".bak", true);
-        else
-            File.Move(temporary, FilePath);
     }
 
     public void Normalize()

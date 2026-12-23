@@ -729,6 +729,39 @@ internal static class Program
             }
         });
 
+        Run("Susieプラグイン設定は原子的に保存し既存バックアップを維持", () =>
+        {
+            string temp = Path.Combine(Path.GetTempPath(), "MangaMeeyaNext.PluginSettingsSave." + Guid.NewGuid().ToString("N"));
+            string file = Path.Combine(temp, "plugins.json");
+            Directory.CreateDirectory(temp);
+            try
+            {
+                var settings = new PluginCatalogSettings();
+                settings.RegisteredDirectories.Add(@"C:\Plugins\Old");
+                settings.Save(file);
+                string original = File.ReadAllText(file);
+
+                settings.RegisteredDirectories.Add(@"D:\Plugins\New");
+                settings.Save(file);
+
+                string saved = File.ReadAllText(file);
+                using var savedDocument = System.Text.Json.JsonDocument.Parse(saved);
+                bool containsNewDirectory = savedDocument.RootElement
+                    .GetProperty("RegisteredDirectories")
+                    .EnumerateArray()
+                    .Any(entry => entry.GetString() == @"D:\Plugins\New");
+                Equal(true, containsNewDirectory);
+                Equal(original, File.ReadAllText(file + ".bak"));
+                Equal(2, Directory.GetFiles(temp).Length);
+                Equal(2, savedDocument.RootElement
+                    .GetProperty("RegisteredDirectories").GetArrayLength());
+            }
+            finally
+            {
+                Directory.Delete(temp, true);
+            }
+        });
+
         Run("単ページ表示は常に1枚", () =>
             Equal(3, End(6, 3, false, false)));
 
