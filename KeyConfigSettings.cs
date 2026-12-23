@@ -160,7 +160,9 @@ namespace MangaMeeyaNext
 
         public void Normalize()
         {
-            KeyboardBindings ??= CreateDefaultBindings();
+            KeyboardBindings = (KeyboardBindings ?? CreateDefaultBindings())
+                .Where(binding => binding is not null)
+                .ToList();
             var defaults = CreateDefaultBindings();
             foreach (var item in defaults)
             {
