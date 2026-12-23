@@ -33,6 +33,7 @@ internal static class FolderImageEnumerator
                 cancellationToken.ThrowIfCancellationRequested();
                 if (isSupportedImage(path))
                     files.Add(path);
+                cancellationToken.ThrowIfCancellationRequested();
             }
 
             cancellationToken.ThrowIfCancellationRequested();
