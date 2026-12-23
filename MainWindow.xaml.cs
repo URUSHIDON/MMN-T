@@ -996,7 +996,7 @@ namespace MangaMeeyaNext
                 {
                     token.ThrowIfCancellationRequested();
                     return archiveSource is not null
-                        ? archiveSource.Collection.OpenImageStream(archiveSource.Entry)
+                        ? archiveSource.Collection.OpenImageStream(archiveSource.Entry, token)
                         : new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
                 },
                 cancellationToken);

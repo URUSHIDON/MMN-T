@@ -102,9 +102,12 @@ public sealed class ArchiveImageCollection : IDisposable
     /// ヘッダー解析用に書庫エントリのストリームを開く。
     /// 読み取り完了までヘッダー専用ゲートを保持し、呼び出し元がDisposeすると解放する。
     /// </summary>
-    public Stream OpenImageStream(ArchiveImageEntry image)
+    public Stream OpenImageStream(
+        ArchiveImageEntry image,
+        CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(image);
+        cancellationToken.ThrowIfCancellationRequested();
         ObjectDisposedException.ThrowIf(_disposed, this);
         ValidateImageEntry(image);
         IArchiveEntry entry = _headerImageEntries[image.Index];
@@ -112,9 +115,10 @@ public sealed class ArchiveImageCollection : IDisposable
 
         // 画像本体の展開が保持する _archiveGate とは独立しているため、
         // ページ寸法判定が先読み/表示画像の展開完了を同期的に待たない。
-        _headerArchiveGate.Wait();
+        _headerArchiveGate.Wait(cancellationToken);
         try
         {
+            cancellationToken.ThrowIfCancellationRequested();
             ObjectDisposedException.ThrowIf(_disposed, this);
             Stream inner = entry.OpenEntryStream();
             return new ArchiveEntryLeaseStream(inner, _headerArchiveGate);
