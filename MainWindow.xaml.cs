@@ -579,7 +579,9 @@ namespace MangaMeeyaNext
                     RightPageImage.Visibility = Visibility.Collapsed;
                     SpreadImagePanel.Visibility = Visibility.Collapsed;
                     ImagePlaceholder.Text = "このフォルダに対応画像ファイルがありません";
-                    ImagePlaceholder.Visibility = Visibility.Visible;
+                    ImageErrorDetailsToggle.Visibility = Visibility.Collapsed;
+                    ImageErrorDetailText.Visibility = Visibility.Collapsed;
+                    ImagePlaceholderPanel.Visibility = Visibility.Visible;
                     UpdatePageStatus();
                     return;
                 }
@@ -702,10 +704,17 @@ namespace MangaMeeyaNext
                     Exception? rightError = _rightToLeft ? firstError : secondError;
                     LeftPageErrorText.Text = leftError?.Message ?? "";
                     RightPageErrorText.Text = rightError?.Message ?? "";
+                    LeftPageErrorDetailText.Text = leftError?.ToString() ?? "";
+                    RightPageErrorDetailText.Text = rightError?.ToString() ?? "";
+                    LeftPageErrorDetailsToggle.Visibility = leftError is null
+                        ? Visibility.Collapsed : Visibility.Visible;
+                    RightPageErrorDetailsToggle.Visibility = rightError is null
+                        ? Visibility.Collapsed : Visibility.Visible;
                     LeftPageErrorPanel.Visibility = leftError is null
                         ? Visibility.Collapsed : Visibility.Visible;
                     RightPageErrorPanel.Visibility = rightError is null
                         ? Visibility.Collapsed : Visibility.Visible;
+                    UpdateErrorDetailVisibility();
 
                     LeftPageImage.Visibility = Visibility.Visible;
                     RightPageImage.Visibility = Visibility.Visible;
@@ -721,7 +730,7 @@ namespace MangaMeeyaNext
                         ? firstStatus : $"{firstStatus} / {secondStatus}";
                 }
 
-                ImagePlaceholder.Visibility = Visibility.Collapsed;
+                ImagePlaceholderPanel.Visibility = Visibility.Collapsed;
                 _displayedImagePaths = displayPaths;
                 _imageCache.SetPinnedPaths(_displayedImagePaths);
                 UpdateImageScale();
@@ -742,7 +751,10 @@ namespace MangaMeeyaNext
                 _imageCache.SetPinnedPaths(Array.Empty<string>());
                 ImagePlaceholder.Text =
                     $"画像を読み込めません\n{GetImageDisplayName(displayPaths[0])}\n{ex.Message}";
-                ImagePlaceholder.Visibility = Visibility.Visible;
+                ImageErrorDetailText.Text = ex.ToString();
+                ImageErrorDetailsToggle.Visibility = Visibility.Visible;
+                UpdateErrorDetailVisibility();
+                ImagePlaceholderPanel.Visibility = Visibility.Visible;
                 FileStatusText.Text = GetImageDisplayName(displayPaths[0]);
                 CacheStatusText.Text = "先読み: 読み込みエラー";
             }
@@ -1587,6 +1599,38 @@ namespace MangaMeeyaNext
                     }
                 }
             }
+        }
+
+        private void ErrorDetailsToggle_Click(object sender, RoutedEventArgs e)
+        {
+            _settings.ErrorDetailsExpanded = !_settings.ErrorDetailsExpanded;
+            UpdateErrorDetailVisibility();
+            try
+            {
+                _settings.Save();
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(
+                    this,
+                    $"エラー詳細の表示設定を保存できませんでした。\n\n{ex.Message}",
+                    "設定保存エラー",
+                    MessageBoxButton.OK,
+                    MessageBoxImage.Warning);
+            }
+        }
+
+        private void UpdateErrorDetailVisibility()
+        {
+            bool expanded = _settings.ErrorDetailsExpanded;
+            Visibility detailVisibility = expanded ? Visibility.Visible : Visibility.Collapsed;
+            ImageErrorDetailText.Visibility = detailVisibility;
+            LeftPageErrorDetailText.Visibility = detailVisibility;
+            RightPageErrorDetailText.Visibility = detailVisibility;
+            string toggleText = expanded ? "詳細を隠す" : "詳細を表示";
+            ImageErrorDetailsToggle.Content = toggleText;
+            LeftPageErrorDetailsToggle.Content = toggleText;
+            RightPageErrorDetailsToggle.Content = toggleText;
         }
 
         // Closingイベントでは終了要求を受け付け、非同期処理はイベント終了後のTaskとして実行する。
