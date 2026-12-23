@@ -115,7 +115,10 @@ public sealed class SusieImageLoaderService : IAsyncDisposable
             .ToArray();
         _bridge = new SusieBridgeProcessManager(
             bridgePathResolver, startupTimeout, requestTimeout);
+        _bridge.PluginAutoDisabled += plugin => PluginAutoDisabled?.Invoke(plugin);
     }
+
+    public event Action<SusiePluginEntry>? PluginAutoDisabled;
 
     public IReadOnlyList<SusiePluginEntry> Plugins => Volatile.Read(ref _plugins);
 
@@ -125,7 +128,7 @@ public sealed class SusieImageLoaderService : IAsyncDisposable
         if (requested.Length == 0) return false;
         SusiePluginEntry[] snapshot = Volatile.Read(ref _plugins);
         return snapshot.Any(plugin =>
-            plugin.IsEnabled && plugin.IsPresent &&
+            plugin.IsEnabled && !plugin.IsAutoDisabled && plugin.IsPresent &&
             ParseExtensions(plugin.DefaultExtension).Contains(requested, StringComparer.OrdinalIgnoreCase));
     }
 
@@ -157,7 +160,7 @@ public sealed class SusieImageLoaderService : IAsyncDisposable
             foreach (SusiePluginEntry plugin in snapshot)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                if (!plugin.IsEnabled || !plugin.IsPresent ||
+                if (!plugin.IsEnabled || plugin.IsAutoDisabled || !plugin.IsPresent ||
                     plugin.Architecture is not (SusiePluginArchitecture.X86 or SusiePluginArchitecture.X64))
                     continue;
 
@@ -266,6 +269,7 @@ public sealed class SusieImageLoaderService : IAsyncDisposable
         Path = source.Path,
         Architecture = source.Architecture,
         IsEnabled = source.IsEnabled,
+        IsAutoDisabled = source.IsAutoDisabled,
         Priority = source.Priority,
         SourceDirectory = source.SourceDirectory,
         LastError = source.LastError,
@@ -397,7 +401,7 @@ public sealed class SusieImageLoaderService : IAsyncDisposable
         foreach (SusiePluginEntry plugin in snapshot)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            if (!plugin.IsEnabled || !plugin.IsPresent ||
+            if (!plugin.IsEnabled || plugin.IsAutoDisabled || !plugin.IsPresent ||
                 !ParseExtensions(plugin.DefaultExtension).Contains(
                     requestedExtension, StringComparer.OrdinalIgnoreCase) ||
                 !_bridge.ActivePluginPaths.Contains(
@@ -441,7 +445,7 @@ public sealed class SusieImageLoaderService : IAsyncDisposable
         foreach (SusiePluginEntry plugin in snapshot)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            if (!plugin.IsEnabled || !plugin.IsPresent ||
+            if (!plugin.IsEnabled || plugin.IsAutoDisabled || !plugin.IsPresent ||
                 !_bridge.ActivePluginPaths.Contains(Path.GetFullPath(plugin.Path), StringComparer.OrdinalIgnoreCase))
                 continue;
 
