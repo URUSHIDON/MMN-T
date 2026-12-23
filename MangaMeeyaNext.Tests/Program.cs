@@ -45,7 +45,7 @@ internal static class Program
 
         Run("ジェスチャー判定厳しさは折れ曲がりの保持に反映する", () =>
         {
-            Point[] points = { new(0, 0), new(10, 5), new(30, 0) };
+            Point[] points = { new(0, 0), new(10, 5), new(40, 0) };
             var tolerant = new GestureSettings
             {
                 MinimumDistance = 35,
