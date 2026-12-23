@@ -1005,6 +1005,162 @@ internal static class Program
             await Task.WhenAll(archiveLoad, unrelatedLoad).WaitAsync(TimeSpan.FromSeconds(5));
         });
 
+        await RunAsync("待機者がいなくなった先読みはデコード枠待機中にキャンセル", async () =>
+        {
+            using var cache = new ImageCacheService(1024);
+            static BitmapSource CreateFrozenImage()
+            {
+                var bitmap = BitmapSource.Create(
+                    2, 2, 96, 96, PixelFormats.Bgra32, null, new byte[16], 8);
+                bitmap.Freeze();
+                return bitmap;
+            }
+
+            var firstStarted = new TaskCompletionSource<bool>(
+                TaskCreationOptions.RunContinuationsAsynchronously);
+            var secondStarted = new TaskCompletionSource<bool>(
+                TaskCreationOptions.RunContinuationsAsynchronously);
+            var releaseFirst = new TaskCompletionSource<BitmapSource>(
+                TaskCreationOptions.RunContinuationsAsynchronously);
+            var releaseSecond = new TaskCompletionSource<BitmapSource>(
+                TaskCreationOptions.RunContinuationsAsynchronously);
+
+            Task<BitmapSource> first = cache.GetDecodedAsync(
+                "blocker-1",
+                async _ =>
+                {
+                    firstStarted.TrySetResult(true);
+                    return await releaseFirst.Task;
+                });
+            Task<BitmapSource> second = cache.GetDecodedAsync(
+                "blocker-2",
+                async _ =>
+                {
+                    secondStarted.TrySetResult(true);
+                    return await releaseSecond.Task;
+                });
+            await Task.WhenAll(firstStarted.Task, secondStarted.Task)
+                .WaitAsync(TimeSpan.FromSeconds(5));
+
+            int stalePrefetchDecodeCount = 0;
+            using var prefetchCancellation = new CancellationTokenSource();
+            Task<BitmapSource> stalePrefetch = cache.GetDecodedAsync(
+                "stale-prefetch",
+                _ =>
+                {
+                    Interlocked.Increment(ref stalePrefetchDecodeCount);
+                    return Task.FromResult(CreateFrozenImage());
+                },
+                prefetchCancellation.Token);
+
+            prefetchCancellation.Cancel();
+            bool canceled = false;
+            try { await stalePrefetch; }
+            catch (OperationCanceledException) { canceled = true; }
+            Equal(true, canceled);
+
+            Task<BitmapSource> visible = cache.GetDecodedAsync(
+                "new-visible-page",
+                _ => Task.FromResult(CreateFrozenImage()));
+
+            releaseFirst.SetResult(CreateFrozenImage());
+            releaseSecond.SetResult(CreateFrozenImage());
+            await Task.WhenAll(first, second, visible).WaitAsync(TimeSpan.FromSeconds(5));
+            Equal(0, stalePrefetchDecodeCount);
+        });
+
+        await RunAsync("キャンセル済みでも実行中の書庫読み込みは終了待機で追跡", async () =>
+        {
+            using var cache = new ImageCacheService(1024);
+            static BitmapSource CreateFrozenImage()
+            {
+                var bitmap = BitmapSource.Create(
+                    2, 2, 96, 96, PixelFormats.Bgra32, null, new byte[16], 8);
+                bitmap.Freeze();
+                return bitmap;
+            }
+
+            var decodeStarted = new TaskCompletionSource<bool>(
+                TaskCreationOptions.RunContinuationsAsynchronously);
+            var releaseDecode = new TaskCompletionSource<BitmapSource>(
+                TaskCreationOptions.RunContinuationsAsynchronously);
+            using var cancellation = new CancellationTokenSource();
+
+            Task<BitmapSource> prefetch = cache.GetDecodedAsync(
+                "archive://retiring-book/0",
+                async _ =>
+                {
+                    decodeStarted.TrySetResult(true);
+                    // このテスト用デコーダーはキャンセルを無視し、書庫ストリームの保持を模擬する。
+                    return await releaseDecode.Task;
+                },
+                cancellation.Token);
+            await decodeStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+
+            cancellation.Cancel();
+            bool canceled = false;
+            try { await prefetch; }
+            catch (OperationCanceledException) { canceled = true; }
+            Equal(true, canceled);
+
+            Task retirementWait = cache.WaitForPendingLoadsAsync(
+                new[] { "archive://retiring-book/0" });
+            await Task.Yield();
+            Equal(false, retirementWait.IsCompleted);
+
+            releaseDecode.SetResult(CreateFrozenImage());
+            await retirementWait.WaitAsync(TimeSpan.FromSeconds(5));
+        });
+
+        await RunAsync("表示要求が共有している先読みは表示完了まで継続", async () =>
+        {
+            using var cache = new ImageCacheService(1024);
+            static BitmapSource CreateFrozenImage()
+            {
+                var bitmap = BitmapSource.Create(
+                    2, 2, 96, 96, PixelFormats.Bgra32, null, new byte[16], 8);
+                bitmap.Freeze();
+                return bitmap;
+            }
+
+            var decodeStarted = new TaskCompletionSource<bool>(
+                TaskCreationOptions.RunContinuationsAsynchronously);
+            var releaseDecode = new TaskCompletionSource<BitmapSource>(
+                TaskCreationOptions.RunContinuationsAsynchronously);
+            int decodeCount = 0;
+            using var prefetchCancellation = new CancellationTokenSource();
+
+            Task<BitmapSource> prefetch = cache.GetDecodedAsync(
+                "shared-page",
+                async _ =>
+                {
+                    Interlocked.Increment(ref decodeCount);
+                    decodeStarted.TrySetResult(true);
+                    return await releaseDecode.Task;
+                },
+                prefetchCancellation.Token);
+            await decodeStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+
+            Task<BitmapSource> display = cache.GetDecodedAsync(
+                "shared-page",
+                _ =>
+                {
+                    Interlocked.Increment(ref decodeCount);
+                    return Task.FromResult(CreateFrozenImage());
+                });
+
+            prefetchCancellation.Cancel();
+            bool prefetchCanceled = false;
+            try { await prefetch; }
+            catch (OperationCanceledException) { prefetchCanceled = true; }
+            Equal(true, prefetchCanceled);
+
+            releaseDecode.SetResult(CreateFrozenImage());
+            BitmapSource displayed = await display.WaitAsync(TimeSpan.FromSeconds(5));
+            Equal(true, displayed.IsFrozen);
+            Equal(1, decodeCount);
+        });
+
         Run("容量縮小時はピン留め以外を解放", () =>
         {
             var cache = new WeightedLruCache<string, string>(20);

@@ -7,8 +7,117 @@ namespace MangaMeeyaNext;
 
 public sealed class ImageCacheService : IDisposable
 {
+    /// <summary>
+    /// 同一キーの読み込みを共有しつつ、待機者がいなくなった先読みだけをキャンセルする。
+    /// 表示要求など別の待機者が残っている場合は共有読み込みを継続する。
+    /// </summary>
+    private sealed class InflightLoad
+    {
+        private readonly object _sync = new();
+        private readonly CancellationToken _shutdownToken;
+        private readonly Func<CancellationToken, Task<BitmapSource>> _load;
+        private readonly Action<InflightLoad> _onCompleted;
+        private readonly Lazy<Task<BitmapSource>> _task;
+        private CancellationTokenSource? _cancellation;
+        private int _waiters;
+        private bool _abandoned;
+
+        public InflightLoad(
+            CancellationToken shutdownToken,
+            Func<CancellationToken, Task<BitmapSource>> load,
+            Action<InflightLoad> onCompleted)
+        {
+            _shutdownToken = shutdownToken;
+            _load = load;
+            _onCompleted = onCompleted;
+            _task = new Lazy<Task<BitmapSource>>(
+                Start,
+                LazyThreadSafetyMode.ExecutionAndPublication);
+        }
+
+        public Task<BitmapSource> CompletionTask => _task.Value;
+
+        public bool TryAcquire(out Task<BitmapSource> task)
+        {
+            lock (_sync)
+            {
+                if (_abandoned)
+                {
+                    task = _task.Value;
+                    return false;
+                }
+
+                _waiters++;
+                try
+                {
+                    task = _task.Value;
+                    return true;
+                }
+                catch
+                {
+                    _waiters--;
+                    throw;
+                }
+            }
+        }
+
+        public void ReleaseWaiter()
+        {
+            CancellationTokenSource? cancellation = null;
+            lock (_sync)
+            {
+                if (_waiters > 0)
+                    _waiters--;
+
+                if (_waiters == 0 && _task.IsValueCreated && !_task.Value.IsCompleted)
+                {
+                    _abandoned = true;
+                    cancellation = _cancellation;
+                }
+            }
+
+            if (cancellation is not null)
+            {
+                try { cancellation.Cancel(); }
+                catch (ObjectDisposedException) { }
+            }
+        }
+
+        private Task<BitmapSource> Start()
+        {
+            var cancellation = CancellationTokenSource.CreateLinkedTokenSource(_shutdownToken);
+            _cancellation = cancellation;
+            Task<BitmapSource> task;
+            try
+            {
+                task = _load(cancellation.Token);
+            }
+            catch
+            {
+                _onCompleted(this);
+                cancellation.Dispose();
+                throw;
+            }
+
+            _ = ObserveCompletionAsync(task, cancellation);
+            return task;
+        }
+
+        private async Task ObserveCompletionAsync(
+            Task<BitmapSource> task,
+            CancellationTokenSource cancellation)
+        {
+            try { await task.ConfigureAwait(false); }
+            catch { /* 呼び出し元が本体タスクの結果・例外を受け取る。 */ }
+            finally
+            {
+                _onCompleted(this);
+                cancellation.Dispose();
+            }
+        }
+    }
     private readonly WeightedLruCache<string, BitmapSource> _cache;
-    private readonly ConcurrentDictionary<string, Lazy<Task<BitmapSource>>> _inflight =
+    private readonly ConcurrentDictionary<string, InflightLoad> _inflight =
         new(StringComparer.OrdinalIgnoreCase);
     private readonly SemaphoreSlim _decodeSlots = new(2, 2);
     private readonly CancellationTokenSource _shutdown = new();
@@ -84,6 +193,7 @@ public sealed class ImageCacheService : IDisposable
     /// <summary>
     /// 任意のデコーダーで生成したBitmapSourceを、通常画像と同じ共有読み込み・LRUキャッシュへ登録する。
     /// デコーダーはバックグラウンドスレッドで実行され、返却画像はFreeze可能でなければならない。
+    /// 呼び出し元のキャンセルはその待機だけを解除し、最後の待機者が離れた場合に共有処理もキャンセルする。
     /// </summary>
     public async Task<BitmapSource> GetDecodedAsync(
         string cacheKey,
@@ -95,45 +205,77 @@ public sealed class ImageCacheService : IDisposable
         ObjectDisposedException.ThrowIf(_disposed, this);
         cancellationToken.ThrowIfCancellationRequested();
 
-        if (_cache.TryGet(cacheKey, out BitmapSource? cached))
-            return cached!;
+        while (true)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (_cache.TryGet(cacheKey, out BitmapSource? cached))
+                return cached!;
 
-        var lazy = _inflight.GetOrAdd(
-            cacheKey,
-            key => new Lazy<Task<BitmapSource>>(
-                () => LoadAndCacheAsync(key, decodeAsync),
-                LazyThreadSafetyMode.ExecutionAndPublication));
+            InflightLoad operation = _inflight.GetOrAdd(
+                cacheKey,
+                key => new InflightLoad(
+                    _shutdown.Token,
+                    token => LoadAndCacheAsync(key, decodeAsync, token),
+                    completed => RemoveInflight(key, completed)));
 
-        return await lazy.Value.WaitAsync(cancellationToken).ConfigureAwait(false);
+            if (!operation.TryAcquire(out Task<BitmapSource> sharedTask))
+            {
+                // 直前の先読みが全待機者のキャンセルで終了中なら、その終了を待ってから再要求する。
+                // 旧タスクを辞書から先に捨てないことで、書庫破棄側の完了待ちも維持する。
+                try
+                {
+                    await operation.CompletionTask.WaitAsync(cancellationToken).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested) { }
+                catch (Exception) { }
+                if (operation.CompletionTask.IsCompleted)
+                    RemoveInflight(cacheKey, operation);
+                continue;
+            }
+
+            try
+            {
+                return await sharedTask.WaitAsync(cancellationToken).ConfigureAwait(false);
+            }
+            finally
+            {
+                operation.ReleaseWaiter();
+            }
+        }
     }
 
     private async Task<BitmapSource> LoadAndCacheAsync(
         string cacheKey,
-        Func<CancellationToken, Task<BitmapSource>> decodeAsync)
+        Func<CancellationToken, Task<BitmapSource>> decodeAsync,
+        CancellationToken cancellationToken)
     {
+        bool slotAcquired = false;
         try
         {
-            await _decodeSlots.WaitAsync(_shutdown.Token).ConfigureAwait(false);
-            try
-            {
-                BitmapSource bitmap = await Task.Run(
-                    () => decodeAsync(_shutdown.Token), _shutdown.Token).ConfigureAwait(false);
-                if (bitmap.CanFreeze && !bitmap.IsFrozen) bitmap.Freeze();
-                if (!bitmap.IsFrozen)
-                    throw new InvalidOperationException("デコード画像をバックグラウンドスレッドから安全に共有できません。");
+            await _decodeSlots.WaitAsync(cancellationToken).ConfigureAwait(false);
+            slotAcquired = true;
 
-                _cache.Add(cacheKey, bitmap, EstimateDecodedBytes(bitmap));
-                return bitmap;
-            }
-            finally
-            {
-                _decodeSlots.Release();
-            }
+            BitmapSource bitmap = await Task.Run(
+                () => decodeAsync(cancellationToken), cancellationToken).ConfigureAwait(false);
+            if (bitmap.CanFreeze && !bitmap.IsFrozen) bitmap.Freeze();
+            if (!bitmap.IsFrozen)
+                throw new InvalidOperationException("デコード画像をバックグラウンドスレッドから安全に共有できません。");
+
+            _cache.Add(cacheKey, bitmap, EstimateDecodedBytes(bitmap));
+            return bitmap;
         }
         finally
         {
-            _inflight.TryRemove(cacheKey, out _);
+            if (slotAcquired)
+                _decodeSlots.Release();
         }
+    }
+
+    private void RemoveInflight(string cacheKey, InflightLoad operation)
+    {
+        // 同じキーで後続の読み込みが始まっていても、完了した旧操作だけを取り除く。
+        ((ICollection<KeyValuePair<string, InflightLoad>>)_inflight)
+            .Remove(new KeyValuePair<string, InflightLoad>(cacheKey, operation));
     }
 
     public Task WaitForPendingLoadsAsync() =>
@@ -141,7 +283,8 @@ public sealed class ImageCacheService : IDisposable
 
     /// <summary>
     /// 指定したキャッシュキーの読み込みだけが完了するまで待機する。
-    /// LazyのValueを取得することで、登録直後でまだ実行開始していない要求も待機対象に含める。
+    /// タスク参照を取得することで、登録直後でまだ実行開始していない要求も待機対象に含める。
+    /// 待機自体は読み込みのキャンセル可否を変えず、終了処理はキャンセル済みタスクの完了も待つ。
     /// </summary>
     public async Task WaitForPendingLoadsAsync(IEnumerable<string> cacheKeys)
     {
@@ -150,8 +293,8 @@ public sealed class ImageCacheService : IDisposable
         Task<BitmapSource>[] pending = cacheKeys
             .Where(key => !string.IsNullOrWhiteSpace(key))
             .Distinct(StringComparer.OrdinalIgnoreCase)
-            .Select(key => _inflight.TryGetValue(key, out Lazy<Task<BitmapSource>>? item)
-                ? item.Value
+            .Select(key => _inflight.TryGetValue(key, out InflightLoad? item)
+                ? item.CompletionTask
                 : null)
             .Where(task => task is not null)
             .Cast<Task<BitmapSource>>()
