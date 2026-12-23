@@ -1069,6 +1069,49 @@ internal static class Program
             Equal(0, stalePrefetchDecodeCount);
         });
 
+        await RunAsync("キャンセル済みでも実行中の書庫読み込みは終了待機で追跡", async () =>
+        {
+            using var cache = new ImageCacheService(1024);
+            static BitmapSource CreateFrozenImage()
+            {
+                var bitmap = BitmapSource.Create(
+                    2, 2, 96, 96, PixelFormats.Bgra32, null, new byte[16], 8);
+                bitmap.Freeze();
+                return bitmap;
+            }
+
+            var decodeStarted = new TaskCompletionSource<bool>(
+                TaskCreationOptions.RunContinuationsAsynchronously);
+            var releaseDecode = new TaskCompletionSource<BitmapSource>(
+                TaskCreationOptions.RunContinuationsAsynchronously);
+            using var cancellation = new CancellationTokenSource();
+
+            Task<BitmapSource> prefetch = cache.GetDecodedAsync(
+                "archive://retiring-book/0",
+                async _ =>
+                {
+                    decodeStarted.TrySetResult(true);
+                    // このテスト用デコーダーはキャンセルを無視し、書庫ストリームの保持を模擬する。
+                    return await releaseDecode.Task;
+                },
+                cancellation.Token);
+            await decodeStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+
+            cancellation.Cancel();
+            bool canceled = false;
+            try { await prefetch; }
+            catch (OperationCanceledException) { canceled = true; }
+            Equal(true, canceled);
+
+            Task retirementWait = cache.WaitForPendingLoadsAsync(
+                new[] { "archive://retiring-book/0" });
+            await Task.Yield();
+            Equal(false, retirementWait.IsCompleted);
+
+            releaseDecode.SetResult(CreateFrozenImage());
+            await retirementWait.WaitAsync(TimeSpan.FromSeconds(5));
+        });
+
         await RunAsync("表示要求が共有している先読みは表示完了まで継続", async () =>
         {
             using var cache = new ImageCacheService(1024);
