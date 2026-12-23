@@ -2368,6 +2368,38 @@ internal static class Program
             }
         });
 
+        Run("BMPのBITMAPCOREHEADERから幅と高さを正しく取得", () =>
+        {
+            // 14-byte BITMAPFILEHEADER + 12-byte OS/2 CORE header + 3 rows of 4-byte pixels.
+            byte[] bmp = new byte[38];
+            bmp[0] = (byte)'B';
+            bmp[1] = (byte)'M';
+            BinaryPrimitives.WriteUInt32LittleEndian(bmp.AsSpan(2, 4), (uint)bmp.Length);
+            BinaryPrimitives.WriteUInt32LittleEndian(bmp.AsSpan(10, 4), 26);
+            BinaryPrimitives.WriteUInt32LittleEndian(bmp.AsSpan(14, 4), 12);
+            BinaryPrimitives.WriteUInt16LittleEndian(bmp.AsSpan(18, 2), 2);
+            BinaryPrimitives.WriteUInt16LittleEndian(bmp.AsSpan(20, 2), 3);
+            BinaryPrimitives.WriteUInt16LittleEndian(bmp.AsSpan(22, 2), 1);
+            BinaryPrimitives.WriteUInt16LittleEndian(bmp.AsSpan(24, 2), 1);
+
+            using var stream = new MemoryStream(bmp);
+            Equal(new ImageDimensions(2, 3), ImageHeaderReader.TryReadDimensions(stream));
+        });
+
+        Run("BMPの不正なDIBサイズと画素オフセットを拒否", () =>
+        {
+            byte[] bmp = new byte[38];
+            bmp[0] = (byte)'B';
+            bmp[1] = (byte)'M';
+            BinaryPrimitives.WriteUInt32LittleEndian(bmp.AsSpan(10, 4), 25);
+            BinaryPrimitives.WriteUInt32LittleEndian(bmp.AsSpan(14, 4), 12);
+            BinaryPrimitives.WriteUInt16LittleEndian(bmp.AsSpan(18, 2), 2);
+            BinaryPrimitives.WriteUInt16LittleEndian(bmp.AsSpan(20, 2), 3);
+            BinaryPrimitives.WriteUInt16LittleEndian(bmp.AsSpan(22, 2), 1);
+            using var stream = new MemoryStream(bmp);
+            Equal<ImageDimensions?>(null, ImageHeaderReader.TryReadDimensions(stream));
+        });
+
         Run("切り詰められた画像ヘッダーを安全に拒否", () =>
         {
             using var stream = new MemoryStream(new byte[] { 0xFF, 0xD8, 0xFF, 0xC0 });
