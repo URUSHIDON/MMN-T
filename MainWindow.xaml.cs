@@ -579,7 +579,10 @@ namespace MangaMeeyaNext
                 selectedIndex >= 0 && selectedIndex < _imageFiles.Count)
             {
                 CancelPendingPageSeek();
-                _currentIndex = await NormalizeDisplayStartIndexAsync(selectedIndex);
+                int navigationRequest = _navigationRequestId;
+                int target = await NormalizeDisplayStartIndexAsync(selectedIndex);
+                if (navigationRequest != _navigationRequestId || _closeCleanupStarted) return;
+                _currentIndex = target;
                 ShowCurrentImage();
             }
         }
@@ -1243,9 +1246,11 @@ namespace MangaMeeyaNext
             if (_imageFiles.Count == 0) return;
             CancelPendingPageSeek();
             int sourceRequest = _sourceOpenRequestId;
+            int navigationRequest = _navigationRequestId;
             _pendingPageDelta = 0;
             await EnsureLandscapeImagesAsync(0, _imageFiles.Count - 1);
-            if (sourceRequest != _sourceOpenRequestId || _closeCleanupStarted) return;
+            if (navigationRequest != _navigationRequestId ||
+                sourceRequest != _sourceOpenRequestId || _closeCleanupStarted) return;
             _currentIndex = FindLastDisplayStartIndex();
             ShowCurrentImage();
         }
@@ -1274,10 +1279,12 @@ namespace MangaMeeyaNext
         }
 
         private int _pageSeekRequestId;
+        private int _navigationRequestId;
 
         private void CancelPendingPageSeek()
         {
             _pageSeekRequestId++;
+            _navigationRequestId++;
             _pageSeekCts?.Cancel();
         }
 
@@ -1285,6 +1292,7 @@ namespace MangaMeeyaNext
         {
             if (_imageFiles.Count == 0) return;
             int requestId = ++_pageSeekRequestId;
+            int navigationRequest = ++_navigationRequestId;
             int sourceRequest = _sourceOpenRequestId;
             _pendingPageDelta = 0;
             _pageSeekCts?.Cancel();
@@ -1296,6 +1304,7 @@ namespace MangaMeeyaNext
                 target = await NormalizeDisplayStartIndexAsync(target, requestCts.Token);
                 if (requestCts.IsCancellationRequested ||
                     requestId != _pageSeekRequestId ||
+                    navigationRequest != _navigationRequestId ||
                     sourceRequest != _sourceOpenRequestId ||
                     _closeCleanupStarted)
                     return;
@@ -1328,10 +1337,12 @@ namespace MangaMeeyaNext
             if (dialog.ShowDialog() == true)
             {
                 CancelPendingPageSeek();
+                int navigationRequest = _navigationRequestId;
                 int sourceRequest = _sourceOpenRequestId;
                 _pendingPageDelta = 0;
                 int target = await NormalizeDisplayStartIndexAsync(dialog.SelectedPage - 1);
-                if (sourceRequest != _sourceOpenRequestId || _closeCleanupStarted) return;
+                if (navigationRequest != _navigationRequestId ||
+                    sourceRequest != _sourceOpenRequestId || _closeCleanupStarted) return;
                 _pendingPageDelta = 0;
                 _currentIndex = target;
                 ShowCurrentImage();
@@ -1592,6 +1603,7 @@ namespace MangaMeeyaNext
         private async void ApplyPageSettings()
         {
             CancelPendingPageSeek();
+            int navigationRequest = _navigationRequestId;
             SinglePageMenuItem.IsChecked = !_spreadMode;
             SpreadPageMenuItem.IsChecked = _spreadMode;
             RightToLeftMenuItem.IsChecked = _rightToLeft;
@@ -1604,7 +1616,8 @@ namespace MangaMeeyaNext
                 _pendingPageDelta = 0;
                 _previousDisplayStartCache.Clear();
                 int target = await NormalizeDisplayStartIndexAsync(_currentIndex);
-                if (sourceRequest != _sourceOpenRequestId || _closeCleanupStarted) return;
+                if (navigationRequest != _navigationRequestId ||
+                    sourceRequest != _sourceOpenRequestId || _closeCleanupStarted) return;
                 _pendingPageDelta = 0;
                 _currentIndex = target;
                 ShowCurrentImage();
