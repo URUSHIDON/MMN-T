@@ -164,6 +164,19 @@
                                            Foreground="White"
                                            TextWrapping="Wrap"
                                            TextAlignment="Center"/>
+                                <Button x:Name="LeftPageErrorDetailsToggle"
+                                        Content="詳細を表示"
+                                        Visibility="Collapsed"
+                                        HorizontalAlignment="Center"
+                                        Margin="0,8,0,0"
+                                        Click="ErrorDetailsToggle_Click"/>
+                                <ScrollViewer MaxHeight="140"
+                                              VerticalScrollBarVisibility="Auto">
+                                    <TextBlock x:Name="LeftPageErrorDetailText"
+                                               Foreground="#FFDDDDDD"
+                                               TextWrapping="Wrap"
+                                               Visibility="Collapsed"/>
+                                </ScrollViewer>
                             </StackPanel>
                         </Border>
                     </Grid>
@@ -191,6 +204,19 @@
                                            Foreground="White"
                                            TextWrapping="Wrap"
                                            TextAlignment="Center"/>
+                                <Button x:Name="RightPageErrorDetailsToggle"
+                                        Content="詳細を表示"
+                                        Visibility="Collapsed"
+                                        HorizontalAlignment="Center"
+                                        Margin="0,8,0,0"
+                                        Click="ErrorDetailsToggle_Click"/>
+                                <ScrollViewer MaxHeight="140"
+                                              VerticalScrollBarVisibility="Auto">
+                                    <TextBlock x:Name="RightPageErrorDetailText"
+                                               Foreground="#FFDDDDDD"
+                                               TextWrapping="Wrap"
+                                               Visibility="Collapsed"/>
+                                </ScrollViewer>
                             </StackPanel>
                         </Border>
                     </Grid>
@@ -201,13 +227,31 @@
                         <TextBlock x:Name="GestureDirectionText" Foreground="White" FontSize="16" FontWeight="SemiBold"/>
                     </Border>
                 </Canvas>
-                <TextBlock x:Name="ImagePlaceholder"
-                           Text="画像ファイルまたはフォルダを開いてください"
-                           Foreground="#888888"
-                           FontSize="20"
-                           TextAlignment="Center"
-                           HorizontalAlignment="Center"
-                           VerticalAlignment="Center"/>
+                <StackPanel x:Name="ImagePlaceholderPanel"
+                            HorizontalAlignment="Center"
+                            VerticalAlignment="Center"
+                            MaxWidth="560">
+                    <TextBlock x:Name="ImagePlaceholder"
+                               Text="画像ファイルまたはフォルダを開いてください"
+                               Foreground="#888888"
+                               FontSize="20"
+                               TextAlignment="Center"
+                               TextWrapping="Wrap"/>
+                    <Button x:Name="ImageErrorDetailsToggle"
+                            Content="詳細を表示"
+                            Visibility="Collapsed"
+                            HorizontalAlignment="Center"
+                            Margin="0,10,0,0"
+                            Click="ErrorDetailsToggle_Click"/>
+                    <ScrollViewer MaxHeight="180"
+                                  VerticalScrollBarVisibility="Auto">
+                        <TextBlock x:Name="ImageErrorDetailText"
+                                   Foreground="#BBBBBB"
+                                   FontSize="12"
+                                   TextWrapping="Wrap"
+                                   Visibility="Collapsed"/>
+                    </ScrollViewer>
+                </StackPanel>
             </Grid>
         </Border>
 

@@ -106,6 +106,16 @@ internal static class Program
             Equal(1, calls);
         });
 
+        Run("エラー詳細の展開状態は既定OFFで設定JSONへ保存される", () =>
+        {
+            var defaults = new AppSettings();
+            Equal(false, defaults.ErrorDetailsExpanded);
+            string json = System.Text.Json.JsonSerializer.Serialize(
+                new AppSettings { ErrorDetailsExpanded = true });
+            AppSettings restored = System.Text.Json.JsonSerializer.Deserialize<AppSettings>(json)!;
+            Equal(true, restored.ErrorDetailsExpanded);
+        });
+
         Run("設定ファイルの原子的保存は書き込み失敗時に既存ファイルを保持する", () =>
         {
             string directory = Path.Combine(Path.GetTempPath(), $"MangaMeeyaNext-atomic-{Guid.NewGuid():N}");

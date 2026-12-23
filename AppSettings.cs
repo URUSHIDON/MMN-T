@@ -34,6 +34,7 @@ namespace MangaMeeyaNext
         public int PrefetchForwardPages { get; set; } = 10;
         public int PrefetchBackwardPages { get; set; } = 5;
         public bool DoublePrefetchInSpreadMode { get; set; } = true;
+        public bool ErrorDetailsExpanded { get; set; } = false;
 
         private static string SettingsDirectory =>
             Path.Combine(
