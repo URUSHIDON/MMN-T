@@ -1320,6 +1320,27 @@ internal static class Program
                 settings.Bindings.Single(binding => binding.CommandId == commandId).Gesture);
         });
 
+        Run("サイドボタンX1/X2は既定で無効、割り当てとJSON往復に対応", () =>
+        {
+            var defaults = new KeyConfigSettings();
+            Equal("None", defaults.XButton1Action);
+            Equal("None", defaults.XButton2Action);
+            var configured = new KeyConfigSettings { XButton1Action = "NextPage", XButton2Action = "PreviousPage" };
+            string json = System.Text.Json.JsonSerializer.Serialize(configured);
+            var restored = System.Text.Json.JsonSerializer.Deserialize<KeyConfigSettings>(json)!;
+            restored.Normalize();
+            Equal("NextPage", restored.XButton1Action);
+            Equal("PreviousPage", restored.XButton2Action);
+        });
+
+        Run("不正なサイドボタン割り当ては何もしないへ補正", () =>
+        {
+            var settings = new KeyConfigSettings { XButton1Action = "UnknownCommand", XButton2Action = "NextPage" };
+            settings.Normalize();
+            Equal("None", settings.XButton1Action);
+            Equal("NextPage", settings.XButton2Action);
+        });
+
         Run("ツールバーは実装済み12コマンドを候補として保持できる", () =>
         {
             var settings = new ToolbarSettings();
