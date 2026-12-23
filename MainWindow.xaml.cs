@@ -22,8 +22,8 @@ namespace MangaMeeyaNext
             };
 
         // 漫画の見開き表示では、横幅が縦幅を超える画像を単ページとして扱う。
-        private readonly Dictionary<string, bool> _landscapeImageCache =
-            new(StringComparer.OrdinalIgnoreCase);
+        private readonly ImageLandscapeCache _landscapeImageCache = new();
+        private readonly Dictionary<int, int> _previousDisplayStartCache = new();
 
         private readonly AppSettings _settings;
         private readonly SusieLoaderMode _activeSusieLoaderMode;
@@ -56,6 +56,7 @@ namespace MangaMeeyaNext
         private int _sourceOpenRequestId;
         private readonly ArchiveOpenTaskTracker _archiveOpenTasks = new();
         private CancellationTokenSource? _folderEnumerationCts;
+        private CancellationTokenSource? _pageSeekCts;
 
         private sealed record ArchiveImageSource(
             ArchiveImageCollection Collection,
@@ -417,6 +418,7 @@ namespace MangaMeeyaNext
         private async Task LoadImagesFromArchiveAsync(string archivePath)
         {
             _folderEnumerationCts?.Cancel();
+            CancelPendingPageSeek();
             int requestId = ++_sourceOpenRequestId;
             Mouse.OverrideCursor = Cursors.Wait;
             ArchiveImageCollection? opened = null;
@@ -460,6 +462,8 @@ namespace MangaMeeyaNext
                 }
 
                 _landscapeImageCache.Clear();
+                _previousDisplayStartCache.Clear();
+                _pendingPageDelta = 0;
                 _currentIndex = 0;
                 _lastNavigationDirection = 1;
                 ShowCurrentImage();
@@ -574,7 +578,12 @@ namespace MangaMeeyaNext
                 dialog.SelectedIndex is int selectedIndex &&
                 selectedIndex >= 0 && selectedIndex < _imageFiles.Count)
             {
-                _currentIndex = NormalizeDisplayStartIndex(selectedIndex);
+                CancelPendingPageSeek();
+                _pendingPageDelta = 0;
+                int navigationRequest = _navigationRequestId;
+                int target = await NormalizeDisplayStartIndexAsync(selectedIndex);
+                if (navigationRequest != _navigationRequestId || _closeCleanupStarted) return;
+                _currentIndex = target;
                 ShowCurrentImage();
             }
         }
@@ -591,6 +600,7 @@ namespace MangaMeeyaNext
             // 新しいフォルダー要求を即時に採番し、旧列挙をキャンセルする。
             int requestId = ++_sourceOpenRequestId;
             _folderEnumerationCts?.Cancel();
+            CancelPendingPageSeek();
             var requestCts = new CancellationTokenSource();
             _folderEnumerationCts = requestCts;
             Mouse.OverrideCursor = Cursors.Wait;
@@ -637,6 +647,8 @@ namespace MangaMeeyaNext
                 RetireActiveArchive();
                 _imageFiles = files;
                 _landscapeImageCache.Clear();
+                _previousDisplayStartCache.Clear();
+                _pendingPageDelta = 0;
                 _currentIndex = selectedFile == null
                     ? 0
                     : _imageFiles.FindIndex(file =>
@@ -686,22 +698,32 @@ namespace MangaMeeyaNext
             _prefetchCts?.Cancel();
             _prefetchCts = null;
 
-            int displayEnd = GetDisplayEndIndex(_currentIndex);
-            var displayPaths = _imageFiles
-                .Skip(_currentIndex)
-                .Take(displayEnd - _currentIndex + 1)
-                .ToArray();
-            // 新しい画像の読み込みが完了するまでは、画面に残っている旧画像も保護する。
-            _imageCache.SetPinnedPaths(_displayedImagePaths.Concat(displayPaths));
-
-            UpdatePageStatus();
-            FileStatusText.Text = displayPaths.Length == 1
-                ? GetImageDisplayName(displayPaths[0])
-                : $"{GetImageDisplayName(displayPaths[0])} / {GetImageDisplayName(displayPaths[^1])}";
-            CacheStatusText.Text = "先読み: 表示画像を読み込み中…";
-
+            string[] displayPaths = new[] { _imageFiles[_currentIndex] };
             try
             {
+                // 現在ページと前後ページの寸法判定をバックグラウンドで完了させる。
+                await EnsureLandscapeImagesAsync(
+                    Math.Max(0, _currentIndex - 1),
+                    Math.Min(_imageFiles.Count - 1, _currentIndex + 1),
+                    requestCts.Token);
+
+                if (requestCts.IsCancellationRequested || requestId != _displayRequestId)
+                    return;
+
+                int displayEnd = GetDisplayEndIndex(_currentIndex);
+                displayPaths = _imageFiles
+                    .Skip(_currentIndex)
+                    .Take(displayEnd - _currentIndex + 1)
+                    .ToArray();
+                // 新しい画像の読み込みが完了するまでは、画面に残っている旧画像も保護する。
+                _imageCache.SetPinnedPaths(_displayedImagePaths.Concat(displayPaths));
+
+                UpdatePageStatus();
+                FileStatusText.Text = displayPaths.Length == 1
+                    ? GetImageDisplayName(displayPaths[0])
+                    : $"{GetImageDisplayName(displayPaths[0])} / {GetImageDisplayName(displayPaths[^1])}";
+                CacheStatusText.Text = "先読み: 表示画像を読み込み中…";
+
                 bool landscapeImage = _spreadMode && IsLandscapeImage(_currentIndex);
                 bool singlePage = DisplayLayoutPlanner.IsSinglePageDisplay(
                     _imageFiles.Count, _currentIndex, _spreadMode, _coverAlone, IsLandscapeImage);
@@ -918,43 +940,101 @@ namespace MangaMeeyaNext
         /// <summary>
         /// 画像のヘッダー情報から横幅が縦幅を超える画像かを判定する。
         /// 横長画像は見開きモードでも単ページ表示する。
-        /// 判定結果はフォルダー単位でキャッシュし、ページ移動時の再解析を避ける。
+        /// 判定結果は現在の画像ソース単位でキャッシュし、ページ移動時の再解析を避ける。
         /// </summary>
         private bool IsLandscapeImage(int index)
         {
-            if (index < 0 || index >= _imageFiles.Count) return false;
+            if (index < 0 || index >= _imageFiles.Count)
+                return false;
 
-            string path = _imageFiles[index];
-            if (_landscapeImageCache.TryGetValue(path, out bool cached))
-            {
-                return cached;
-            }
+            // レイアウト計算はキャッシュ済み情報だけを参照し、UIスレッドでI/Oを行わない。
+            return _landscapeImageCache.TryGet(_imageFiles[index], out bool isLandscape) &&
+                isLandscape;
+        }
 
-            bool isCombined = false;
-            try
-            {
-                Stream stream;
-                if (_archiveImageSources.TryGetValue(path, out ArchiveImageSource? archiveSource))
-                    stream = archiveSource.Collection.OpenImageStream(archiveSource.Entry);
-                else
-                    stream = new FileStream(
-                        path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+        private Task<bool> ReadLandscapeImageAsync(
+            string path,
+            ArchiveImageSource? archiveSource,
+            CancellationToken cancellationToken)
+        {
+            return _landscapeImageCache.GetAsync(
+                path,
+                () => archiveSource is not null
+                    ? archiveSource.Collection.OpenImageStream(archiveSource.Entry)
+                    : new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete),
+                cancellationToken);
+        }
 
-                using (stream)
+        private async Task EnsureLandscapeImagesAsync(
+            int firstIndex,
+            int lastIndex,
+            CancellationToken cancellationToken = default)
+        {
+            if (!_spreadMode || _imageFiles.Count == 0)
+                return;
+
+            int first = Math.Clamp(firstIndex, 0, _imageFiles.Count - 1);
+            int last = Math.Clamp(lastIndex, first, _imageFiles.Count - 1);
+
+            // UIスレッドでソース情報をスナップショット化してから、バックグラウンドI/Oへ渡す。
+            var requests = Enumerable.Range(first, last - first + 1)
+                .Select(index =>
                 {
-                    ImageDimensions? dimensions = ImageHeaderReader.TryReadDimensions(stream);
-                    isCombined = dimensions is { } size && size.Width > size.Height;
-                }
+                    string path = _imageFiles[index];
+                    _archiveImageSources.TryGetValue(path, out ArchiveImageSource? source);
+                    return (Path: path, Source: source);
+                })
+                .ToArray();
 
+            await Parallel.ForEachAsync(
+                requests,
+                new ParallelOptions
+                {
+                    CancellationToken = cancellationToken,
+                    MaxDegreeOfParallelism = 2
+                },
+                async (request, token) =>
+                {
+                    await ReadLandscapeImageAsync(
+                        request.Path, request.Source, token).ConfigureAwait(false);
+                });
+        }
 
-            }
-            catch
+        private async Task<int> NormalizeDisplayStartIndexAsync(
+            int pageIndex,
+            CancellationToken cancellationToken = default)
+        {
+            if (_imageFiles.Count == 0)
+                return -1;
+
+            int sourceRequest = _sourceOpenRequestId;
+            int target = Math.Clamp(pageIndex, 0, _imageFiles.Count - 1);
+            if (!_spreadMode)
             {
-                // 画像情報を取得できない場合は通常ページとして扱う。
+                if (target > 0)
+                    _previousDisplayStartCache[target] = target - 1;
+                return target;
             }
 
-            _landscapeImageCache[path] = isCombined;
-            return isCombined;
+            await EnsureLandscapeImagesAsync(
+                0, Math.Min(_imageFiles.Count - 1, target + 1), cancellationToken);
+            if (sourceRequest != _sourceOpenRequestId || _closeCleanupStarted)
+                return -1;
+
+            // 先頭から正規化する過程で、通過した表示単位の前後関係も保存する。
+            int index = 0;
+            while (index < _imageFiles.Count)
+            {
+                int end = GetDisplayEndIndex(index);
+                int next = Math.Max(index + 1, end + 1);
+                if (next < _imageFiles.Count)
+                    _previousDisplayStartCache[next] = index;
+                if (target < next)
+                    return index;
+                index = next;
+            }
+
+            return Math.Max(0, index - 1);
         }
 
         /// <summary>
@@ -965,17 +1045,35 @@ namespace MangaMeeyaNext
             DisplayLayoutPlanner.GetDisplayEndIndex(
                 _imageFiles.Count, startIndex, _spreadMode, _coverAlone, IsLandscapeImage);
 
-        private int FindPreviousDisplayStartIndex(int currentIndex) =>
-            DisplayLayoutPlanner.FindPreviousStartIndex(
+        private int FindPreviousDisplayStartIndex(int currentIndex)
+        {
+            if (_previousDisplayStartCache.TryGetValue(currentIndex, out int previous))
+                return previous;
+
+            return DisplayLayoutPlanner.FindPreviousStartIndex(
                 _imageFiles.Count, currentIndex, _spreadMode, _coverAlone, IsLandscapeImage);
+        }
 
-        private int FindLastDisplayStartIndex() =>
-            DisplayLayoutPlanner.FindLastStartIndex(
-                _imageFiles.Count, _spreadMode, _coverAlone, IsLandscapeImage);
+        private int FindLastDisplayStartIndex()
+        {
+            if (_imageFiles.Count == 0)
+                return -1;
+            if (!_spreadMode)
+                return _imageFiles.Count - 1;
 
-        private int NormalizeDisplayStartIndex(int pageIndex) =>
-            DisplayLayoutPlanner.NormalizeStartIndex(
-                _imageFiles.Count, pageIndex, _spreadMode, _coverAlone, IsLandscapeImage);
+            int last = 0;
+            int index = 0;
+            while (index < _imageFiles.Count)
+            {
+                last = index;
+                int end = GetDisplayEndIndex(index);
+                int next = Math.Max(index + 1, end + 1);
+                if (next < _imageFiles.Count)
+                    _previousDisplayStartCache[next] = index;
+                index = next;
+            }
+            return last;
+        }
 
         private enum ZoomMode
         {
@@ -1045,19 +1143,86 @@ namespace MangaMeeyaNext
             ZoomStatusText.Text = $"倍率: {scale:P0}";
         }
 
-        private void MovePage(int offset)
+        private int _pendingPageDelta;
+        private bool _isProcessingNavigation;
+
+        private async void MovePage(int offset)
         {
-            if (_imageFiles.Count == 0 || offset == 0) return;
+            if (_imageFiles.Count == 0 || offset == 0 || _closeCleanupStarted) return;
 
-            int next = offset > 0
-                ? DisplayLayoutPlanner.FindNextStartIndex(
-                    _imageFiles.Count, _currentIndex, _spreadMode, _coverAlone, IsLandscapeImage)
-                : FindPreviousDisplayStartIndex(_currentIndex);
+            CancelPendingPageSeek();
+            _pendingPageDelta = Math.Clamp(_pendingPageDelta + Math.Sign(offset), -1000, 1000);
+            if (_isProcessingNavigation) return;
 
-            if (next < 0 || next >= _imageFiles.Count) return;
-            _lastNavigationDirection = Math.Sign(offset);
-            _currentIndex = next;
-            ShowCurrentImage();
+            _isProcessingNavigation = true;
+            try
+            {
+                while (_pendingPageDelta != 0 && !_closeCleanupStarted && _imageFiles.Count > 0)
+                {
+                    int direction = Math.Sign(_pendingPageDelta);
+                    int currentIndex = _currentIndex;
+                    int sourceRequest = _sourceOpenRequestId;
+                    if (direction < 0 && currentIndex <= 0)
+                    {
+                        _pendingPageDelta = 0;
+                        break;
+                    }
+
+                    if (_spreadMode && direction > 0)
+                    {
+                        await EnsureLandscapeImagesAsync(
+                            currentIndex, Math.Min(_imageFiles.Count - 1, currentIndex + 1));
+                    }
+                    else if (_spreadMode && direction < 0 &&
+                        !_previousDisplayStartCache.ContainsKey(currentIndex))
+                    {
+                        // 直接ページ指定などで履歴がない場合だけ、過去の寸法情報を非同期で準備する。
+                        await EnsureLandscapeImagesAsync(0, currentIndex - 1);
+                    }
+
+                    if (sourceRequest != _sourceOpenRequestId)
+                    {
+                        _pendingPageDelta = 0;
+                        break;
+                    }
+
+                    // 読み込み待ち中に方向が反転／キャンセルされた場合、古い方向へは進まない。
+                    if (_pendingPageDelta == 0)
+                        break;
+                    if (Math.Sign(_pendingPageDelta) != direction)
+                        continue;
+
+                    if (currentIndex != _currentIndex)
+                        continue;
+
+                    int next = direction > 0
+                        ? DisplayLayoutPlanner.FindNextStartIndex(
+                            _imageFiles.Count, currentIndex, _spreadMode, _coverAlone, IsLandscapeImage)
+                        : FindPreviousDisplayStartIndex(currentIndex);
+
+                    _pendingPageDelta -= direction;
+                    if (next >= 0 && next < _imageFiles.Count)
+                    {
+                        if (direction > 0)
+                            _previousDisplayStartCache[next] = currentIndex;
+                        else
+                            _previousDisplayStartCache[currentIndex] = next;
+                    }
+                    if (next < 0 || next >= _imageFiles.Count)
+                    {
+                        _pendingPageDelta = 0;
+                        break;
+                    }
+
+                    _lastNavigationDirection = direction;
+                    _currentIndex = next;
+                    ShowCurrentImage();
+                }
+            }
+            finally
+            {
+                _isProcessingNavigation = false;
+            }
         }
 
         private void PreviousPageMenuItem_Click(object sender, RoutedEventArgs e) =>
@@ -1070,14 +1235,23 @@ namespace MangaMeeyaNext
         {
             if (_imageFiles.Count > 0)
             {
+                CancelPendingPageSeek();
+                _pendingPageDelta = 0;
                 _currentIndex = 0;
                 ShowCurrentImage();
             }
         }
 
-        private void LastPageMenuItem_Click(object sender, RoutedEventArgs e)
+        private async void LastPageMenuItem_Click(object sender, RoutedEventArgs e)
         {
             if (_imageFiles.Count == 0) return;
+            CancelPendingPageSeek();
+            int sourceRequest = _sourceOpenRequestId;
+            int navigationRequest = _navigationRequestId;
+            _pendingPageDelta = 0;
+            await EnsureLandscapeImagesAsync(0, _imageFiles.Count - 1);
+            if (navigationRequest != _navigationRequestId ||
+                sourceRequest != _sourceOpenRequestId || _closeCleanupStarted) return;
             _currentIndex = FindLastDisplayStartIndex();
             ShowCurrentImage();
         }
@@ -1105,28 +1279,73 @@ namespace MangaMeeyaNext
             RefreshToolBar();
         }
 
-        private void PageSeekSlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+        private int _pageSeekRequestId;
+        private int _navigationRequestId;
+
+        private void CancelPendingPageSeek()
+        {
+            _pageSeekRequestId++;
+            _navigationRequestId++;
+            _pageSeekCts?.Cancel();
+        }
+
+        private async void PageSeekSlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
         {
             if (_imageFiles.Count == 0) return;
-            int target = Math.Clamp((int)Math.Round(e.NewValue) - 1, 0, _imageFiles.Count - 1);
-            target = NormalizeDisplayStartIndex(target);
-            if (target != _currentIndex)
+            int requestId = ++_pageSeekRequestId;
+            int navigationRequest = ++_navigationRequestId;
+            int sourceRequest = _sourceOpenRequestId;
+            _pendingPageDelta = 0;
+            _pageSeekCts?.Cancel();
+            var requestCts = new CancellationTokenSource();
+            _pageSeekCts = requestCts;
+            try
             {
-                _currentIndex = target;
-                ShowCurrentImage();
+                int target = Math.Clamp((int)Math.Round(e.NewValue) - 1, 0, _imageFiles.Count - 1);
+                target = await NormalizeDisplayStartIndexAsync(target, requestCts.Token);
+                if (requestCts.IsCancellationRequested ||
+                    requestId != _pageSeekRequestId ||
+                    navigationRequest != _navigationRequestId ||
+                    sourceRequest != _sourceOpenRequestId ||
+                    _closeCleanupStarted)
+                    return;
+
+                if (target != _currentIndex)
+                {
+                    _pendingPageDelta = 0;
+                    _currentIndex = target;
+                    ShowCurrentImage();
+                }
+            }
+            catch (OperationCanceledException) when (requestCts.IsCancellationRequested)
+            {
+                // スライダー操作が続いた場合は、最新の指定だけを処理する。
+            }
+            finally
+            {
+                if (ReferenceEquals(_pageSeekCts, requestCts))
+                    _pageSeekCts = null;
+                requestCts.Dispose();
             }
         }
 
         private void GoToPageMenuItem_Click(object sender, RoutedEventArgs e) => GoToPage();
 
-        private void GoToPage()
+        private async void GoToPage()
         {
             if (_imageFiles.Count == 0) return;
             var dialog = new GoToPageWindow(_currentIndex + 1, _imageFiles.Count) { Owner = this };
             if (dialog.ShowDialog() == true)
             {
-                _currentIndex = dialog.SelectedPage - 1;
-                _currentIndex = NormalizeDisplayStartIndex(_currentIndex);
+                CancelPendingPageSeek();
+                int navigationRequest = _navigationRequestId;
+                int sourceRequest = _sourceOpenRequestId;
+                _pendingPageDelta = 0;
+                int target = await NormalizeDisplayStartIndexAsync(dialog.SelectedPage - 1);
+                if (navigationRequest != _navigationRequestId ||
+                    sourceRequest != _sourceOpenRequestId || _closeCleanupStarted) return;
+                _pendingPageDelta = 0;
+                _currentIndex = target;
                 ShowCurrentImage();
             }
         }
@@ -1382,8 +1601,10 @@ namespace MangaMeeyaNext
             return KeyConfigSettings.TryParseGesture(text, out gesture);
         }
 
-        private void ApplyPageSettings()
+        private async void ApplyPageSettings()
         {
+            CancelPendingPageSeek();
+            int navigationRequest = _navigationRequestId;
             SinglePageMenuItem.IsChecked = !_spreadMode;
             SpreadPageMenuItem.IsChecked = _spreadMode;
             RightToLeftMenuItem.IsChecked = _rightToLeft;
@@ -1392,8 +1613,14 @@ namespace MangaMeeyaNext
             _settings.SpreadMode = _spreadMode; _settings.RightToLeft = _rightToLeft; _settings.CoverAlone = _coverAlone;
             if (_currentIndex >= 0)
             {
-                // 表示モード変更後も、現在位置を含む表示単位の先頭へそろえる。
-                _currentIndex = NormalizeDisplayStartIndex(_currentIndex);
+                int sourceRequest = _sourceOpenRequestId;
+                _pendingPageDelta = 0;
+                _previousDisplayStartCache.Clear();
+                int target = await NormalizeDisplayStartIndexAsync(_currentIndex);
+                if (navigationRequest != _navigationRequestId ||
+                    sourceRequest != _sourceOpenRequestId || _closeCleanupStarted) return;
+                _pendingPageDelta = 0;
+                _currentIndex = target;
                 ShowCurrentImage();
             }
         }
@@ -1730,6 +1957,7 @@ namespace MangaMeeyaNext
             _settings.CoverAlone = _coverAlone;
             _sourceOpenRequestId++;
             _folderEnumerationCts?.Cancel();
+            CancelPendingPageSeek();
             _displayLoadCts?.Cancel();
             _prefetchCts?.Cancel();
             _prefetchCts = null;

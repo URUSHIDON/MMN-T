@@ -16,6 +16,73 @@ internal static class Program
     [STAThread]
     private static async Task Main()
     {
+        await RunAsync("横長画像ヘッダー判定は共有され、待機キャンセルとソース切替を分離する", async () =>
+        {
+            var cache = new ImageLandscapeCache();
+            var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            int openCount = 0;
+            Func<Stream> open = () =>
+            {
+                Interlocked.Increment(ref openCount);
+                started.TrySetResult();
+                release.Task.GetAwaiter().GetResult();
+                return new MemoryStream(Array.Empty<byte>());
+            };
+
+            using var cancellation = new CancellationTokenSource();
+            Task<bool> cancelledWaiter = cache.GetAsync("shared-image", open, cancellation.Token);
+            await started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            Task<bool> activeWaiter = cache.GetAsync("shared-image", open);
+            cancellation.Cancel();
+
+            bool wasCancelled = false;
+            try { await cancelledWaiter; }
+            catch (OperationCanceledException) { wasCancelled = true; }
+            Equal(true, wasCancelled);
+
+            release.SetResult();
+            Equal(false, await activeWaiter.WaitAsync(TimeSpan.FromSeconds(5)));
+            Equal(1, openCount);
+            Equal(true, cache.TryGet("shared-image", out bool cached));
+            Equal(false, cached);
+
+            cache.Clear();
+            await cache.GetAsync("shared-image", () =>
+            {
+                Interlocked.Increment(ref openCount);
+                return new MemoryStream(Array.Empty<byte>());
+            });
+            Equal(2, openCount);
+        });
+
+        await RunAsync("横長画像ヘッダーの同時読み取り数を全体で制限する", async () =>
+        {
+            var cache = new ImageLandscapeCache();
+            int active = 0;
+            int maximum = 0;
+            Task<bool>[] reads = Enumerable.Range(0, 8)
+                .Select(index => cache.GetAsync($"image-{index}", () =>
+                {
+                    int current = Interlocked.Increment(ref active);
+                    int observed;
+                    do
+                    {
+                        observed = Volatile.Read(ref maximum);
+                        if (current <= observed) break;
+                    }
+                    while (Interlocked.CompareExchange(ref maximum, current, observed) != observed);
+
+                    Thread.Sleep(25);
+                    Interlocked.Decrement(ref active);
+                    return new MemoryStream(Array.Empty<byte>());
+                }))
+                .ToArray();
+
+            await Task.WhenAll(reads).WaitAsync(TimeSpan.FromSeconds(5));
+            Equal(true, maximum <= 2);
+        });
+
         await RunAsync("終了時の書庫オープン待機は進行中の要求完了まで戻らない", async () =>
         {
             var tracker = new ArchiveOpenTaskTracker();
@@ -923,6 +990,36 @@ internal static class Program
         {
             Equal(2, DisplayLayoutPlanner.FindNextStartIndex(6, 0, true, false, _ => false));
             Equal(0, DisplayLayoutPlanner.FindPreviousStartIndex(6, 2, true, false, _ => false));
+        });
+
+        Run("前ページ検索は全横長パターンの有効な表示位置で正しい", () =>
+        {
+            for (int count = 1; count <= 8; count++)
+            {
+                for (int mask = 0; mask < (1 << count); mask++)
+                {
+                    foreach (bool coverAlone in new[] { false, true })
+                    {
+                        bool IsWide(int page) => (mask & (1 << page)) != 0;
+                        var starts = new List<int>();
+                        int index = 0;
+                        while (index < count)
+                        {
+                            starts.Add(index);
+                            int end = DisplayLayoutPlanner.GetDisplayEndIndex(
+                                count, index, true, coverAlone, IsWide);
+                            index = Math.Max(index + 1, end + 1);
+                        }
+
+                        for (int i = 1; i < starts.Count; i++)
+                        {
+                            Equal(starts[i - 1],
+                                DisplayLayoutPlanner.FindPreviousStartIndex(
+                                    count, starts[i], true, coverAlone, IsWide));
+                        }
+                    }
+                }
+            }
         });
 
         Run("最後の表示単位を検索", () =>
