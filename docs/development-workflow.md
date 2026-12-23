@@ -88,8 +88,8 @@
 
 ## 7. PR・Merge・Pullの運用
 
-- GitHub ActionsのWindows検証は、同一PR/ブランチの古い実行をconcurrencyでキャンセルし、最新コミットの結果を優先する。
-- Markdownのみの変更ではUbuntu上の変更範囲判定だけを実行し、高コストなWindows Release・Susie検証は省略する。ソース、プロジェクト、ワークフロー等の非Markdown変更や比較不能時は必ずWindows検証を実行する。
+- GitHub ActionsのWindows検証ジョブは、同一PR/ブランチで新しいWindows検証が開始された場合に限り、古いWindows検証ジョブをconcurrencyでキャンセルする。変更範囲判定ジョブ自体はキャンセル対象にしない。
+- Markdownのみの変更ではUbuntu上の変更範囲判定だけを実行し、高コストなWindows Release・Susie検証は省略する。この場合、進行中のコード検証をキャンセルしない。ソース、プロジェクト、ワークフロー等の非Markdown変更や比較不能・判定失敗時はWindows検証を実行する。
 - mainへのpushは統合後の検証として維持する。短時間に複数のpushが続いた場合は古いmain検証をキャンセルし、最新mainを検証する。
 
 - PR本文に概要、変更内容、影響範囲、追加テスト、CI状態、未実施のWindows確認項目を記載する。
