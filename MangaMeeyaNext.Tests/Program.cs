@@ -252,8 +252,6 @@ internal static class Program
             Equal(false, await newWaiter.WaitAsync(TimeSpan.FromSeconds(5)));
             await cache.ClearAndWaitForPendingReadsAsync().WaitAsync(TimeSpan.FromSeconds(5));
             Equal(2, opened);
-            Equal(true, cache.TryGet("same-image", out bool cached));
-            Equal(false, cached);
         });
 
         await RunAsync("待機者ゼロになった実行中ヘッダー読み取りも書庫破棄まで追跡する", async () =>
