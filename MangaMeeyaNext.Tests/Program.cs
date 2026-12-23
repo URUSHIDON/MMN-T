@@ -16,6 +16,29 @@ internal static class Program
     [STAThread]
     private static async Task Main()
     {
+        await RunAsync("終了時の書庫オープン待機は進行中の要求完了まで戻らない", async () =>
+        {
+            var tracker = new ArchiveOpenTaskTracker();
+            var first = new TaskCompletionSource(
+                TaskCreationOptions.RunContinuationsAsynchronously);
+            var second = new TaskCompletionSource(
+                TaskCreationOptions.RunContinuationsAsynchronously);
+            tracker.Track(first.Task);
+
+            Task wait = tracker.WaitForPendingAsync();
+            await Task.Yield();
+            Equal(false, wait.IsCompleted);
+
+            tracker.Track(second.Task);
+            first.SetResult();
+            await Task.Yield();
+            Equal(false, wait.IsCompleted);
+
+            second.SetResult();
+            await wait.WaitAsync(TimeSpan.FromSeconds(5));
+            Equal(true, wait.IsCompleted);
+        });
+
         await RunAsync("終了時の書庫破棄はキャッシュ読み込み完了後に実行する", async () =>
         {
             var pendingLoads = new TaskCompletionSource(
