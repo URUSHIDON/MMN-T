@@ -657,7 +657,7 @@ namespace MangaMeeyaNext
                 {
                     MessageBox.Show(
                         this,
-                        $"フォルダを読み込めませんでした。\\n\\n{ex.Message}",
+                        $"フォルダを読み込めませんでした。\n\n{ex.Message}",
                         "読み込みエラー",
                         MessageBoxButton.OK,
                         MessageBoxImage.Warning);
