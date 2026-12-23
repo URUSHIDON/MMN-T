@@ -55,6 +55,7 @@ namespace MangaMeeyaNext
             new(StringComparer.OrdinalIgnoreCase);
         private int _sourceOpenRequestId;
         private readonly ArchiveOpenTaskTracker _archiveOpenTasks = new();
+        private CancellationTokenSource? _archiveOpenCts;
         private CancellationTokenSource? _folderEnumerationCts;
         private CancellationTokenSource? _pageSeekCts;
 
@@ -140,7 +141,7 @@ namespace MangaMeeyaNext
 
                 if (File.Exists(path) && ArchiveImageCollection.IsSupportedArchive(path))
                 {
-                    _ = LoadImagesFromArchiveAsync(path);
+                    StartArchiveOpen(path);
                     return;
                 }
 
@@ -418,27 +419,47 @@ namespace MangaMeeyaNext
         private async Task LoadImagesFromArchiveAsync(string archivePath)
         {
             _folderEnumerationCts?.Cancel();
+            _archiveOpenCts?.Cancel();
+            var requestCts = new CancellationTokenSource();
+            _archiveOpenCts = requestCts;
             CancelPendingPageSeek();
             int requestId = ++_sourceOpenRequestId;
             Mouse.OverrideCursor = Cursors.Wait;
             ArchiveImageCollection? opened = null;
             try
             {
-                opened = await Task.Run(() => ArchiveImageCollection.Open(
-                    archivePath, isSupportedImage: IsSupportedImageFile));
+                // 書庫を開く処理とエントリの自然順ソートはUIスレッド外で実行する。
+                opened = await Task.Run(
+                    () => ArchiveImageCollection.Open(
+                        archivePath, isSupportedImage: IsSupportedImageFile),
+                    requestCts.Token);
+                requestCts.Token.ThrowIfCancellationRequested();
                 if (requestId != _sourceOpenRequestId)
                 {
                     opened.Dispose();
+                    opened = null;
                     return;
                 }
 
-                ArchiveImageEntry[] entries = opened.Images
-                    .OrderBy(entry => entry.EntryPath, NaturalFileNameComparer.Instance)
-                    .ToArray();
+                ArchiveImageCollection archiveForSort = opened
+                    ?? throw new InvalidOperationException("書庫が開かれていません。");
+                ArchiveImageEntry[] entries = await Task.Run(
+                    () => ArchiveImageEntrySorter.Sort(
+                        archiveForSort.Images, NaturalFileNameComparer.Instance, requestCts.Token),
+                    requestCts.Token);
+
+                requestCts.Token.ThrowIfCancellationRequested();
+                if (requestId != _sourceOpenRequestId)
+                {
+                    opened.Dispose();
+                    opened = null;
+                    return;
+                }
 
                 if (entries.Length == 0)
                 {
                     opened.Dispose();
+                    opened = null;
                     MessageBox.Show(
                         this,
                         "この書庫に対応画像ファイルがありません。",
@@ -468,14 +489,21 @@ namespace MangaMeeyaNext
                 _lastNavigationDirection = 1;
                 ShowCurrentImage();
             }
+            catch (OperationCanceledException) when (requestCts.IsCancellationRequested)
+            {
+                opened?.Dispose();
+                opened = null;
+                // 新しいソース要求または終了処理によるキャンセルは通知しない。
+            }
             catch (Exception ex)
             {
                 opened?.Dispose();
+                opened = null;
                 if (requestId == _sourceOpenRequestId)
                 {
                     MessageBox.Show(
                         this,
-                        $"書庫を読み込めませんでした。\n\n{ex.Message}",
+                        $"書庫を読み込めませんでした。\\n\\n{ex.Message}",
                         "書庫読み込みエラー",
                         MessageBoxButton.OK,
                         MessageBoxImage.Warning);
@@ -483,6 +511,10 @@ namespace MangaMeeyaNext
             }
             finally
             {
+                if (ReferenceEquals(_archiveOpenCts, requestCts))
+                    _archiveOpenCts = null;
+                requestCts.Dispose();
+
                 if (requestId == _sourceOpenRequestId)
                     Mouse.OverrideCursor = null;
             }
@@ -599,6 +631,7 @@ namespace MangaMeeyaNext
 
             // 新しいフォルダー要求を即時に採番し、旧列挙をキャンセルする。
             int requestId = ++_sourceOpenRequestId;
+            _archiveOpenCts?.Cancel();
             _folderEnumerationCts?.Cancel();
             CancelPendingPageSeek();
             var requestCts = new CancellationTokenSource();
@@ -1956,6 +1989,7 @@ namespace MangaMeeyaNext
             _settings.RightToLeft = _rightToLeft;
             _settings.CoverAlone = _coverAlone;
             _sourceOpenRequestId++;
+            _archiveOpenCts?.Cancel();
             _folderEnumerationCts?.Cancel();
             CancelPendingPageSeek();
             _displayLoadCts?.Cancel();
@@ -2072,7 +2106,7 @@ namespace MangaMeeyaNext
             ShutdownTimingDiagnostics.Record("ウィンドウClosedイベント");
         }
 
-        private sealed class NaturalFileNameComparer : IComparer<string>
+        internal sealed class NaturalFileNameComparer : IComparer<string>
         {
             public static NaturalFileNameComparer Instance { get; } = new();
 
