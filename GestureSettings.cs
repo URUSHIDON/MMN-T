@@ -71,16 +71,26 @@ namespace MangaMeeyaNext
             if (TriggerButton is not ("Right" or "Middle")) TriggerButton = "Right";
             MinimumDistance = Math.Clamp(MinimumDistance, 15, 120);
             Strictness = Math.Clamp(Strictness, 0, 100);
-            Bindings ??= CreateDefaultBindings();
             var oldDefaults = new Dictionary<string, string>
             {
                 ["NextPage"] = "L", ["PreviousPage"] = "R", ["FirstPage"] = "UL",
                 ["LastPage"] = "UR", ["ZoomIn"] = "U", ["ZoomOut"] = "D",
                 ["FitWindow"] = "DL", ["OriginalSize"] = "DR"
             };
-            if (Enabled && Bindings.Count == oldDefaults.Count &&
-                Bindings.All(x => oldDefaults.TryGetValue(x.CommandId, out var value) &&
-                    string.Equals(x.Gesture, value, StringComparison.OrdinalIgnoreCase)))
+            // null要素を除去する前の配列全体が旧既定値と完全一致する場合だけ移行する。
+            // nullを先に除去すると、旧既定値＋nullの配列まで旧形式と誤判定する。
+            bool isLegacyDefaultConfiguration =
+                Bindings is { Count: var count } &&
+                count == oldDefaults.Count &&
+                Bindings.All(x => x is not null &&
+                    !string.IsNullOrWhiteSpace(x.CommandId) &&
+                    oldDefaults.TryGetValue(x.CommandId, out var value) &&
+                    string.Equals(x.Gesture, value, StringComparison.OrdinalIgnoreCase));
+
+            Bindings = (Bindings ?? CreateDefaultBindings())
+                .Where(binding => binding is not null)
+                .ToList();
+            if (Enabled && isLegacyDefaultConfiguration)
             {
                 Enabled = false;
                 Bindings = CreateDefaultBindings();

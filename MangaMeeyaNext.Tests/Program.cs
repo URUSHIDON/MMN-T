@@ -1110,6 +1110,61 @@ internal static class Program
                     defaults.Single(x => x.CommandId == command.CommandId).Gestures);
         });
 
+        Run("キー設定のnull配列要素を除外して有効な割り当てを保持", () =>
+        {
+            var bindings = KeyConfigSettings.CreateDefaultBindings();
+            string commandId = bindings[0].CommandId;
+            bindings[0].Gestures = "Ctrl+Shift+K";
+            bindings.Add(null!);
+
+            var settings = new KeyConfigSettings { KeyboardBindings = bindings };
+            settings.Normalize();
+
+            Equal(false, settings.KeyboardBindings.Any(binding => binding is null));
+            Equal(CommandCatalog.KeyboardCommands.Count, settings.KeyboardBindings.Count);
+            Equal("Ctrl+Shift+K",
+                settings.KeyboardBindings.Single(binding => binding.CommandId == commandId).Gestures);
+        });
+
+        Run("null要素付きの旧ジェスチャー既定値を誤って移行扱いしない", () =>
+        {
+            var bindings = new List<GestureBindingSetting>
+            {
+                new() { CommandId = "NextPage", Gesture = "L" },
+                new() { CommandId = "PreviousPage", Gesture = "R" },
+                new() { CommandId = "FirstPage", Gesture = "UL" },
+                new() { CommandId = "LastPage", Gesture = "UR" },
+                new() { CommandId = "ZoomIn", Gesture = "U" },
+                new() { CommandId = "ZoomOut", Gesture = "D" },
+                new() { CommandId = "FitWindow", Gesture = "DL" },
+                new() { CommandId = "OriginalSize", Gesture = "DR" },
+                null!
+            };
+            var settings = new GestureSettings { Enabled = true, Bindings = bindings };
+
+            settings.Normalize();
+
+            Equal(true, settings.Enabled);
+            Equal(CommandCatalog.PointerCommands.Count, settings.Bindings.Count);
+        });
+
+        Run("ジェスチャー設定のnull配列要素を除外して有効な割り当てを保持", () =>
+        {
+            var bindings = GestureSettings.CreateDefaultBindings();
+            string commandId = bindings[0].CommandId;
+            bindings[0].Gesture = "R>D";
+            bindings.Add(null!);
+            bindings.Add(new GestureBindingSetting { CommandId = null!, Gesture = "U" });
+
+            var settings = new GestureSettings { Enabled = true, Bindings = bindings };
+            settings.Normalize();
+
+            Equal(false, settings.Bindings.Any(binding => binding is null));
+            Equal(CommandCatalog.PointerCommands.Count, settings.Bindings.Count);
+            Equal("R>D",
+                settings.Bindings.Single(binding => binding.CommandId == commandId).Gesture);
+        });
+
         Run("ツールバーは実装済み12コマンドを候補として保持できる", () =>
         {
             var settings = new ToolbarSettings();
