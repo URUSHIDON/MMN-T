@@ -37,8 +37,10 @@ internal static class FolderImageEnumerator
             }
 
             cancellationToken.ThrowIfCancellationRequested();
-            files.Sort((left, right) =>
-                fileNameComparer.Compare(Path.GetFileName(left), Path.GetFileName(right)));
+            // OrderByは安定ソート。比較結果が同じファイルの元の列挙順を維持する。
+            files = files
+                .OrderBy(path => Path.GetFileName(path), fileNameComparer)
+                .ToList();
             cancellationToken.ThrowIfCancellationRequested();
             return files;
         }, cancellationToken);
