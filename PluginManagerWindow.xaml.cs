@@ -100,6 +100,8 @@ public partial class PluginManagerWindow : Window
             // 自動無効化されたプラグインは、明示的な操作で再有効化する。
             plugin.IsAutoDisabled = false;
             plugin.IsEnabled = true;
+            // 「無効」フィルタ中でも、解除した項目を一覧に残してリロード操作へ進める。
+            FilterCombo.SelectedIndex = 0;
         }
         else
         {
