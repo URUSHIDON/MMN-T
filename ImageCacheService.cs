@@ -193,6 +193,7 @@ public sealed class ImageCacheService : IDisposable
     /// <summary>
     /// 任意のデコーダーで生成したBitmapSourceを、通常画像と同じ共有読み込み・LRUキャッシュへ登録する。
     /// デコーダーはバックグラウンドスレッドで実行され、返却画像はFreeze可能でなければならない。
+    /// 呼び出し元のキャンセルはその待機だけを解除し、最後の待機者が離れた場合に共有処理もキャンセルする。
     /// </summary>
     public async Task<BitmapSource> GetDecodedAsync(
         string cacheKey,
