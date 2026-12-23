@@ -205,6 +205,65 @@ internal static class Program
             }
         });
 
+        await RunAsync("フォルダー画像列挙は拡張子フィルター適用後に指定比較規則で整列する", async () =>
+        {
+            string directory = Path.Combine(Path.GetTempPath(), $"MangaMeeyaNext-folder-{Guid.NewGuid():N}");
+            Directory.CreateDirectory(directory);
+            try
+            {
+                foreach (string name in new[] { "page10.jpg", "page2.jpg", "cover.png", "notes.txt" })
+                    File.WriteAllText(Path.Combine(directory, name), "");
+
+                List<string> files = await FolderImageEnumerator.EnumerateAsync(
+                    directory,
+                    path => Path.GetExtension(path) is ".jpg" or ".png",
+                    Comparer<string>.Create((left, right) =>
+                        StringComparer.OrdinalIgnoreCase.Compare(left, right)));
+
+                Equal(3, files.Count);
+                Equal("cover.png", Path.GetFileName(files[0]));
+                Equal("page10.jpg", Path.GetFileName(files[1]));
+                Equal("page2.jpg", Path.GetFileName(files[2]));
+            }
+            finally
+            {
+                Directory.Delete(directory, recursive: true);
+            }
+        });
+
+        await RunAsync("フォルダー画像列挙はキャンセルを走査中に伝播する", async () =>
+        {
+            string directory = Path.Combine(Path.GetTempPath(), $"MangaMeeyaNext-folder-cancel-{Guid.NewGuid():N}");
+            Directory.CreateDirectory(directory);
+            using var cancellation = new CancellationTokenSource();
+            try
+            {
+                File.WriteAllText(Path.Combine(directory, "one.jpg"), "");
+                File.WriteAllText(Path.Combine(directory, "two.jpg"), "");
+
+                bool canceled = false;
+                try
+                {
+                    await FolderImageEnumerator.EnumerateAsync(
+                        directory,
+                        path =>
+                        {
+                            cancellation.Cancel();
+                            return true;
+                        },
+                        StringComparer.OrdinalIgnoreCase,
+                        cancellation.Token);
+                }
+                catch (OperationCanceledException) { canceled = true; }
+
+                Equal(true, canceled);
+            }
+            finally
+            {
+                Directory.Delete(directory, recursive: true);
+            }
+        });
+
         if (Environment.GetEnvironmentVariable("MMN_SUSIE_INTEGRATION") == "1")
             await RunAsync("SusieBridgeProcessManagerの実プロセス結合テスト", RunSusieProcessManagerIntegrationAsync);
         Run("Susieローダー優先順位の既定値は標準ローダー優先", () =>
