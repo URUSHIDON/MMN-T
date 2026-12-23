@@ -673,15 +673,15 @@ internal static class Program
             try
             {
                 var settings = new PluginCatalogSettings();
-                settings.RegisteredDirectories.Add(@"C:\\Plugins\\Old");
+                settings.RegisteredDirectories.Add(@"C:\Plugins\Old");
                 settings.Save(file);
                 string original = File.ReadAllText(file);
 
-                settings.RegisteredDirectories.Add(@"D:\\Plugins\\New");
+                settings.RegisteredDirectories.Add(@"D:\Plugins\New");
                 settings.Save(file);
 
                 string saved = File.ReadAllText(file);
-                Equal(true, saved.Contains(@"D:\\Plugins\\New", StringComparison.Ordinal));
+                Equal(true, saved.Contains(@"D:\Plugins\New", StringComparison.Ordinal));
                 Equal(original, File.ReadAllText(file + ".bak"));
                 Equal(2, Directory.GetFiles(temp).Length);
                 Equal(2, System.Text.Json.JsonDocument.Parse(saved).RootElement
