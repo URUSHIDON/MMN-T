@@ -74,6 +74,22 @@ internal static class Program
             Equal("R", GesturePathRecognizer.Recognize(points, settings));
         });
 
+        Run("斜め認識OFFでも既存の斜めジェスチャー割り当てを保持する", () =>
+        {
+            var settings = new GestureSettings
+            {
+                Enabled = true,
+                AllowDiagonal = false,
+                Bindings = new List<GestureBindingSetting>
+                {
+                    new() { CommandId = "NextPage", Gesture = "UR>L" }
+                }
+            };
+            settings.Normalize();
+            Equal(false, settings.AllowDiagonal);
+            Equal("UR>L", settings.Bindings.Single(x => x.CommandId == "NextPage").Gesture);
+        });
+
         await RunAsync("大量フォルダーの自然順ソート中もキャンセルを定期確認する", async () =>
         {
             string folder = Path.Combine(Path.GetTempPath(), $"MangaMeeyaNext-sort-{Guid.NewGuid():N}");

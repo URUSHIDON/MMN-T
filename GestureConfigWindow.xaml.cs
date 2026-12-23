@@ -95,11 +95,6 @@ namespace MangaMeeyaNext
             foreach (var item in _fields)
             {
                 string gesture = GestureSettings.ParseGesture(item.Value.Text);
-                if (AllowDiagonalCheckBox.IsChecked != true && gesture.Split('>', StringSplitOptions.RemoveEmptyEntries).Any(x => x.Length == 2))
-                {
-                    MessageBox.Show("斜め方向が含まれています。斜め認識をONにするか、4方向で登録し直してください。", "入力エラー", MessageBoxButton.OK, MessageBoxImage.Warning);
-                    return;
-                }
                 if (!GestureSettings.IsValidGesture(gesture))
                 {
                     MessageBox.Show("ジェスチャーの認識結果が正しくありません。登録し直してください。",
