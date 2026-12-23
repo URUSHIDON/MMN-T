@@ -957,7 +957,7 @@ namespace MangaMeeyaNext
                 path,
                 () => archiveSource is not null
                     ? archiveSource.Collection.OpenImageStream(archiveSource.Entry)
-                    : new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite),
+                    : new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete),
                 cancellationToken);
         }
 
