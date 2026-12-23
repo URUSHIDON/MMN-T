@@ -136,11 +136,25 @@ public sealed class ImageCacheService : IDisposable
         }
     }
 
-    public async Task WaitForPendingLoadsAsync()
+    public Task WaitForPendingLoadsAsync() =>
+        WaitForPendingLoadsAsync(_inflight.Keys);
+
+    /// <summary>
+    /// 指定したキャッシュキーの読み込みだけが完了するまで待機する。
+    /// LazyのValueを取得することで、登録直後でまだ実行開始していない要求も待機対象に含める。
+    /// </summary>
+    public async Task WaitForPendingLoadsAsync(IEnumerable<string> cacheKeys)
     {
-        Task<BitmapSource>[] pending = _inflight.Values
-            .Where(item => item.IsValueCreated)
-            .Select(item => item.Value)
+        ArgumentNullException.ThrowIfNull(cacheKeys);
+
+        Task<BitmapSource>[] pending = cacheKeys
+            .Where(key => !string.IsNullOrWhiteSpace(key))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .Select(key => _inflight.TryGetValue(key, out Lazy<Task<BitmapSource>>? item)
+                ? item.Value
+                : null)
+            .Where(task => task is not null)
+            .Cast<Task<BitmapSource>>()
             .ToArray();
         if (pending.Length == 0) return;
 
