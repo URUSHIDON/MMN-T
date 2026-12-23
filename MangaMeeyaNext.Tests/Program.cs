@@ -106,6 +106,41 @@ internal static class Program
             Equal(1, calls);
         });
 
+        Run("設定ファイルの原子的保存は書き込み失敗時に既存ファイルを保持する", () =>
+        {
+            string directory = Path.Combine(Path.GetTempPath(), $"MangaMeeyaNext-atomic-{Guid.NewGuid():N}");
+            Directory.CreateDirectory(directory);
+            string path = Path.Combine(directory, "settings.json");
+            try
+            {
+                AtomicFile.WriteAllText(path, "{\"version\":1}");
+                Equal("{\"version\":1}", File.ReadAllText(path));
+
+                bool writeFailed = false;
+                try
+                {
+                    AtomicFile.WriteAllText(path, writer =>
+                    {
+                        writer.Write("{\"version\":2");
+                        throw new IOException("テスト用の書き込み失敗");
+                    });
+                }
+                catch (IOException) { writeFailed = true; }
+
+                Equal(true, writeFailed);
+                Equal("{\"version\":1}", File.ReadAllText(path));
+                Equal(0, Directory.GetFiles(directory, "*.tmp", SearchOption.TopDirectoryOnly).Length);
+
+                AtomicFile.WriteAllText(path, "{\"version\":3}");
+                Equal("{\"version\":3}", File.ReadAllText(path));
+                Equal(0, Directory.GetFiles(directory, "*.tmp", SearchOption.TopDirectoryOnly).Length);
+            }
+            finally
+            {
+                Directory.Delete(directory, recursive: true);
+            }
+        });
+
         if (Environment.GetEnvironmentVariable("MMN_SUSIE_INTEGRATION") == "1")
             await RunAsync("SusieBridgeProcessManagerの実プロセス結合テスト", RunSusieProcessManagerIntegrationAsync);
         Run("Susieローダー優先順位の既定値は標準ローダー優先", () =>
