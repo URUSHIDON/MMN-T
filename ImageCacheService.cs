@@ -385,15 +385,16 @@ public sealed class WeightedLruCache<TKey, TValue> where TKey : notnull
     private readonly LinkedList<Entry> _lru = new();
     private readonly HashSet<TKey> _pinned;
     private long _currentWeight;
+    private long _capacity;
 
     public WeightedLruCache(long capacity, IEqualityComparer<TKey>? comparer = null)
     {
-        Capacity = Math.Max(1, capacity);
+        _capacity = Math.Max(1, capacity);
         _entries = new Dictionary<TKey, LinkedListNode<Entry>>(comparer);
         _pinned = new HashSet<TKey>(comparer);
     }
 
-    public long Capacity { get; private set; }
+    public long Capacity { get { lock (_sync) return _capacity; } }
     public long CurrentWeight { get { lock (_sync) return _currentWeight; } }
     public int Count { get { lock (_sync) return _entries.Count; } }
 
@@ -415,16 +416,19 @@ public sealed class WeightedLruCache<TKey, TValue> where TKey : notnull
 
     public bool Add(TKey key, TValue value, long weight)
     {
-        if (weight <= 0 || weight > Capacity) return false;
+        if (weight <= 0) return false;
         lock (_sync)
         {
+            // 容量の変更と同じロック内で判定し、古い容量値による誤った登録拒否を防ぐ。
+            if (weight > _capacity) return false;
+
             if (_entries.TryGetValue(key, out var existing))
             {
                 if (_pinned.Contains(key)) return false;
                 RemoveNode(existing);
             }
             EvictUntilFits(weight);
-            if (_currentWeight + weight > Capacity) return false;
+            if (_currentWeight + weight > _capacity) return false;
 
             var node = _lru.AddFirst(new Entry(key, value, weight));
             _entries[key] = node;
@@ -447,7 +451,7 @@ public sealed class WeightedLruCache<TKey, TValue> where TKey : notnull
     {
         lock (_sync)
         {
-            Capacity = Math.Max(1, capacity);
+            _capacity = Math.Max(1, capacity);
             EvictUntilFits(0);
         }
     }
@@ -466,7 +470,7 @@ public sealed class WeightedLruCache<TKey, TValue> where TKey : notnull
     private void EvictUntilFits(long incomingWeight)
     {
         var node = _lru.Last;
-        while (_currentWeight + incomingWeight > Capacity && node != null)
+        while (_currentWeight + incomingWeight > _capacity && node != null)
         {
             var previous = node.Previous;
             if (!_pinned.Contains(node.Value.Key)) RemoveNode(node);

@@ -1088,6 +1088,33 @@ internal static class Program
             Equal(8L, cache.CurrentWeight);
         });
 
+        Run("キャッシュ容量の拡大後は新しい上限で画像を登録", () =>
+        {
+            var cache = new WeightedLruCache<string, string>(8);
+            cache.SetCapacity(32);
+            Equal(true, cache.Add("expanded", "image", 16));
+            Equal(32L, cache.Capacity);
+            Equal(16L, cache.CurrentWeight);
+        });
+
+        Run("キャッシュ容量の参照・更新・登録を並行しても整合性を維持", () =>
+        {
+            var cache = new WeightedLruCache<int, int>(64);
+            Parallel.For(0, 8, worker =>
+            {
+                for (int i = 0; i < 2000; i++)
+                {
+                    cache.SetCapacity((i + worker) % 2 == 0 ? 64 : 128);
+                    _ = cache.Capacity;
+                    cache.Add(worker * 2000 + i, i, 1);
+                }
+            });
+
+            cache.SetCapacity(256);
+            Equal(256L, cache.Capacity);
+            Equal(true, cache.CurrentWeight <= cache.Capacity);
+        });
+
         await RunAsync("書庫内画像キーも表示中キャッシュとしてピン留め", async () =>
         {
             using var cache = new ImageCacheService(16);
