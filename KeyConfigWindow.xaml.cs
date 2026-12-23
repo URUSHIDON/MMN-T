@@ -199,6 +199,14 @@ namespace MangaMeeyaNext
             return prefix + key;
         }
 
+        private static string GetCommandDisplayName(string commandId) =>
+            commandId switch
+            {
+                "__reserved.ToggleMenuBar" => "メニューバー表示切替（固定操作）",
+                "__reserved.ToggleToolBar" => "ツールバー表示切替（固定操作）",
+                _ => CommandCatalog.Find(commandId)?.DisplayName ?? commandId
+            };
+
         private void SaveButton_Click(object sender, RoutedEventArgs e)
         {
             var result = new KeyConfigSettings
@@ -224,8 +232,8 @@ namespace MangaMeeyaNext
             if (conflicts.Count > 0)
             {
                 string details = string.Join(Environment.NewLine, conflicts.Select(conflict =>
-                    $"・{conflict.Gesture}: {CommandCatalog.Find(conflict.FirstCommandId)?.DisplayName ?? conflict.FirstCommandId} / " +
-                    $"{CommandCatalog.Find(conflict.ConflictingCommandId)?.DisplayName ?? conflict.ConflictingCommandId}"));
+                    $"・{conflict.Gesture}: {GetCommandDisplayName(conflict.FirstCommandId)} / " +
+                    $"{GetCommandDisplayName(conflict.ConflictingCommandId)}"));
                 MessageBox.Show(
                     this,
                     "同じキー操作が複数のコマンドに割り当てられています。重複を解消してください。\n\n" + details,

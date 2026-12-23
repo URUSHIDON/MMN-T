@@ -52,6 +52,16 @@ namespace MangaMeeyaNext
                 (string CommandId, string Gesture)>();
             var conflicts = new List<KeyBindingConflict>();
 
+            // MainWindowでユーザー割り当てより先に処理される固定ショートカットを予約する。
+            assigned.Add(
+                (System.Windows.Input.Key.M,
+                 System.Windows.Input.ModifierKeys.Control | System.Windows.Input.ModifierKeys.Shift),
+                ("__reserved.ToggleMenuBar", "Ctrl+Shift+M"));
+            assigned.Add(
+                (System.Windows.Input.Key.T,
+                 System.Windows.Input.ModifierKeys.Control | System.Windows.Input.ModifierKeys.Shift),
+                ("__reserved.ToggleToolBar", "Ctrl+Shift+T"));
+
             foreach (KeyBindingSetting? binding in bindings)
             {
                 if (binding == null || string.IsNullOrWhiteSpace(binding.CommandId) ||

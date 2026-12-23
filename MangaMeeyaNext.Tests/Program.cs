@@ -1031,6 +1031,24 @@ internal static class Program
             Equal(0, KeyConfigSettings.FindConflicts(bindings).Count);
         });
 
+        Run("アプリ固定ショートカットへの割り当ては競合として検出する", () =>
+        {
+            var bindings = new[]
+            {
+                new KeyBindingSetting
+                {
+                    CommandId = "NextPage",
+                    Gestures = "Ctrl+Shift+M;Control+Shift+T"
+                }
+            };
+            var conflicts = KeyConfigSettings.FindConflicts(bindings);
+            Equal(2, conflicts.Count);
+            Equal("__reserved.ToggleMenuBar", conflicts[0].FirstCommandId);
+            Equal("__reserved.ToggleToolBar", conflicts[1].FirstCommandId);
+            Equal("NextPage", conflicts[0].ConflictingCommandId);
+            Equal("NextPage", conflicts[1].ConflictingCommandId);
+        });
+
         Run("キー設定の既定割り当ては共通コマンドカタログから生成", () =>
         {
             var defaults = KeyConfigSettings.CreateDefaultBindings();
