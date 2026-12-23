@@ -56,6 +56,7 @@ namespace MangaMeeyaNext
         private int _sourceOpenRequestId;
         private readonly ArchiveOpenTaskTracker _archiveOpenTasks = new();
         private CancellationTokenSource? _folderEnumerationCts;
+        private CancellationTokenSource? _pageSeekCts;
 
         private sealed record ArchiveImageSource(
             ArchiveImageCollection Collection,
@@ -417,6 +418,7 @@ namespace MangaMeeyaNext
         private async Task LoadImagesFromArchiveAsync(string archivePath)
         {
             _folderEnumerationCts?.Cancel();
+            _pageSeekCts?.Cancel();
             int requestId = ++_sourceOpenRequestId;
             Mouse.OverrideCursor = Cursors.Wait;
             ArchiveImageCollection? opened = null;
@@ -593,6 +595,7 @@ namespace MangaMeeyaNext
             // 新しいフォルダー要求を即時に採番し、旧列挙をキャンセルする。
             int requestId = ++_sourceOpenRequestId;
             _folderEnumerationCts?.Cancel();
+            _pageSeekCts?.Cancel();
             var requestCts = new CancellationTokenSource();
             _folderEnumerationCts = requestCts;
             Mouse.OverrideCursor = Cursors.Wait;
@@ -1274,15 +1277,35 @@ namespace MangaMeeyaNext
             int requestId = ++_pageSeekRequestId;
             int sourceRequest = _sourceOpenRequestId;
             _pendingPageDelta = 0;
-            int target = Math.Clamp((int)Math.Round(e.NewValue) - 1, 0, _imageFiles.Count - 1);
-            target = await NormalizeDisplayStartIndexAsync(target);
-            if (requestId != _pageSeekRequestId || sourceRequest != _sourceOpenRequestId || _closeCleanupStarted)
-                return;
-            if (target != _currentIndex)
+            _pageSeekCts?.Cancel();
+            var requestCts = new CancellationTokenSource();
+            _pageSeekCts = requestCts;
+            try
             {
-                _pendingPageDelta = 0;
-                _currentIndex = target;
-                ShowCurrentImage();
+                int target = Math.Clamp((int)Math.Round(e.NewValue) - 1, 0, _imageFiles.Count - 1);
+                target = await NormalizeDisplayStartIndexAsync(target, requestCts.Token);
+                if (requestCts.IsCancellationRequested ||
+                    requestId != _pageSeekRequestId ||
+                    sourceRequest != _sourceOpenRequestId ||
+                    _closeCleanupStarted)
+                    return;
+
+                if (target != _currentIndex)
+                {
+                    _pendingPageDelta = 0;
+                    _currentIndex = target;
+                    ShowCurrentImage();
+                }
+            }
+            catch (OperationCanceledException) when (requestCts.IsCancellationRequested)
+            {
+                // スライダー操作が続いた場合は、最新の指定だけを処理する。
+            }
+            finally
+            {
+                if (ReferenceEquals(_pageSeekCts, requestCts))
+                    _pageSeekCts = null;
+                requestCts.Dispose();
             }
         }
 
@@ -1908,6 +1931,7 @@ namespace MangaMeeyaNext
             _settings.CoverAlone = _coverAlone;
             _sourceOpenRequestId++;
             _folderEnumerationCts?.Cancel();
+            _pageSeekCts?.Cancel();
             _displayLoadCts?.Cancel();
             _prefetchCts?.Cancel();
             _prefetchCts = null;
