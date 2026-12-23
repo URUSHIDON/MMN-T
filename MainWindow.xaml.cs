@@ -1731,21 +1731,31 @@ namespace MangaMeeyaNext
                 int sourceRequest = _sourceOpenRequestId;
                 _pendingPageDelta = 0;
                 _previousDisplayStartCache.Clear();
-                int target;
+                var requestCts = new CancellationTokenSource();
+                _pageNormalizationCts = requestCts;
                 try
                 {
-                    target = await NormalizeDisplayStartIndexAsync(_currentIndex);
+                    int target = await NormalizeDisplayStartIndexAsync(
+                        _currentIndex, requestCts.Token);
+                    if (requestCts.IsCancellationRequested ||
+                        navigationRequest != _navigationRequestId ||
+                        sourceRequest != _sourceOpenRequestId || _closeCleanupStarted)
+                        return;
+
+                    _pendingPageDelta = 0;
+                    _currentIndex = target;
+                    ShowCurrentImage();
                 }
                 catch (OperationCanceledException)
                 {
-                    // ソース切替で古くなった表示設定の再配置は破棄する。
-                    return;
+                    // 後続のページ操作・ソース切替で古くなった表示設定の再配置を破棄する。
                 }
-                if (navigationRequest != _navigationRequestId ||
-                    sourceRequest != _sourceOpenRequestId || _closeCleanupStarted) return;
-                _pendingPageDelta = 0;
-                _currentIndex = target;
-                ShowCurrentImage();
+                finally
+                {
+                    if (ReferenceEquals(_pageNormalizationCts, requestCts))
+                        _pageNormalizationCts = null;
+                    requestCts.Dispose();
+                }
             }
         }
         private void SinglePageMenuItem_Click(object sender, RoutedEventArgs e) { _spreadMode = false; ApplyPageSettings(); }
