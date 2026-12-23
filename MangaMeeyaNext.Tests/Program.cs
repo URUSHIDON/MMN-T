@@ -681,10 +681,15 @@ internal static class Program
                 settings.Save(file);
 
                 string saved = File.ReadAllText(file);
-                Equal(true, saved.Contains(@"D:\Plugins\New", StringComparison.Ordinal));
+                using var savedDocument = System.Text.Json.JsonDocument.Parse(saved);
+                bool containsNewDirectory = savedDocument.RootElement
+                    .GetProperty("RegisteredDirectories")
+                    .EnumerateArray()
+                    .Any(entry => entry.GetString() == @"D:\Plugins\New");
+                Equal(true, containsNewDirectory);
                 Equal(original, File.ReadAllText(file + ".bak"));
                 Equal(2, Directory.GetFiles(temp).Length);
-                Equal(2, System.Text.Json.JsonDocument.Parse(saved).RootElement
+                Equal(2, savedDocument.RootElement
                     .GetProperty("RegisteredDirectories").GetArrayLength());
             }
             finally
