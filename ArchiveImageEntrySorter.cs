@@ -27,14 +27,26 @@ internal static class ArchiveImageEntrySorter
         }
 
         int comparisons = 0;
-        Array.Sort(indexed, (left, right) =>
+        try
         {
-            if ((++comparisons & 0xFF) == 0)
-                cancellationToken.ThrowIfCancellationRequested();
+            Array.Sort(indexed, (left, right) =>
+            {
+                if ((++comparisons & 0xFF) == 0)
+                    cancellationToken.ThrowIfCancellationRequested();
 
-            int result = comparer.Compare(left.Entry.EntryPath, right.Entry.EntryPath);
-            return result != 0 ? result : left.OriginalIndex.CompareTo(right.OriginalIndex);
-        });
+                int result = comparer.Compare(left.Entry.EntryPath, right.Entry.EntryPath);
+                return result != 0 ? result : left.OriginalIndex.CompareTo(right.OriginalIndex);
+            });
+        }
+        catch (InvalidOperationException ex) when (ex.InnerException is OperationCanceledException cancelled)
+        {
+            // Array.Sortは比較中の例外をInvalidOperationExceptionで包むため、
+            // 呼び出し元が通常のキャンセルとして扱えるよう元の例外を返す。
+            throw new OperationCanceledException(
+                "書庫画像一覧の自然順ソートがキャンセルされました。",
+                cancelled,
+                cancellationToken);
+        }
 
         cancellationToken.ThrowIfCancellationRequested();
         var sorted = new ArchiveImageEntry[indexed.Length];
