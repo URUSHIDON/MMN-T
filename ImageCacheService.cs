@@ -203,9 +203,6 @@ public sealed class ImageCacheService : IDisposable
         ObjectDisposedException.ThrowIf(_disposed, this);
         cancellationToken.ThrowIfCancellationRequested();
 
-        if (_cache.TryGet(cacheKey, out BitmapSource? cached))
-            return cached!;
-
         while (true)
         {
             cancellationToken.ThrowIfCancellationRequested();
