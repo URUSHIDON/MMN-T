@@ -533,12 +533,19 @@ namespace MangaMeeyaNext
             string[] previousArchiveKeys = _archiveImageSources.Keys.ToArray();
             _archiveImageSources.Clear();
 
-            // 旧書庫の要求だけを待つ。別フォルダー/新しい書庫のデコードで
-            // 旧書庫のファイルハンドル解放が遅れないようにする。
+            // 旧書庫に属する画像デコードとヘッダー判定の両方が完了してから破棄する。
+            // ヘッダー判定は待機側だけでなく、実際の同期I/Oとストリーム解放まで待つ。
+            Task landscapeReads = _landscapeImageCache.ClearAndWaitForPendingReadsAsync();
             _ = Task.Run(async () =>
             {
-                await _imageCache.WaitForPendingLoadsAsync(previousArchiveKeys).ConfigureAwait(false);
-                previous.Dispose();
+                await ArchiveDisposalCoordinator.DisposeAfterPendingLoadsAsync(
+                    async () =>
+                    {
+                        await _imageCache.WaitForPendingLoadsAsync(previousArchiveKeys)
+                            .ConfigureAwait(false);
+                        await landscapeReads.ConfigureAwait(false);
+                    },
+                    previous.Dispose).ConfigureAwait(false);
             });
         }
 
@@ -1969,11 +1976,16 @@ namespace MangaMeeyaNext
             _activeArchive = null;
             _archiveImageSources.Clear();
             _imageCache.SetPinnedPaths(Array.Empty<string>());
+            Task landscapeReads = _landscapeImageCache.ClearAndWaitForPendingReadsAsync();
             _imageCache.Dispose();
             try
             {
                 await ArchiveDisposalCoordinator.DisposeAfterPendingLoadsAsync(
-                    _imageCache.WaitForPendingLoadsAsync,
+                    async () =>
+                    {
+                        await _imageCache.WaitForPendingLoadsAsync().ConfigureAwait(false);
+                        await landscapeReads.ConfigureAwait(false);
+                    },
                     () => archiveToDispose?.Dispose());
             }
             catch (Exception ex)
