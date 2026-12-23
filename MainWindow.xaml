@@ -9,6 +9,7 @@
         DragOver="Window_DragOver"
         Drop="Window_Drop"
         PreviewKeyDown="Window_PreviewKeyDown"
+        Deactivated="Window_Deactivated"
         Closing="Window_Closing"
         Closed="Window_Closed">
 
@@ -130,7 +131,7 @@
         </Border>
 
         <!-- 画像表示領域 -->
-        <Border x:Name="ImageViewport" Grid.Row="2" Background="#242424" ClipToBounds="True" SizeChanged="ImageViewport_SizeChanged" MouseWheel="ImageViewport_MouseWheel" PreviewMouseDown="ImageViewport_PreviewMouseDown" PreviewMouseMove="ImageViewport_PreviewMouseMove" PreviewMouseUp="ImageViewport_PreviewMouseUp">
+        <Border x:Name="ImageViewport" Grid.Row="2" Background="#242424" ClipToBounds="True" SizeChanged="ImageViewport_SizeChanged" MouseWheel="ImageViewport_MouseWheel" PreviewMouseDown="ImageViewport_PreviewMouseDown" PreviewMouseMove="ImageViewport_PreviewMouseMove" PreviewMouseUp="ImageViewport_PreviewMouseUp" LostMouseCapture="ImageViewport_LostMouseCapture">
             <Grid>
                 <Image x:Name="CurrentImage"
                        Stretch="Uniform"

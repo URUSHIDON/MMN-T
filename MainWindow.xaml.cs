@@ -1524,6 +1524,28 @@ namespace MangaMeeyaNext
             e.Handled = true;
         }
 
+        private void Window_Deactivated(object? sender, EventArgs e) =>
+            CancelGestureCapture();
+
+        private void ImageViewport_LostMouseCapture(object sender, MouseEventArgs e) =>
+            CancelGestureCapture();
+
+        private void CancelGestureCapture()
+        {
+            if (!_gestureInProgress) return;
+
+            _gestureInProgress = false;
+            _gestureMoved = false;
+            _gesturePoints.Clear();
+            GestureOverlay.Visibility = Visibility.Collapsed;
+            GestureTrail.Points.Clear();
+            GestureDirectionText.Text = string.Empty;
+            GestureDirectionPanel.Visibility = Visibility.Collapsed;
+
+            if (ImageViewport.IsMouseCaptured)
+                ImageViewport.ReleaseMouseCapture();
+        }
+
         private void ExecuteMouseButtonAction(string? command, MouseButtonEventArgs e)
         {
             if (_imageFiles.Count == 0 || string.IsNullOrWhiteSpace(command) || command == "None")
