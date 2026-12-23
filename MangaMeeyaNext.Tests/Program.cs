@@ -16,6 +16,48 @@ internal static class Program
     [STAThread]
     private static async Task Main()
     {
+        await RunAsync("書庫画像エントリの自然順ソートは安定し、元のインデックスを保持する", () =>
+        {
+            var entries = new[]
+            {
+                new ArchiveImageEntry(0, "page10.jpg", "page10.jpg", 1, false, true),
+                new ArchiveImageEntry(1, "page2.jpg", "page2.jpg", 1, false, true),
+                new ArchiveImageEntry(2, "Page2.jpg", "Page2.jpg", 1, false, true),
+                new ArchiveImageEntry(3, "page1.jpg", "page1.jpg", 1, false, true)
+            };
+            ArchiveImageEntry[] sorted = ArchiveImageEntrySorter.Sort(
+                entries, StringComparer.OrdinalIgnoreCase);
+            Equal(3, sorted[0].Index);
+            Equal(1, sorted[1].Index);
+            Equal(2, sorted[2].Index);
+            Equal(0, sorted[3].Index);
+            return Task.CompletedTask;
+        });
+
+        await RunAsync("大量書庫エントリのソート途中キャンセルを検出する", () =>
+        {
+            const int count = 4096;
+            var entries = Enumerable.Range(0, count)
+                .Select(i => new ArchiveImageEntry(
+                    i, $"page-{count - i:D5}.jpg", $"page-{count - i:D5}.jpg", 1, false, true))
+                .ToArray();
+            using var cancellation = new CancellationTokenSource();
+            int comparisons = 0;
+            var comparer = Comparer<string>.Create((left, right) =>
+            {
+                if (Interlocked.Increment(ref comparisons) == 1)
+                    cancellation.Cancel();
+                return StringComparer.Ordinal.Compare(left, right);
+            });
+
+            bool wasCancelled = false;
+            try { _ = ArchiveImageEntrySorter.Sort(entries, comparer, cancellation.Token); }
+            catch (OperationCanceledException) { wasCancelled = true; }
+            Equal(true, wasCancelled);
+            Equal(true, comparisons > 0);
+            return Task.CompletedTask;
+        });
+
         await RunAsync("横長画像ヘッダー判定は共有され、待機キャンセルとソース切替を分離する", async () =>
         {
             var cache = new ImageLandscapeCache();
