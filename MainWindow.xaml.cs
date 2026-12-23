@@ -469,6 +469,7 @@ namespace MangaMeeyaNext
                     return;
                 }
 
+                CancelPrefetch();
                 RetireActiveArchive();
                 _activeArchive = opened;
                 opened = null;
@@ -527,8 +528,7 @@ namespace MangaMeeyaNext
 
             _displayRequestId++;
             _displayLoadCts?.Cancel();
-            _prefetchCts?.Cancel();
-            _prefetchCts = null;
+            CancelPrefetch();
             _activeArchive = null;
             string[] previousArchiveKeys = _archiveImageSources.Keys.ToArray();
             _archiveImageSources.Clear();
@@ -656,8 +656,7 @@ namespace MangaMeeyaNext
                     RetireActiveArchive();
                     _displayRequestId++;
                     _displayLoadCts?.Cancel();
-                    _prefetchCts?.Cancel();
-                    _prefetchCts = null;
+                    CancelPrefetch();
                     _displayedImagePaths = Array.Empty<string>();
                     _imageCache.SetPinnedKeys(Array.Empty<string>());
                     _imageFiles.Clear();
@@ -677,6 +676,7 @@ namespace MangaMeeyaNext
                     return;
                 }
 
+                CancelPrefetch();
                 RetireActiveArchive();
                 _imageFiles = files;
                 _landscapeImageCache.Clear();
@@ -728,8 +728,6 @@ namespace MangaMeeyaNext
             CancellationTokenSource? previousRequest = _displayLoadCts;
             _displayLoadCts = requestCts;
             previousRequest?.Cancel();
-            _prefetchCts?.Cancel();
-            _prefetchCts = null;
 
             string[] displayPaths = new[] { _imageFiles[_currentIndex] };
             try
@@ -769,17 +767,24 @@ namespace MangaMeeyaNext
                 if (singlePage)
                 {
                     // 単ページは従来どおり、失敗したページ全体をエラー表示する。
-                    first = await GetImageAsync(displayPaths[0], requestCts.Token);
+                    Task<BitmapSource> displayLoad =
+                        PrefetchPromotionCoordinator.StartDisplayAndCancelPrefetch(
+                            () => GetImageAsync(displayPaths[0], requestCts.Token),
+                            CancelPrefetch);
+                    first = await displayLoad;
                 }
                 else
                 {
                     // 見開きの左右は独立して読み込み、一方の失敗で正常側を失わない。
-                    SpreadImageLoadResult<BitmapSource> result =
-                        await SpreadImageLoadCoordinator.LoadAsync(
-                            GetImageAsync,
-                            displayPaths[0],
-                            displayPaths.Length > 1 ? displayPaths[1] : null,
-                            requestCts.Token);
+                    Task<SpreadImageLoadResult<BitmapSource>> spreadLoad =
+                        PrefetchPromotionCoordinator.StartDisplayAndCancelPrefetch(
+                            () => SpreadImageLoadCoordinator.LoadAsync(
+                                GetImageAsync,
+                                displayPaths[0],
+                                displayPaths.Length > 1 ? displayPaths[1] : null,
+                                requestCts.Token),
+                            CancelPrefetch);
+                    SpreadImageLoadResult<BitmapSource> result = await spreadLoad;
                     first = result.FirstImage;
                     firstError = result.FirstError;
                     second = result.SecondImage;
@@ -890,9 +895,16 @@ namespace MangaMeeyaNext
             }
         }
 
+        private void CancelPrefetch()
+        {
+            CancellationTokenSource? previous = _prefetchCts;
+            _prefetchCts = null;
+            previous?.Cancel();
+        }
+
         private void SchedulePrefetch()
         {
-            _prefetchCts?.Cancel();
+            CancelPrefetch();
             var cts = new CancellationTokenSource();
             _prefetchCts = cts;
 
@@ -1997,8 +2009,7 @@ namespace MangaMeeyaNext
             _folderEnumerationCts?.Cancel();
             CancelPendingPageSeek();
             _displayLoadCts?.Cancel();
-            _prefetchCts?.Cancel();
-            _prefetchCts = null;
+            CancelPrefetch();
             // オープン中の書庫は要求IDを無効化したうえで完了を待ち、未採用のArchiveを確実に破棄させる。
             await _archiveOpenTasks.WaitForPendingAsync();
             ArchiveImageCollection? archiveToDispose = _activeArchive;
