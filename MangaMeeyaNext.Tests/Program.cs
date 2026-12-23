@@ -217,6 +217,35 @@ internal static class Program
             Equal("broken-right", result.SecondError?.Message);
         });
 
+        await RunAsync("見開き2枚の読み込みを並行して開始する", async () =>
+        {
+            var bothStarted = new TaskCompletionSource(
+                TaskCreationOptions.RunContinuationsAsynchronously);
+            var release = new TaskCompletionSource(
+                TaskCreationOptions.RunContinuationsAsynchronously);
+            int started = 0;
+
+            Task<SpreadImageLoadResult<string>> loading = SpreadImageLoadCoordinator.LoadAsync(
+                async (path, _) =>
+                {
+                    if (Interlocked.Increment(ref started) == 2)
+                        bothStarted.TrySetResult();
+                    await release.Task.ConfigureAwait(false);
+                    return path;
+                },
+                "left", "right");
+
+            await bothStarted.Task.WaitAsync(TimeSpan.FromSeconds(2));
+            release.TrySetResult();
+            SpreadImageLoadResult<string> result = await loading;
+
+            Equal(2, started);
+            Equal("left", result.FirstImage);
+            Equal("right", result.SecondImage);
+            Equal<Exception?>(null, result.FirstError);
+            Equal<Exception?>(null, result.SecondError);
+        });
+
         await RunAsync("見開きの単独末尾ページは2枚目を読み込まない", async () =>
         {
             int calls = 0;
