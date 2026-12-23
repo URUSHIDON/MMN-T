@@ -88,6 +88,9 @@
                 <MenuItem Header="マウスジェスチャー設定..."
                           Click="GestureConfigMenuItem_Click"/>
                 <Separator/>
+                <MenuItem Header="先読み・キャッシュ設定..."
+                          Click="PerformanceSettingsMenuItem_Click"/>
+                <Separator/>
                 <MenuItem Header="Susie読み込み方式（次回起動時に反映）">
                     <MenuItem x:Name="SusieStandardOnlyMenuItem"
                               Header="標準ローダーのみ"

@@ -218,6 +218,38 @@ namespace MangaMeeyaNext
         private void SusieOnlyMenuItem_Click(object sender, RoutedEventArgs e) =>
             SetSusieLoaderMode(SusieLoaderMode.SusieOnly);
 
+        private void PerformanceSettingsMenuItem_Click(object sender, RoutedEventArgs e)
+        {
+            var window = new PerformanceSettingsWindow(_settings) { Owner = this };
+            if (window.ShowDialog() != true || window.ResultSettings is not { } result)
+                return;
+
+            _settings.UseFixedCacheLimit = result.UseFixedCacheLimit;
+            _settings.CacheMemoryPercent = result.CacheMemoryPercent;
+            _settings.CacheLimitMegabytes = result.CacheLimitMegabytes;
+            _settings.PrefetchForwardPages = result.PrefetchForwardPages;
+            _settings.PrefetchBackwardPages = result.PrefetchBackwardPages;
+            _settings.DoublePrefetchInSpreadMode = result.DoublePrefetchInSpreadMode;
+            _settings.Normalize();
+
+            try
+            {
+                _settings.Save();
+                _imageCache.SetBudget(CacheBudgetCalculator.ResolveBytes(_settings));
+                if (_currentIndex >= 0)
+                    SchedulePrefetch();
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(
+                    this,
+                    $"先読み・キャッシュ設定を保存できませんでした。\\n\\n{ex.Message}",
+                    "設定保存エラー",
+                    MessageBoxButton.OK,
+                    MessageBoxImage.Warning);
+            }
+        }
+
         private void PluginManagerMenuItem_Click(object sender, RoutedEventArgs e)
         {
             SyncRuntimePluginState();

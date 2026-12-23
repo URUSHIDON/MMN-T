@@ -834,6 +834,22 @@ internal static class Program
             Equal(8L, cache.CurrentWeight);
         });
 
+        Run("先読み・キャッシュ設定の範囲外値を安全な既定範囲へ補正", () =>
+        {
+            var settings = new AppSettings
+            {
+                CacheMemoryPercent = double.NaN,
+                CacheLimitMegabytes = 999999,
+                PrefetchForwardPages = -5,
+                PrefetchBackwardPages = 999
+            };
+            settings.Normalize();
+            Equal(20.0, settings.CacheMemoryPercent);
+            Equal(65536, settings.CacheLimitMegabytes);
+            Equal(0, settings.PrefetchForwardPages);
+            Equal(100, settings.PrefetchBackwardPages);
+        });
+
         Run("キャッシュ容量は物理メモリ割合で算出", () =>
         {
             var settings = new AppSettings { CacheMemoryPercent = 20 };
