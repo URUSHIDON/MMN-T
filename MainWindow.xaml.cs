@@ -129,7 +129,7 @@ namespace MangaMeeyaNext
             }
 
             // ドラッグ＆ドロップのデータはイベント中に確保し、非同期初期化後に処理する。
-            await EnsureSusiePluginsInitializedAsync();
+            if (!await EnsureSusiePluginsInitializedAsync()) return;
 
             // 複数項目がドロップされた場合は、先頭の対応項目を読み込む。
             foreach (string path in paths)
@@ -345,10 +345,13 @@ namespace MangaMeeyaNext
             }
         }
 
-        private async Task EnsureSusiePluginsInitializedAsync()
+        private async Task<bool> EnsureSusiePluginsInitializedAsync()
         {
             if (_activeSusieLoaderMode != SusieLoaderMode.StandardOnly)
                 await _susieInitializationTask;
+
+            // 初期化待ちの間に終了要求が来た場合、UIイベントの後続処理を開始しない。
+            return !_closeCleanupStarted;
         }
 
         private async Task ReloadSusiePluginsAsync(IReadOnlyList<SusiePluginEntry> plugins)
@@ -375,7 +378,7 @@ namespace MangaMeeyaNext
 
         private async void OpenFileMenuItem_Click(object sender, RoutedEventArgs e)
         {
-            await EnsureSusiePluginsInitializedAsync();
+            if (!await EnsureSusiePluginsInitializedAsync()) return;
             var dialog = new OpenFileDialog
             {
                 Title = "画像ファイル・書庫を開く",
@@ -398,7 +401,7 @@ namespace MangaMeeyaNext
 
         private async void OpenFolderMenuItem_Click(object sender, RoutedEventArgs e)
         {
-            await EnsureSusiePluginsInitializedAsync();
+            if (!await EnsureSusiePluginsInitializedAsync()) return;
             var dialog = new OpenFolderDialog
             {
                 Title = "画像フォルダを開く",
@@ -603,7 +606,7 @@ namespace MangaMeeyaNext
         {
             if (_imageFiles.Count == 0) return;
 
-            await EnsureSusiePluginsInitializedAsync();
+            if (!await EnsureSusiePluginsInitializedAsync()) return;
             string[] sourceKeys = _imageFiles.ToArray();
             string[] displayNames = sourceKeys.Select(GetImageDisplayName).ToArray();
             var dialog = new ThumbnailWindow(
