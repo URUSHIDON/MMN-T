@@ -39,11 +39,23 @@ internal static class FolderImageEnumerator
             cancellationToken.ThrowIfCancellationRequested();
             // OrderByは安定ソート。比較処理中も定期的にキャンセルを確認し、
             // 大量ファイルのソート中に古いフォルダー要求がCPUを占有し続けないようにする。
-            files = files
-                .OrderBy(
-                    path => Path.GetFileName(path),
-                    new CancellationAwareComparer(fileNameComparer, cancellationToken))
-                .ToList();
+            try
+            {
+                files = files
+                    .OrderBy(
+                        path => Path.GetFileName(path),
+                        new CancellationAwareComparer(fileNameComparer, cancellationToken))
+                    .ToList();
+            }
+            catch (InvalidOperationException ex) when (ex.InnerException is OperationCanceledException cancelled)
+            {
+                // LINQ内部のArray.Sortは比較例外をInvalidOperationExceptionで包むため、
+                // 呼び出し元が通常のキャンセルとして扱えるよう元の例外を返す。
+                throw new OperationCanceledException(
+                    "フォルダー画像の自然順ソートがキャンセルされました。",
+                    cancelled,
+                    cancellationToken);
+            }
             cancellationToken.ThrowIfCancellationRequested();
             return files;
         }, cancellationToken);
