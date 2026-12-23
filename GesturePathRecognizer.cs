@@ -26,11 +26,10 @@ public static class GesturePathRecognizer
             ? Math.Clamp(settings.Strictness, 0, 100)
             : 65;
 
-        // 最小有効セグメント（minimumDistanceの25%）より十分小さい値に
-        // 単純化誤差を制限し、意味のあるL字の折れ曲がりを斜め1本へ潰さない。
-        double epsilon = Math.Min(
-            18.0 - (strictness / 100.0 * 16.0),
-            minimumDistance * 0.15);
+        // 最小有効セグメント（minimumDistanceの25%）の折れ曲がりを保持できるよう、
+        // 最大誤差を17%未満に制限しつつ、厳しさ設定で連続的に調整する。
+        double epsilon = minimumDistance * 0.17 *
+            (1.0 - strictness / 100.0 * 0.65);
         List<Point> simplified = SimplifyPath(points, epsilon);
         var directions = new List<string>();
         for (int i = 1; i < simplified.Count; i++)
