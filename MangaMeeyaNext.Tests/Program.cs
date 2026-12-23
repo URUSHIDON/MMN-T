@@ -291,6 +291,43 @@ internal static class Program
             Equal(true, drain.IsCompleted);
         });
 
+        await RunAsync("共有中の横長画像判定は一方の待機者キャンセルで継続", async () =>
+        {
+            var cache = new ImageLandscapeCache();
+            var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            int openCount = 0;
+            Func<CancellationToken, Stream> open = _ =>
+            {
+                Interlocked.Increment(ref openCount);
+                started.TrySetResult();
+                release.Task.GetAwaiter().GetResult();
+                return new MemoryStream(Array.Empty<byte>());
+            };
+
+            using var cancellation = new CancellationTokenSource();
+            Task<bool> cancelledWaiter = cache.GetAsync("shared-image", open, cancellation.Token);
+            await started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            Task<bool> remainingWaiter = cache.GetAsync(
+                "shared-image",
+                _ =>
+                {
+                    Interlocked.Increment(ref openCount);
+                    return new MemoryStream(Array.Empty<byte>());
+                });
+
+            cancellation.Cancel();
+            bool wasCancelled = false;
+            try { await cancelledWaiter; }
+            catch (OperationCanceledException) { wasCancelled = true; }
+            Equal(true, wasCancelled);
+
+            release.SetResult();
+            Equal(false, await remainingWaiter.WaitAsync(TimeSpan.FromSeconds(5)));
+            await cache.ClearAndWaitForPendingReadsAsync().WaitAsync(TimeSpan.FromSeconds(5));
+            Equal(1, openCount);
+        });
+
         await RunAsync("ソース切替時に古い横長画像判定の待機列をキャンセルする", async () =>
         {
             var cache = new ImageLandscapeCache();
