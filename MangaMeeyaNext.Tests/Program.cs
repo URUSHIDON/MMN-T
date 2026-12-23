@@ -822,6 +822,56 @@ internal static class Program
             Equal(false, cache.IsCachedKey(nextArchiveKey));
         });
 
+        await RunAsync("書庫切替時の待機は対象書庫の読み込みだけを待つ", async () =>
+        {
+            using var cache = new ImageCacheService(1024);
+            var archiveStarted = new TaskCompletionSource<bool>(
+                TaskCreationOptions.RunContinuationsAsynchronously);
+            var unrelatedStarted = new TaskCompletionSource<bool>(
+                TaskCreationOptions.RunContinuationsAsynchronously);
+            var releaseArchive = new TaskCompletionSource<BitmapSource>(
+                TaskCreationOptions.RunContinuationsAsynchronously);
+            var releaseUnrelated = new TaskCompletionSource<BitmapSource>(
+                TaskCreationOptions.RunContinuationsAsynchronously);
+
+            static BitmapSource CreateFrozenImage()
+            {
+                var bitmap = BitmapSource.Create(
+                    2, 2, 96, 96, PixelFormats.Bgra32, null, new byte[16], 8);
+                bitmap.Freeze();
+                return bitmap;
+            }
+
+            Task<BitmapSource> archiveLoad = cache.GetDecodedAsync(
+                "archive://old-book/0",
+                _ =>
+                {
+                    archiveStarted.TrySetResult(true);
+                    return releaseArchive.Task;
+                });
+            Task<BitmapSource> unrelatedLoad = cache.GetDecodedAsync(
+                "C:\\unrelated\\page.png",
+                _ =>
+                {
+                    unrelatedStarted.TrySetResult(true);
+                    return releaseUnrelated.Task;
+                });
+
+            await Task.WhenAll(archiveStarted.Task, unrelatedStarted.Task)
+                .WaitAsync(TimeSpan.FromSeconds(5));
+
+            Task scopedWait = cache.WaitForPendingLoadsAsync(new[] { "archive://old-book/0" });
+            await Task.Delay(50);
+            Equal(false, scopedWait.IsCompleted);
+
+            releaseArchive.SetResult(CreateFrozenImage());
+            await scopedWait.WaitAsync(TimeSpan.FromSeconds(5));
+            Equal(false, unrelatedLoad.IsCompleted);
+
+            releaseUnrelated.SetResult(CreateFrozenImage());
+            await Task.WhenAll(archiveLoad, unrelatedLoad).WaitAsync(TimeSpan.FromSeconds(5));
+        });
+
         Run("容量縮小時はピン留め以外を解放", () =>
         {
             var cache = new WeightedLruCache<string, string>(20);
