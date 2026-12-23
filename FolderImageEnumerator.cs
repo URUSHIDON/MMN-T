@@ -1,0 +1,45 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+
+namespace MangaMeeyaNext;
+
+/// <summary>
+/// フォルダー内の画像候補列挙と自然順ソートをUIスレッド外で実行する。
+/// </summary>
+internal static class FolderImageEnumerator
+{
+    public static Task<List<string>> EnumerateAsync(
+        string folderPath,
+        Func<string, bool> isSupportedImage,
+        IComparer<string> fileNameComparer,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(folderPath);
+        ArgumentNullException.ThrowIfNull(isSupportedImage);
+        ArgumentNullException.ThrowIfNull(fileNameComparer);
+
+        return Task.Run(() =>
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var files = new List<string>();
+
+            foreach (string path in Directory.EnumerateFiles(
+                folderPath, "*", SearchOption.TopDirectoryOnly))
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (isSupportedImage(path))
+                    files.Add(path);
+            }
+
+            cancellationToken.ThrowIfCancellationRequested();
+            files.Sort((left, right) =>
+                fileNameComparer.Compare(Path.GetFileName(left), Path.GetFileName(right)));
+            cancellationToken.ThrowIfCancellationRequested();
+            return files;
+        }, cancellationToken);
+    }
+}
