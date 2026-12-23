@@ -727,7 +727,9 @@ namespace MangaMeeyaNext
             var requestCts = new CancellationTokenSource();
             CancellationTokenSource? previousRequest = _displayLoadCts;
             _displayLoadCts = requestCts;
-            previousRequest?.Cancel(); = new[] { _imageFiles[_currentIndex] };
+            previousRequest?.Cancel();
+
+            string[] displayPaths = new[] { _imageFiles[_currentIndex] };
             try
             {
                 // 現在ページと前後ページの寸法判定をバックグラウンドで完了させる。
