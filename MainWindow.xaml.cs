@@ -59,6 +59,7 @@ namespace MangaMeeyaNext
         private CancellationTokenSource? _folderEnumerationCts;
         private CancellationTokenSource? _pageSeekCts;
         private CancellationTokenSource? _lastPageNavigationCts;
+        private CancellationTokenSource? _pageNormalizationCts;
 
         private sealed record ArchiveImageSource(
             ArchiveImageCollection Collection,
@@ -624,19 +625,31 @@ namespace MangaMeeyaNext
                 CancelPendingPageSeek();
                 _pendingPageDelta = 0;
                 int navigationRequest = _navigationRequestId;
-                int target;
+                int sourceRequest = _sourceOpenRequestId;
+                var requestCts = new CancellationTokenSource();
+                _pageNormalizationCts = requestCts;
                 try
                 {
-                    target = await NormalizeDisplayStartIndexAsync(selectedIndex);
+                    int target = await NormalizeDisplayStartIndexAsync(
+                        selectedIndex, requestCts.Token);
+                    if (requestCts.IsCancellationRequested ||
+                        navigationRequest != _navigationRequestId ||
+                        sourceRequest != _sourceOpenRequestId ||
+                        _closeCleanupStarted)
+                        return;
+                    _currentIndex = target;
+                    ShowCurrentImage();
                 }
                 catch (OperationCanceledException)
                 {
-                    // 書庫/フォルダー切替で古くなったサムネイル選択は破棄する。
-                    return;
+                    // 後続のページ操作・ソース切替で古くなったサムネイル選択を破棄する。
                 }
-                if (navigationRequest != _navigationRequestId || _closeCleanupStarted) return;
-                _currentIndex = target;
-                ShowCurrentImage();
+                finally
+                {
+                    if (ReferenceEquals(_pageNormalizationCts, requestCts))
+                        _pageNormalizationCts = null;
+                    requestCts.Dispose();
+                }
             }
         }
 
@@ -1384,6 +1397,7 @@ namespace MangaMeeyaNext
             _navigationRequestId++;
             _pageSeekCts?.Cancel();
             _lastPageNavigationCts?.Cancel();
+            _pageNormalizationCts?.Cancel();
         }
 
         private async void PageSeekSlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
@@ -1395,6 +1409,7 @@ namespace MangaMeeyaNext
             _pendingPageDelta = 0;
             _pageSeekCts?.Cancel();
             _lastPageNavigationCts?.Cancel();
+            _pageNormalizationCts?.Cancel();
             var requestCts = new CancellationTokenSource();
             _pageSeekCts = requestCts;
             try
@@ -1439,21 +1454,31 @@ namespace MangaMeeyaNext
                 int navigationRequest = _navigationRequestId;
                 int sourceRequest = _sourceOpenRequestId;
                 _pendingPageDelta = 0;
-                int target;
+                var requestCts = new CancellationTokenSource();
+                _pageNormalizationCts = requestCts;
                 try
                 {
-                    target = await NormalizeDisplayStartIndexAsync(dialog.SelectedPage - 1);
+                    int target = await NormalizeDisplayStartIndexAsync(
+                        dialog.SelectedPage - 1, requestCts.Token);
+                    if (requestCts.IsCancellationRequested ||
+                        navigationRequest != _navigationRequestId ||
+                        sourceRequest != _sourceOpenRequestId ||
+                        _closeCleanupStarted)
+                        return;
+                    _pendingPageDelta = 0;
+                    _currentIndex = target;
+                    ShowCurrentImage();
                 }
                 catch (OperationCanceledException)
                 {
-                    // 書庫/フォルダー切替で古くなったページ指定は破棄する。
-                    return;
+                    // 後続のページ操作・ソース切替で古くなったページ指定を破棄する。
                 }
-                if (navigationRequest != _navigationRequestId ||
-                    sourceRequest != _sourceOpenRequestId || _closeCleanupStarted) return;
-                _pendingPageDelta = 0;
-                _currentIndex = target;
-                ShowCurrentImage();
+                finally
+                {
+                    if (ReferenceEquals(_pageNormalizationCts, requestCts))
+                        _pageNormalizationCts = null;
+                    requestCts.Dispose();
+                }
             }
         }
 
