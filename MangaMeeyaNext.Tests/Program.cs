@@ -1007,6 +1007,30 @@ internal static class Program
             Equal(true, CommandCatalog.Find("ShowThumbnails") is { IsImplemented: true, CanAssignToKeyboard: true, CanAssignToPointer: true, CanShowInToolbar: true });
         });
 
+        Run("キー割り当ては同一操作の異なるコマンド間重複を検出する", () =>
+        {
+            var bindings = new[]
+            {
+                new KeyBindingSetting { CommandId = "NextPage", Gestures = "Ctrl+Left;PageDown" },
+                new KeyBindingSetting { CommandId = "PreviousPage", Gestures = "Control+Left" },
+                new KeyBindingSetting { CommandId = "ZoomIn", Gestures = "Ctrl+Right" }
+            };
+            var conflicts = KeyConfigSettings.FindConflicts(bindings);
+            Equal(1, conflicts.Count);
+            Equal("NextPage", conflicts[0].FirstCommandId);
+            Equal("PreviousPage", conflicts[0].ConflictingCommandId);
+        });
+
+        Run("同じコマンド内の別名重複と修飾キー違いは競合にしない", () =>
+        {
+            var bindings = new[]
+            {
+                new KeyBindingSetting { CommandId = "NextPage", Gestures = "Ctrl+Left;Control+Left" },
+                new KeyBindingSetting { CommandId = "PreviousPage", Gestures = "Shift+Left" }
+            };
+            Equal(0, KeyConfigSettings.FindConflicts(bindings).Count);
+        });
+
         Run("キー設定の既定割り当ては共通コマンドカタログから生成", () =>
         {
             var defaults = KeyConfigSettings.CreateDefaultBindings();

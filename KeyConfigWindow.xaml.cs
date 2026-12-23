@@ -220,6 +220,21 @@ namespace MangaMeeyaNext
             };
 
             result.Normalize();
+            var conflicts = KeyConfigSettings.FindConflicts(result.KeyboardBindings);
+            if (conflicts.Count > 0)
+            {
+                string details = string.Join(Environment.NewLine, conflicts.Select(conflict =>
+                    $"・{conflict.Gesture}: {CommandCatalog.Find(conflict.FirstCommandId)?.DisplayName ?? conflict.FirstCommandId} / " +
+                    $"{CommandCatalog.Find(conflict.ConflictingCommandId)?.DisplayName ?? conflict.ConflictingCommandId}"));
+                MessageBox.Show(
+                    this,
+                    "同じキー操作が複数のコマンドに割り当てられています。重複を解消してください。\n\n" + details,
+                    "キー割り当ての重複",
+                    MessageBoxButton.OK,
+                    MessageBoxImage.Warning);
+                return;
+            }
+
             ResultSettings = result;
             DialogResult = true;
         }
