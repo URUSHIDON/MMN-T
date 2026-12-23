@@ -28,7 +28,7 @@ public sealed class ImageLandscapeCache
         public (long Generation, string Key) Key { get; }
         public string OriginalKey { get; }
         public CancellationTokenSource Cancellation { get; }
-        public Task<bool> Task { get; set; } = Task.FromResult(false);
+        public Task<bool> ReadTask { get; set; } = System.Threading.Tasks.Task.FromResult(false);
         public int WaiterCount { get; set; }
         public bool Completed { get; set; }
     }
@@ -86,7 +86,7 @@ public sealed class ImageLandscapeCache
                 };
                 _pending[pendingKey] = pendingRead;
                 _activeReads.Add(pendingRead);
-                pendingRead.Task = Task.Run(async () =>
+                pendingRead.ReadTask = System.Threading.Tasks.Task.Run(async () =>
                 {
                     bool slotAcquired = false;
                     try
@@ -117,7 +117,7 @@ public sealed class ImageLandscapeCache
                     }
                 });
 
-                _ = pendingRead.Task.ContinueWith(
+                _ = pendingRead.ReadTask.ContinueWith(
                     completed => CompletePendingRead(pendingRead, completed),
                     CancellationToken.None,
                     TaskContinuationOptions.ExecuteSynchronously,
@@ -134,7 +134,7 @@ public sealed class ImageLandscapeCache
         {
             using var linkedCancellation = CancellationTokenSource.CreateLinkedTokenSource(
                 cancellationToken, pendingRead.Cancellation.Token);
-            return await pendingRead.Task.WaitAsync(linkedCancellation.Token)
+            return await pendingRead.ReadTask.WaitAsync(linkedCancellation.Token)
                 .ConfigureAwait(false);
         }
         finally
@@ -187,7 +187,7 @@ public sealed class ImageLandscapeCache
                     _activeReads.Remove(pendingRead);
                     disposeCancellation = true;
                 }
-                else if (!pendingRead.Task.IsCompleted)
+                else if (!pendingRead.ReadTask.IsCompleted)
                 {
                     // 同じ画像を待つ他の要求がなければ、未開始のI/Oを含めて古い要求を止める。
                     if (_pending.TryGetValue(pendingRead.Key, out PendingRead? current) &&
@@ -232,7 +232,7 @@ public sealed class ImageLandscapeCache
         {
             _generation++;
             _results.Clear();
-            pendingReads = _activeReads.Select(read => read.Task).ToArray();
+            pendingReads = _activeReads.Select(read => read.ReadTask).ToArray();
             _pending.Clear();
             previousGeneration = _generationCancellation;
             _generationCancellation = new CancellationTokenSource();
