@@ -1267,6 +1267,53 @@ internal static class Program
             }
         });
 
+        Run("見開きレイアウトの全横長パターンでページ指定と前後移動が整合する", () =>
+        {
+            for (int count = 1; count <= 8; count++)
+            {
+                for (int mask = 0; mask < (1 << count); mask++)
+                {
+                    foreach (bool coverAlone in new[] { false, true })
+                    {
+                        bool IsWide(int page) => (mask & (1 << page)) != 0;
+                        var starts = new List<int>();
+                        int index = 0;
+                        while (index < count)
+                        {
+                            starts.Add(index);
+                            int end = DisplayLayoutPlanner.GetDisplayEndIndex(
+                                count, index, true, coverAlone, IsWide);
+                            Equal(true, end >= index && end < count);
+                            Equal(coverAlone && index == 0 || IsWide(index),
+                                DisplayLayoutPlanner.IsSinglePageDisplay(
+                                    count, index, true, coverAlone, IsWide));
+
+                            for (int page = index; page <= end; page++)
+                            {
+                                Equal(index, DisplayLayoutPlanner.NormalizeStartIndex(
+                                    count, page, true, coverAlone, IsWide));
+                            }
+
+                            index = end + 1;
+                        }
+
+                        Equal(starts[^1], DisplayLayoutPlanner.FindLastStartIndex(
+                            count, true, coverAlone, IsWide));
+
+                        for (int i = 0; i < starts.Count; i++)
+                        {
+                            int expectedPrevious = i == 0 ? -1 : starts[i - 1];
+                            int expectedNext = i + 1 == starts.Count ? -1 : starts[i + 1];
+                            Equal(expectedPrevious, DisplayLayoutPlanner.FindPreviousStartIndex(
+                                count, starts[i], true, coverAlone, IsWide));
+                            Equal(expectedNext, DisplayLayoutPlanner.FindNextStartIndex(
+                                count, starts[i], true, coverAlone, IsWide));
+                        }
+                    }
+                }
+            }
+        });
+
         Run("最後の表示単位を検索", () =>
             Equal(4, DisplayLayoutPlanner.FindLastStartIndex(5, true, false, _ => false)));
 
