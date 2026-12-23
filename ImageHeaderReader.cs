@@ -76,23 +76,39 @@ public static class ImageHeaderReader
 
     private static ImageDimensions? ReadBitmapDimensions(Stream stream)
     {
-        Span<byte> header = stackalloc byte[24];
-        if (!ReadExactly(stream, header)) return null;
+        // BMの後ろにはBITMAPFILEHEADERの残り12バイトが続き、その次がDIBヘッダー。
+        // ファイルサイズとDIBヘッダーサイズを混同すると、CORE形式の寸法を誤読する。
+        Span<byte> fileHeader = stackalloc byte[12];
+        Span<byte> dibSizeBytes = stackalloc byte[4];
+        if (!ReadExactly(stream, fileHeader) || !ReadExactly(stream, dibSizeBytes))
+            return null;
 
-        uint dibSize = BinaryPrimitives.ReadUInt32LittleEndian(header[..4]);
+        uint pixelOffset = BinaryPrimitives.ReadUInt32LittleEndian(fileHeader[8..12]);
+        uint dibSize = BinaryPrimitives.ReadUInt32LittleEndian(dibSizeBytes);
         if (dibSize == 12)
         {
-            return CreateDimensions(
-                BinaryPrimitives.ReadUInt16LittleEndian(header[16..18]),
-                BinaryPrimitives.ReadUInt16LittleEndian(header[18..20]));
+            Span<byte> coreHeader = stackalloc byte[8];
+            if (!ReadExactly(stream, coreHeader) || pixelOffset < 26)
+                return null;
+
+            ushort width = BinaryPrimitives.ReadUInt16LittleEndian(coreHeader[..2]);
+            ushort height = BinaryPrimitives.ReadUInt16LittleEndian(coreHeader[2..4]);
+            ushort planes = BinaryPrimitives.ReadUInt16LittleEndian(coreHeader[4..6]);
+            return planes == 1 ? CreateDimensions(width, height) : null;
         }
 
-        if (dibSize < 40) return null;
-        int width = BinaryPrimitives.ReadInt32LittleEndian(header[16..20]);
-        int height = BinaryPrimitives.ReadInt32LittleEndian(header[20..24]);
-        long absoluteHeight = Math.Abs((long)height);
-        return width > 0 && absoluteHeight > 0 && absoluteHeight <= int.MaxValue
-            ? new ImageDimensions(width, (int)absoluteHeight)
+        if (dibSize < 40 || (ulong)pixelOffset < 14UL + dibSize)
+            return null;
+
+        Span<byte> dimensions = stackalloc byte[8];
+        if (!ReadExactly(stream, dimensions))
+            return null;
+
+        int widthPixels = BinaryPrimitives.ReadInt32LittleEndian(dimensions[..4]);
+        int signedHeight = BinaryPrimitives.ReadInt32LittleEndian(dimensions[4..8]);
+        long absoluteHeight = Math.Abs((long)signedHeight);
+        return widthPixels > 0 && absoluteHeight > 0 && absoluteHeight <= int.MaxValue
+            ? new ImageDimensions(widthPixels, (int)absoluteHeight)
             : null;
     }
 
