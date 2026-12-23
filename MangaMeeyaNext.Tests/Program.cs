@@ -2370,8 +2370,8 @@ internal static class Program
 
         Run("BMPのBITMAPCOREHEADERから幅と高さを正しく取得", () =>
         {
-            // 14-byte BITMAPFILEHEADER + 12-byte OS/2 CORE header + 3 rows of 4-byte pixels.
-            byte[] bmp = new byte[38];
+            // 14-byte BITMAPFILEHEADER + 12-byte OS/2 CORE header + 3 rows of 8-byte 24bpp pixels.
+            byte[] bmp = new byte[50];
             bmp[0] = (byte)'B';
             bmp[1] = (byte)'M';
             BinaryPrimitives.WriteUInt32LittleEndian(bmp.AsSpan(2, 4), (uint)bmp.Length);
@@ -2380,7 +2380,7 @@ internal static class Program
             BinaryPrimitives.WriteUInt16LittleEndian(bmp.AsSpan(18, 2), 2);
             BinaryPrimitives.WriteUInt16LittleEndian(bmp.AsSpan(20, 2), 3);
             BinaryPrimitives.WriteUInt16LittleEndian(bmp.AsSpan(22, 2), 1);
-            BinaryPrimitives.WriteUInt16LittleEndian(bmp.AsSpan(24, 2), 1);
+            BinaryPrimitives.WriteUInt16LittleEndian(bmp.AsSpan(24, 2), 24);
 
             using var stream = new MemoryStream(bmp);
             Equal(new ImageDimensions(2, 3), ImageHeaderReader.TryReadDimensions(stream));
