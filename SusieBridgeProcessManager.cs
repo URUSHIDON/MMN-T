@@ -46,6 +46,14 @@ public sealed class SusieBridgeFailurePolicy
         }
     }
 
+    public bool RecordFailure(SusiePluginEntry plugin, DateTimeOffset? now = null)
+    {
+        ArgumentNullException.ThrowIfNull(plugin);
+        bool disabled = RecordFailure(plugin.Path, now);
+        if (disabled) plugin.IsAutoDisabled = true;
+        return disabled;
+    }
+
     public void RecordSuccess(string pluginPath)
     {
         lock (_sync) _failures.Remove(Normalize(pluginPath));
@@ -146,10 +154,10 @@ public sealed class SusieBridgeProcessManager : IAsyncDisposable
 
             if (!plugin.IsEnabled || !plugin.IsPresent)
                 throw new InvalidOperationException("無効または存在しないプラグインは起動できません。");
-            if (_failurePolicy.IsDisabled(key))
+            if (plugin.IsAutoDisabled || _failurePolicy.IsDisabled(key))
             {
-                plugin.IsEnabled = false;
-                throw new InvalidOperationException("連続障害の上限に達したため、このセッションでは無効化されています。");
+                plugin.IsAutoDisabled = true;
+                throw new InvalidOperationException("連続障害の上限に達したため、一時無効化されています。プラグイン管理画面で再有効化してください。");
             }
             if (plugin.Architecture is not (SusiePluginArchitecture.X86 or SusiePluginArchitecture.X64))
                 throw new NotSupportedException($"未対応のブリッジbit数です: {plugin.Architecture}");
@@ -222,7 +230,7 @@ public sealed class SusieBridgeProcessManager : IAsyncDisposable
         }
         catch (Exception ex)
         {
-            if (_failurePolicy.RecordFailure(key)) plugin.IsEnabled = false;
+            RecordPluginFailure(plugin);
             plugin.LastError = ex.Message;
             throw;
         }
@@ -279,7 +287,7 @@ public sealed class SusieBridgeProcessManager : IAsyncDisposable
         {
             _workers.TryRemove(key, out _);
             await worker.DisposeAsync().ConfigureAwait(false);
-            if (_failurePolicy.RecordFailure(key)) plugin.IsEnabled = false;
+            RecordPluginFailure(plugin);
             plugin.LastError = ex.Message;
             throw;
         }
@@ -369,7 +377,7 @@ public sealed class SusieBridgeProcessManager : IAsyncDisposable
         {
             _workers.TryRemove(key, out _);
             await worker.DisposeAsync().ConfigureAwait(false);
-            if (_failurePolicy.RecordFailure(key)) plugin.IsEnabled = false;
+            RecordPluginFailure(plugin);
             plugin.LastError = ex.Message;
             throw;
         }
@@ -400,6 +408,7 @@ public sealed class SusieBridgeProcessManager : IAsyncDisposable
     {
         ArgumentNullException.ThrowIfNull(plugin);
         _failurePolicy.Reset(plugin.Path);
+        plugin.IsAutoDisabled = false;
         plugin.LastError = "";
     }
 
@@ -421,6 +430,15 @@ public sealed class SusieBridgeProcessManager : IAsyncDisposable
         if (!string.Equals(request.RequestId, response.RequestId, StringComparison.Ordinal))
             throw new InvalidDataException("Susieブリッジの応答IDが要求IDと一致しません。");
         return response;
+    }
+
+    public event Action<SusiePluginEntry>? PluginAutoDisabled;
+
+    private void RecordPluginFailure(SusiePluginEntry plugin)
+    {
+        bool wasAutoDisabled = plugin.IsAutoDisabled;
+        if (_failurePolicy.RecordFailure(plugin) && !wasAutoDisabled)
+            PluginAutoDisabled?.Invoke(plugin);
     }
 
     private void ThrowIfDisposed()
