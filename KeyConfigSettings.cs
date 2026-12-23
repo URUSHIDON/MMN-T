@@ -12,6 +12,11 @@ namespace MangaMeeyaNext
         public string Gestures { get; set; } = string.Empty;
     }
 
+    public sealed record KeyBindingConflict(
+        string Gesture,
+        string FirstCommandId,
+        string ConflictingCommandId);
+
     public sealed class KeyConfigSettings
     {
         public List<KeyBindingSetting> KeyboardBindings { get; set; } = CreateDefaultBindings();
@@ -35,6 +40,58 @@ namespace MangaMeeyaNext
                     Gestures = command.DefaultKeyGestures
                 })
                 .ToList();
+
+        public static IReadOnlyList<KeyBindingConflict> FindConflicts(
+            IEnumerable<KeyBindingSetting>? bindings)
+        {
+            if (bindings == null) return Array.Empty<KeyBindingConflict>();
+
+            var assigned = new Dictionary<(
+                System.Windows.Input.Key Key,
+                System.Windows.Input.ModifierKeys Modifiers),
+                (string CommandId, string Gesture)>();
+            var conflicts = new List<KeyBindingConflict>();
+
+            // MainWindowでユーザー割り当てより先に処理される固定ショートカットを予約する。
+            assigned.Add(
+                (System.Windows.Input.Key.M,
+                 System.Windows.Input.ModifierKeys.Control | System.Windows.Input.ModifierKeys.Shift),
+                ("__reserved.ToggleMenuBar", "Ctrl+Shift+M"));
+            assigned.Add(
+                (System.Windows.Input.Key.T,
+                 System.Windows.Input.ModifierKeys.Control | System.Windows.Input.ModifierKeys.Shift),
+                ("__reserved.ToggleToolBar", "Ctrl+Shift+T"));
+
+            foreach (KeyBindingSetting? binding in bindings)
+            {
+                if (binding == null || string.IsNullOrWhiteSpace(binding.CommandId) ||
+                    string.IsNullOrWhiteSpace(binding.Gestures))
+                    continue;
+
+                foreach (string text in binding.Gestures.Split(
+                    ';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+                {
+                    if (!TryParseGesture(text, out var gesture) || gesture == null)
+                        continue;
+
+                    var key = (gesture.Key, gesture.Modifiers);
+                    if (assigned.TryGetValue(key, out var existing))
+                    {
+                        if (!string.Equals(existing.CommandId, binding.CommandId, StringComparison.Ordinal))
+                        {
+                            conflicts.Add(new KeyBindingConflict(
+                                existing.Gesture, existing.CommandId, binding.CommandId));
+                        }
+                    }
+                    else
+                    {
+                        assigned.Add(key, (binding.CommandId, gesture.ToString()));
+                    }
+                }
+            }
+
+            return conflicts;
+        }
 
         public static bool TryParseGesture(string text, out System.Windows.Input.KeyGesture? gesture)
         {
