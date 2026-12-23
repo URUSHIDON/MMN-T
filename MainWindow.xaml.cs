@@ -1437,6 +1437,7 @@ namespace MangaMeeyaNext
             _pageSeekCts?.Cancel();
             _lastPageNavigationCts?.Cancel();
             _pageNormalizationCts?.Cancel();
+            _pageNavigationCts?.Cancel();
             var requestCts = new CancellationTokenSource();
             _pageSeekCts = requestCts;
             try
