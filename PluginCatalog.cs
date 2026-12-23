@@ -15,6 +15,7 @@ public sealed class SusiePluginEntry
     public string Extension => System.IO.Path.GetExtension(Path).ToLowerInvariant();
     public SusiePluginArchitecture Architecture { get; set; }
     public bool IsEnabled { get; set; } = true;
+    public bool IsAutoDisabled { get; set; }
     public int Priority { get; set; }
     public string SourceDirectory { get; set; } = "";
     public string LastError { get; set; } = "";
@@ -30,6 +31,7 @@ public sealed class SusiePluginEntry
         _ => "未対応"
     };
     public string StatusLabel => !IsPresent ? "ファイルなし"
+        : IsAutoDisabled ? "一時無効（要確認）"
         : !string.IsNullOrWhiteSpace(LastError) ? "エラー"
         : !IsEnabled ? "無効"
         : !string.IsNullOrWhiteSpace(DefaultExtension) ? "有効（画像IF確認済み）"

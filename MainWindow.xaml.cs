@@ -86,6 +86,7 @@ namespace MangaMeeyaNext
             _pluginCatalogSettings.Save();
             _susieLoader = new SusieImageLoaderService(
                 ResolveSusieBridgePath, _pluginCatalogSettings.Plugins);
+            _susieLoader.PluginAutoDisabled += OnSusiePluginAutoDisabled;
             Loaded += Window_Loaded;
             _spreadMode = _settings.SpreadMode;
             _rightToLeft = _settings.RightToLeft;
@@ -287,9 +288,43 @@ namespace MangaMeeyaNext
 
         private async void Window_Loaded(object sender, RoutedEventArgs e)
         {
+            ShowAutoDisabledPluginNotice();
             if (_activeSusieLoaderMode == SusieLoaderMode.StandardOnly) return;
             _susieInitializationTask = InitializeSusiePluginsAsync();
             await _susieInitializationTask;
+        }
+
+        private void ShowAutoDisabledPluginNotice()
+        {
+            SusiePluginEntry[] disabled = _pluginCatalogSettings.Plugins
+                .Where(plugin => plugin.IsAutoDisabled && plugin.IsPresent)
+                .ToArray();
+            if (disabled.Length == 0) return;
+
+            string names = string.Join(Environment.NewLine, disabled.Select(plugin => $"・{plugin.FileName}"));
+            MessageBox.Show(this,
+                "前回の実行中に連続したブリッジ障害が発生したため、次のSusieプラグインを一時無効化しています。" +
+                Environment.NewLine + Environment.NewLine + names + Environment.NewLine + Environment.NewLine +
+                "確認後、プラグイン管理画面で「有効 / 無効」を押して再有効化し、「リロード」を実行してください。",
+                "Susieプラグインの一時無効化", MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
+
+        private void OnSusiePluginAutoDisabled(SusiePluginEntry plugin)
+        {
+            if (Dispatcher.HasShutdownStarted || Dispatcher.HasShutdownFinished) return;
+            Dispatcher.BeginInvoke(new Action(() =>
+            {
+                SyncRuntimePluginState();
+                try
+                {
+                    _pluginCatalogSettings.Save();
+                    CacheStatusText.Text = $"Susieプラグインを一時無効化しました: {plugin.FileName}";
+                }
+                catch (Exception ex)
+                {
+                    CacheStatusText.Text = $"Susieプラグインの一時無効化状態を保存できませんでした: {ex.Message}";
+                }
+            }));
         }
 
         private async Task InitializeSusiePluginsAsync()
@@ -330,7 +365,7 @@ namespace MangaMeeyaNext
                 saved.DefaultExtension = runtime.DefaultExtension;
                 saved.PluginName = runtime.PluginName;
                 saved.PluginFormatName = runtime.PluginFormatName;
-                if (!runtime.IsEnabled) saved.IsEnabled = false;
+                saved.IsAutoDisabled = runtime.IsAutoDisabled;
             }
         }
 
@@ -1712,6 +1747,21 @@ namespace MangaMeeyaNext
                 MessageBox.Show(
                     $"Susieブリッジを終了できませんでした。\\n\\n{ex.Message}",
                     "終了処理エラー",
+                    MessageBoxButton.OK,
+                    MessageBoxImage.Warning);
+            }
+
+            shutdownStage.Restart();
+            try
+            {
+                SyncRuntimePluginState();
+                _pluginCatalogSettings.Save();
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(
+                    $"Susieプラグイン設定を保存できませんでした。\\n\\n{ex.Message}",
+                    "プラグイン設定保存エラー",
                     MessageBoxButton.OK,
                     MessageBoxImage.Warning);
             }

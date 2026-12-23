@@ -645,6 +645,43 @@ internal static class Program
             Equal(false, policy.IsDisabled(@"C:\Plugins\time.spi"));
         });
 
+        Run("連続障害による一時無効化はユーザーの有効設定を保持", () =>
+        {
+            var policy = new SusieBridgeFailurePolicy(3, TimeSpan.FromMinutes(1));
+            var plugin = new SusiePluginEntry
+            {
+                Path = @"C:\Plugins\temporary-disable.spi",
+                IsEnabled = true
+            };
+            DateTimeOffset now = DateTimeOffset.UtcNow;
+            Equal(false, policy.RecordFailure(plugin, now));
+            Equal(false, policy.RecordFailure(plugin, now.AddSeconds(1)));
+            Equal(true, policy.RecordFailure(plugin, now.AddSeconds(2)));
+            Equal(true, plugin.IsAutoDisabled);
+            Equal(true, plugin.IsEnabled);
+        });
+
+        Run("Susieプラグインの一時無効化状態はJSONで保持される", () =>
+        {
+            var settings = new PluginCatalogSettings
+            {
+                Plugins = new List<SusiePluginEntry>
+                {
+                    new()
+                    {
+                        Path = @"C:\Plugins\temporary-disable.spi",
+                        IsEnabled = true,
+                        IsAutoDisabled = true
+                    }
+                }
+            };
+            string json = System.Text.Json.JsonSerializer.Serialize(settings);
+            PluginCatalogSettings restored =
+                System.Text.Json.JsonSerializer.Deserialize<PluginCatalogSettings>(json)!;
+            Equal(true, restored.Plugins.Single().IsAutoDisabled);
+            Equal(true, restored.Plugins.Single().IsEnabled);
+        });
+
         Run("共通コマンドカタログはIDが一意で、割り当て先ごとの一覧が整合する", () =>
         {
             Equal(CommandCatalog.All.Count, CommandCatalog.All.Select(x => x.CommandId).Distinct(StringComparer.Ordinal).Count());
@@ -1669,7 +1706,8 @@ internal static class Program
                 }
                 catch (OperationCanceledException) { repeatedRequestTimedOut = true; }
                 Equal(true, repeatedRequestTimedOut);
-                Equal(failure < 3, repeatedTimeoutPlugin.IsEnabled);
+                Equal(true, repeatedTimeoutPlugin.IsEnabled);
+                Equal(failure >= 3, repeatedTimeoutPlugin.IsAutoDisabled);
             }
             Equal(false, string.IsNullOrWhiteSpace(repeatedTimeoutPlugin.LastError));
             Equal(1, manager.ActivePluginPaths.Count);
