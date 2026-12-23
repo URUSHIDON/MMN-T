@@ -58,6 +58,7 @@ namespace MangaMeeyaNext
         private CancellationTokenSource? _archiveOpenCts;
         private CancellationTokenSource? _folderEnumerationCts;
         private CancellationTokenSource? _pageSeekCts;
+        private CancellationTokenSource? _lastPageNavigationCts;
 
         private sealed record ArchiveImageSource(
             ArchiveImageCollection Collection,
@@ -1324,19 +1325,28 @@ namespace MangaMeeyaNext
             int sourceRequest = _sourceOpenRequestId;
             int navigationRequest = _navigationRequestId;
             _pendingPageDelta = 0;
+            var requestCts = new CancellationTokenSource();
+            _lastPageNavigationCts = requestCts;
             try
             {
-                await EnsureLandscapeImagesAsync(0, _imageFiles.Count - 1);
+                await EnsureLandscapeImagesAsync(
+                    0, _imageFiles.Count - 1, requestCts.Token);
+                if (navigationRequest != _navigationRequestId ||
+                    sourceRequest != _sourceOpenRequestId || _closeCleanupStarted)
+                    return;
+                _currentIndex = FindLastDisplayStartIndex();
+                ShowCurrentImage();
             }
             catch (OperationCanceledException)
             {
-                // ソース切替で旧世代の寸法判定がキャンセルされた場合はページ移動を破棄する。
-                return;
+                // 新しいナビゲーションまたはソース切替で不要になった全ページ判定を停止する。
             }
-            if (navigationRequest != _navigationRequestId ||
-                sourceRequest != _sourceOpenRequestId || _closeCleanupStarted) return;
-            _currentIndex = FindLastDisplayStartIndex();
-            ShowCurrentImage();
+            finally
+            {
+                if (ReferenceEquals(_lastPageNavigationCts, requestCts))
+                    _lastPageNavigationCts = null;
+                requestCts.Dispose();
+            }
         }
 
         private void UpdatePageStatus()
@@ -1370,6 +1380,7 @@ namespace MangaMeeyaNext
             _pageSeekRequestId++;
             _navigationRequestId++;
             _pageSeekCts?.Cancel();
+            _lastPageNavigationCts?.Cancel();
         }
 
         private async void PageSeekSlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
@@ -1380,6 +1391,7 @@ namespace MangaMeeyaNext
             int sourceRequest = _sourceOpenRequestId;
             _pendingPageDelta = 0;
             _pageSeekCts?.Cancel();
+            _lastPageNavigationCts?.Cancel();
             var requestCts = new CancellationTokenSource();
             _pageSeekCts = requestCts;
             try
