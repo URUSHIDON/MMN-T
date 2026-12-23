@@ -54,6 +54,7 @@ namespace MangaMeeyaNext
         private readonly Dictionary<string, ArchiveImageSource> _archiveImageSources =
             new(StringComparer.OrdinalIgnoreCase);
         private int _sourceOpenRequestId;
+        private readonly ArchiveOpenTaskTracker _archiveOpenTasks = new();
 
         private sealed record ArchiveImageSource(
             ArchiveImageCollection Collection,
@@ -301,7 +302,7 @@ namespace MangaMeeyaNext
             if (dialog.ShowDialog(this) == true)
             {
                 if (ArchiveImageCollection.IsSupportedArchive(dialog.FileName))
-                    _ = LoadImagesFromArchiveAsync(dialog.FileName);
+                    StartArchiveOpen(dialog.FileName);
                 else if (IsSupportedImageFile(dialog.FileName))
                     LoadImagesFromFolder(Path.GetDirectoryName(dialog.FileName)!, dialog.FileName);
                 else
@@ -323,6 +324,12 @@ namespace MangaMeeyaNext
             {
                 LoadImagesFromFolder(dialog.FolderName, null);
             }
+        }
+
+        private void StartArchiveOpen(string archivePath)
+        {
+            if (_closeCleanupStarted) return;
+            _archiveOpenTasks.Track(LoadImagesFromArchiveAsync(archivePath));
         }
 
         private async Task LoadImagesFromArchiveAsync(string archivePath)
@@ -494,6 +501,7 @@ namespace MangaMeeyaNext
 
         private void LoadImagesFromFolder(string folderPath, string? selectedFile)
         {
+            if (_closeCleanupStarted) return;
             // フォルダ選択が保留中の書庫オープンより新しい操作であることを記録する。
             _sourceOpenRequestId++;
             Mouse.OverrideCursor = null;
@@ -1565,9 +1573,12 @@ namespace MangaMeeyaNext
             _settings.SpreadMode = _spreadMode;
             _settings.RightToLeft = _rightToLeft;
             _settings.CoverAlone = _coverAlone;
+            _sourceOpenRequestId++;
             _displayLoadCts?.Cancel();
             _prefetchCts?.Cancel();
             _prefetchCts = null;
+            // オープン中の書庫は要求IDを無効化したうえで完了を待ち、未採用のArchiveを確実に破棄させる。
+            await _archiveOpenTasks.WaitForPendingAsync();
             ArchiveImageCollection? archiveToDispose = _activeArchive;
             _activeArchive = null;
             _archiveImageSources.Clear();
