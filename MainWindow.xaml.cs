@@ -579,6 +579,7 @@ namespace MangaMeeyaNext
                 selectedIndex >= 0 && selectedIndex < _imageFiles.Count)
             {
                 CancelPendingPageSeek();
+                _pendingPageDelta = 0;
                 int navigationRequest = _navigationRequestId;
                 int target = await NormalizeDisplayStartIndexAsync(selectedIndex);
                 if (navigationRequest != _navigationRequestId || _closeCleanupStarted) return;
