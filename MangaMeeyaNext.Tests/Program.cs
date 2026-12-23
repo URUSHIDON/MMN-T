@@ -2180,6 +2180,48 @@ internal static class Program
         });
 
 
+        await RunAsync("共有デコード中に一方の待機者がキャンセルしても他方は継続", async () =>
+        {
+            using var cache = new ImageCacheService(1024 * 1024);
+            var decodeStarted = new TaskCompletionSource(
+                TaskCreationOptions.RunContinuationsAsynchronously);
+            var releaseDecode = new TaskCompletionSource<BitmapSource>(
+                TaskCreationOptions.RunContinuationsAsynchronously);
+            int decodeCount = 0;
+
+            async Task<BitmapSource> Decode(CancellationToken token)
+            {
+                Interlocked.Increment(ref decodeCount);
+                decodeStarted.TrySetResult();
+                return await releaseDecode.Task;
+            }
+
+            using var cancellation = new CancellationTokenSource();
+            Task<BitmapSource> cancelledWaiter = cache.GetDecodedAsync(
+                "shared-decode://same-image", Decode, cancellation.Token);
+            await decodeStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            Task<BitmapSource> remainingWaiter = cache.GetDecodedAsync(
+                "shared-decode://same-image",
+                _ => throw new InvalidOperationException("共有デコードが再実行されました。"));
+
+            cancellation.Cancel();
+            bool wasCancelled = false;
+            try { await cancelledWaiter; }
+            catch (OperationCanceledException) { wasCancelled = true; }
+            Equal(true, wasCancelled);
+
+            var bitmap = BitmapSource.Create(
+                2, 2, 96, 96, PixelFormats.Bgra32, null, new byte[16], 8);
+            bitmap.Freeze();
+            releaseDecode.SetResult(bitmap);
+
+            BitmapSource result = await remainingWaiter.WaitAsync(TimeSpan.FromSeconds(5));
+            Equal(true, ReferenceEquals(bitmap, result));
+            Equal(true, result.IsFrozen);
+            Equal(1, decodeCount);
+            Equal(1, cache.CachedCount);
+        });
+
         await RunAsync("書庫画像を共通画像キャッシュ経由でデコード", async () =>
         {
             string path = Path.Combine(Path.GetTempPath(), $"mangameeya-archive-cache-{Guid.NewGuid():N}.zip");
