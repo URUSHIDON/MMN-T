@@ -55,6 +55,8 @@ namespace MangaMeeyaNext
             ConfigureActionCombo(LeftButtonCombo, settings.LeftButtonAction);
             ConfigureActionCombo(RightButtonCombo, settings.RightButtonAction);
             ConfigureActionCombo(MiddleButtonCombo, settings.MiddleButtonAction);
+            ConfigureActionCombo(XButton1Combo, settings.XButton1Action);
+            ConfigureActionCombo(XButton2Combo, settings.XButton2Action);
         }
 
         private void BuildKeyboardBindingRows()
@@ -224,7 +226,9 @@ namespace MangaMeeyaNext
                 CtrlWheelDownAction = CtrlWheelDownCombo.SelectedValue?.ToString() ?? "ZoomOut",
                 LeftButtonAction = LeftButtonCombo.SelectedValue?.ToString() ?? "None",
                 RightButtonAction = RightButtonCombo.SelectedValue?.ToString() ?? "None",
-                MiddleButtonAction = MiddleButtonCombo.SelectedValue?.ToString() ?? "None"
+                MiddleButtonAction = MiddleButtonCombo.SelectedValue?.ToString() ?? "None",
+                XButton1Action = XButton1Combo.SelectedValue?.ToString() ?? "None",
+                XButton2Action = XButton2Combo.SelectedValue?.ToString() ?? "None"
             };
 
             result.Normalize();

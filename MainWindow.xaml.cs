@@ -1584,6 +1584,14 @@ namespace MangaMeeyaNext
             {
                 ExecuteMouseButtonAction(_keyConfig.MiddleButtonAction, e);
             }
+            else if (e.ChangedButton == MouseButton.XButton1)
+            {
+                ExecuteMouseButtonAction(_keyConfig.XButton1Action, e);
+            }
+            else if (e.ChangedButton == MouseButton.XButton2)
+            {
+                ExecuteMouseButtonAction(_keyConfig.XButton2Action, e);
+            }
         }
 
         private void ImageViewport_PreviewMouseMove(object sender, MouseEventArgs e)

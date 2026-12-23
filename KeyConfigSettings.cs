@@ -27,6 +27,8 @@ namespace MangaMeeyaNext
         public string LeftButtonAction { get; set; } = "None";
         public string RightButtonAction { get; set; } = "None";
         public string MiddleButtonAction { get; set; } = "None";
+        public string XButton1Action { get; set; } = "None";
+        public string XButton2Action { get; set; } = "None";
 
         private static string ConfigDirectory =>
             Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "MangaMeeyaNext");
@@ -187,6 +189,8 @@ namespace MangaMeeyaNext
             if (!allowed.Contains(LeftButtonAction)) LeftButtonAction = "None";
             if (!allowed.Contains(RightButtonAction)) RightButtonAction = "None";
             if (!allowed.Contains(MiddleButtonAction)) MiddleButtonAction = "None";
+            if (!allowed.Contains(XButton1Action)) XButton1Action = "None";
+            if (!allowed.Contains(XButton2Action)) XButton2Action = "None";
         }
 
         public void Save()
