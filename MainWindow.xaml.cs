@@ -2088,7 +2088,7 @@ namespace MangaMeeyaNext
             try { Clipboard.SetText(details); }
             catch (Exception ex)
             {
-                MessageBox.Show(this, $"エラー詳細をクリップボードへコピーできませんでした。\\n\\n{ex.Message}",
+                MessageBox.Show(this, $"エラー詳細をクリップボードへコピーできませんでした。\n\n{ex.Message}",
                     "コピーエラー", MessageBoxButton.OK, MessageBoxImage.Warning);
             }
         }
