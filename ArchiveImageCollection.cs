@@ -73,6 +73,15 @@ public sealed class ArchiveImageCollection : IDisposable
             _acceptingReads = false;
     }
 
+    private void ThrowIfReadsStopped()
+    {
+        lock (_readLifecycleSync)
+        {
+            if (!_acceptingReads || Volatile.Read(ref _disposeState) != 0)
+                throw new ObjectDisposedException(nameof(ArchiveImageCollection));
+        }
+    }
+
     private Stream OpenEntryStream(IArchiveEntry entry)
     {
         lock (_readLifecycleSync)
@@ -138,6 +147,7 @@ public sealed class ArchiveImageCollection : IDisposable
 
         // 画像本体の展開が保持する _archiveGate とは独立しているため、
         // ページ寸法判定が先読み/表示画像の展開完了を同期的に待たない。
+        ThrowIfReadsStopped();
         _headerArchiveGate.Wait(cancellationToken);
         try
         {
@@ -168,6 +178,7 @@ public sealed class ArchiveImageCollection : IDisposable
         IArchiveEntry entry = _imageEntries[image.Index];
         ValidateReadableEntry(entry);
 
+        ThrowIfReadsStopped();
         _archiveGate.Wait(cancellationToken);
         try
         {
@@ -213,6 +224,7 @@ public sealed class ArchiveImageCollection : IDisposable
         IArchiveEntry entry = _imageEntries[image.Index];
         ValidateReadableEntry(entry);
 
+        ThrowIfReadsStopped();
         await _archiveGate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {

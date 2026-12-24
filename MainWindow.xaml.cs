@@ -58,7 +58,6 @@ namespace MangaMeeyaNext
             new(StringComparer.OrdinalIgnoreCase);
         private int _sourceOpenRequestId;
         private readonly ArchiveOpenTaskTracker _archiveOpenTasks = new();
-        private readonly ArchiveRetirementTaskTracker _archiveRetirementTasks = new();
         private CancellationTokenSource? _archiveOpenCts;
         private CancellationTokenSource? _folderEnumerationCts;
         private CancellationTokenSource? _pageSeekCts;
@@ -538,8 +537,6 @@ namespace MangaMeeyaNext
             ArchiveImageCollection? previous = _activeArchive;
             if (previous == null) return;
 
-            // キャッシュ待機のスナップショット取得より先に新規読み取りを止める。
-            previous.StopAcceptingReads();
             _displayRequestId++;
             _displayLoadCts?.Cancel();
             CancelPrefetch();
@@ -550,7 +547,7 @@ namespace MangaMeeyaNext
             // 旧書庫に属する画像デコードとヘッダー判定の両方が完了してから破棄する。
             // ヘッダー判定は待機側だけでなく、実際の同期I/Oとストリーム解放まで待つ。
             Task landscapeReads = _landscapeImageCache.ClearAndWaitForPendingReadsAsync();
-            Task retirementTask = Task.Run(async () =>
+            _ = Task.Run(async () =>
             {
                 await ArchiveDisposalCoordinator.DisposeAfterPendingLoadsAsync(
                     async () =>
@@ -564,7 +561,6 @@ namespace MangaMeeyaNext
                     },
                     previous.Dispose).ConfigureAwait(false);
             });
-            _archiveRetirementTasks.Track(retirementTask);
         }
 
         private Task<BitmapSource> GetImageAsync(
@@ -2192,10 +2188,7 @@ namespace MangaMeeyaNext
             CancelPrefetch();
             // オープン中の書庫は要求IDを無効化したうえで完了を待ち、未採用のArchiveを確実に破棄させる。
             await _archiveOpenTasks.WaitForPendingAsync();
-            // 以前の書庫の非同期退役を全て回収してから共有キャッシュを停止する。
-            await _archiveRetirementTasks.StopAndWaitForPendingAsync();
             ArchiveImageCollection? archiveToDispose = _activeArchive;
-            archiveToDispose?.StopAcceptingReads();
             _activeArchive = null;
             _archiveImageSources.Clear();
             _imageCache.SetPinnedPaths(Array.Empty<string>());
