@@ -17,6 +17,38 @@ internal static class Program
     [STAThread]
     private static async Task Main()
     {
+        Run("画像未読込でもポインター入力からファイル/フォルダーを開ける", () =>
+        {
+            Equal(true, PointerCommandAvailability.CanDispatch("OpenFile", 0));
+            Equal(true, PointerCommandAvailability.CanDispatch("OpenFolder", 0));
+            Equal(true, PointerCommandAvailability.CanDispatch("OpenFile", 12));
+            Equal(true, PointerCommandAvailability.CanDispatch("OpenFolder", 12));
+        });
+
+        Run("画像未読込時のポインター入力は表示切替・ズームを許可しページ操作を抑止する", () =>
+        {
+            foreach (string command in new[]
+            {
+                "ZoomIn", "ZoomOut", "FitWindow", "FitWidth", "FitHeight", "OriginalSize",
+                "ToggleMenuBar", "ToggleToolBar", "ToggleFullScreen",
+                "ToggleSpreadMode", "ToggleReadingDirection", "ToggleCoverAlone"
+            }) Equal(true, PointerCommandAvailability.CanDispatch(command, 0));
+            foreach (string command in new[]
+            {
+                "PreviousPage", "NextPage", "FirstPage", "LastPage", "GoToPage", "ShowThumbnails"
+            }) Equal(false, PointerCommandAvailability.CanDispatch(command, 0));
+            Equal(true, PointerCommandAvailability.CanDispatch("NextPage", 1));
+            Equal(true, PointerCommandAvailability.CanDispatch("ShowThumbnails", 1));
+        });
+
+        Run("ポインター入力は未割当て・未知コマンド・不正なページ数を実行しない", () =>
+        {
+            Equal(false, PointerCommandAvailability.CanDispatch(null, 0));
+            Equal(false, PointerCommandAvailability.CanDispatch("None", 0));
+            Equal(false, PointerCommandAvailability.CanDispatch("UnknownCommand", 5));
+            Equal(false, PointerCommandAvailability.CanDispatch("OpenFile", -1));
+        });
+
         Run("ジェスチャー認識は短いL字の折れ曲がりを斜め1本へ潰さない", () =>
         {
             var settings = new GestureSettings
