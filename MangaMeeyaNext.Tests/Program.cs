@@ -2914,11 +2914,13 @@ internal static class Program
         string unsupportedFile = Path.Combine(tempDirectory, "unsupported.jpg");
         string serializedFile = Path.Combine(tempDirectory, "serialized.tst");
         string verySlowFile = Path.Combine(tempDirectory, "very-slow.tst");
+        string nativeCrashFile = Path.Combine(tempDirectory, "native-crash.tst");
         string secondPluginPath = Path.Combine(tempDirectory, "second-plugin" + Path.GetExtension(pluginPath));
         await File.WriteAllTextAsync(supportedFile, "test");
         await File.WriteAllTextAsync(unsupportedFile, "test");
         await File.WriteAllTextAsync(serializedFile, "test");
         await File.WriteAllTextAsync(verySlowFile, "test");
+        await File.WriteAllTextAsync(nativeCrashFile, "test");
         File.Copy(pluginPath, secondPluginPath);
 
         var plugin = new SusiePluginEntry
@@ -3043,7 +3045,30 @@ internal static class Program
             Equal("01020304050600000708090A0B0C0000", Convert.ToHexString(recovered.Bits));
             Equal("", plugin.LastError);
 
-            await manager.StopPluginAsync(plugin);
+            // ネイティブDLLのFailFastで対象Bridgeだけが終了し、別プラグインは継続利用できる。
+            await manager.StartPluginAsync(secondPlugin);
+            bool nativeCrashIsolated = false;
+            try
+            {
+                await manager.GetPicturePayloadAsync(plugin, nativeCrashFile);
+            }
+            catch (Exception ex) when (ex is IOException or InvalidDataException)
+            {
+                // Bridgeプロセス終了時はEOFをInvalidDataExceptionとして通知する場合もある。
+                nativeCrashIsolated = true;
+            }
+            Equal(true, nativeCrashIsolated);
+            Equal(true, plugin.IsEnabled);
+            Equal(false, plugin.IsAutoDisabled);
+            Equal(false, string.IsNullOrWhiteSpace(plugin.LastError));
+            Equal(1, manager.ActivePluginPaths.Count);
+            Equal(true, manager.ActivePluginPaths.Contains(Path.GetFullPath(secondPlugin.Path)));
+            SusieBridgeResponse survivorAfterNativeCrash = await manager.SendAsync(
+                secondPlugin, SusieBridgeOperations.IsSupported, supportedFile);
+            Equal(true, survivorAfterNativeCrash.Success);
+            Equal(true, survivorAfterNativeCrash.FileSupported);
+
+            await manager.StopPluginAsync(secondPlugin);
             Equal(0, manager.ActivePluginPaths.Count);
 
             // Bridge再起動のPing成功では障害履歴を消さず、連続タイムアウトで当該プラグインだけを無効化する。

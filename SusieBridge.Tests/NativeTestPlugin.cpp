@@ -102,6 +102,9 @@ extern "C" __declspec(dllexport) int __stdcall GetPictureW(
     {
         if (lengthOrOffset != 0 || flags != 0)
             return 8;
+        // ネイティブクラッシュ隔離の結合試験用。Bridgeプロセスを意図的にFailFastさせる。
+        if (wcsstr(fileName, L"native-crash") != nullptr)
+            RaiseFailFastException(nullptr, nullptr, 0);
         const wchar_t* extension = wcsrchr(fileName, L'.');
         if (extension == nullptr || _wcsicmp(extension, L".tst") != 0)
             return 2;
