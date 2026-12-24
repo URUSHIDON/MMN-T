@@ -371,15 +371,184 @@ public sealed class ImageCacheService : IDisposable
     {
         ArgumentNullException.ThrowIfNull(stream);
         cancellationToken.ThrowIfCancellationRequested();
-        BitmapSource bitmap = DecodeBitmap(stream);
-        cancellationToken.ThrowIfCancellationRequested();
-        return bitmap;
+
+        PrefixReadStream? replayStream = null;
+        try
+        {
+            BitmapDecoder decoder = CreateStreamDecoder(stream, out replayStream);
+            BitmapSource bitmap = GetFrozenFrame(decoder);
+            cancellationToken.ThrowIfCancellationRequested();
+            return bitmap;
+        }
+        finally
+        {
+            // PrefixReadStreamは入力ストリームの所有権を持たない。
+            replayStream?.Dispose();
+        }
+    }
+
+    private static BitmapDecoder CreateStreamDecoder(
+        Stream stream,
+        out PrefixReadStream? replayStream)
+    {
+        replayStream = null;
+        long originalPosition = 0;
+        bool canRestorePosition = false;
+        try
+        {
+            if (stream.CanSeek)
+            {
+                originalPosition = stream.Position;
+                canRestorePosition = true;
+            }
+        }
+        catch (NotSupportedException) { }
+        catch (IOException) { }
+
+        Span<byte> signature = stackalloc byte[8];
+        int signatureLength = 0;
+        while (signatureLength < signature.Length)
+        {
+            int read = stream.Read(signature[signatureLength..]);
+            if (read <= 0) break;
+            signatureLength += read;
+        }
+
+        Stream decoderStream = stream;
+        if (canRestorePosition)
+        {
+            try
+            {
+                stream.Position = originalPosition;
+            }
+            catch (NotSupportedException)
+            {
+                replayStream = new PrefixReadStream(signature[..signatureLength].ToArray(), stream);
+                decoderStream = replayStream;
+            }
+            catch (IOException)
+            {
+                replayStream = new PrefixReadStream(signature[..signatureLength].ToArray(), stream);
+                decoderStream = replayStream;
+            }
+        }
+        else
+        {
+            replayStream = new PrefixReadStream(signature[..signatureLength].ToArray(), stream);
+            decoderStream = replayStream;
+        }
+
+        // BitmapDecoder.Createは形式判定のためにストリームを調べるため、
+        // 非シーク可能な書庫ストリームでは1x1等の誤ったフレームを返す場合がある。
+        // 先頭シグネチャでWPFの形式別デコーダーを選び、圧縮データ全体のMemoryStream化を避ける。
+        if (signatureLength >= 8 &&
+            signature[..8].SequenceEqual(new byte[] { 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A }))
+            return new PngBitmapDecoder(decoderStream, BitmapCreateOptions.PreservePixelFormat, BitmapCacheOption.OnLoad);
+
+        if (signatureLength >= 2 && signature[0] == 0xFF && signature[1] == 0xD8)
+            return new JpegBitmapDecoder(decoderStream, BitmapCreateOptions.PreservePixelFormat, BitmapCacheOption.OnLoad);
+
+        if (signatureLength >= 2 && signature[0] == (byte)'B' && signature[1] == (byte)'M')
+            return new BmpBitmapDecoder(decoderStream, BitmapCreateOptions.PreservePixelFormat, BitmapCacheOption.OnLoad);
+
+        if (signatureLength >= 6 &&
+            (signature[..6].SequenceEqual("GIF87a"u8) || signature[..6].SequenceEqual("GIF89a"u8)))
+            return new GifBitmapDecoder(decoderStream, BitmapCreateOptions.PreservePixelFormat, BitmapCacheOption.OnLoad);
+
+        if (signatureLength >= 4 &&
+            (signature[..4].SequenceEqual(new byte[] { 0x49, 0x49, 0x2A, 0x00 }) ||
+             signature[..4].SequenceEqual(new byte[] { 0x4D, 0x4D, 0x00, 0x2A })))
+            return new TiffBitmapDecoder(decoderStream, BitmapCreateOptions.PreservePixelFormat, BitmapCacheOption.OnLoad);
+
+        throw new InvalidDataException("標準デコーダーで対応する画像形式を判定できません。");
+    }
+
+    /// <summary>
+    /// 先読みした形式シグネチャを元の順序で再生し、その後は元ストリームから読む。
+    /// 元ストリームの所有権は呼び出し元に残す。
+    /// </summary>
+    private sealed class PrefixReadStream : Stream
+    {
+        private readonly byte[] _prefix;
+        private readonly Stream _inner;
+        private int _offset;
+
+        public PrefixReadStream(byte[] prefix, Stream inner)
+        {
+            _prefix = prefix;
+            _inner = inner;
+        }
+
+        public override bool CanRead => _inner.CanRead;
+        public override bool CanSeek => false;
+        public override bool CanWrite => false;
+        public override long Length => throw new NotSupportedException();
+        public override long Position
+        {
+            get => throw new NotSupportedException();
+            set => throw new NotSupportedException();
+        }
+
+        public override int Read(byte[] buffer, int offset, int count) =>
+            Read(buffer.AsSpan(offset, count));
+
+        public override int Read(Span<byte> buffer)
+        {
+            int copied = Math.Min(buffer.Length, _prefix.Length - _offset);
+            if (copied > 0)
+            {
+                _prefix.AsSpan(_offset, copied).CopyTo(buffer);
+                _offset += copied;
+            }
+
+            return copied == buffer.Length
+                ? copied
+                : copied + _inner.Read(buffer[copied..]);
+        }
+
+        public override int ReadByte() =>
+            _offset < _prefix.Length ? _prefix[_offset++] : _inner.ReadByte();
+
+        public override async ValueTask<int> ReadAsync(
+            Memory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            int copied = Math.Min(buffer.Length, _prefix.Length - _offset);
+            if (copied > 0)
+            {
+                _prefix.AsMemory(_offset, copied).CopyTo(buffer);
+                _offset += copied;
+            }
+
+            if (copied == buffer.Length) return copied;
+            int read = await _inner.ReadAsync(buffer[copied..], cancellationToken).ConfigureAwait(false);
+            return copied + read;
+        }
+
+        public override Task<int> ReadAsync(
+            byte[] buffer, int offset, int count, CancellationToken cancellationToken) =>
+            ReadAsync(buffer.AsMemory(offset, count), cancellationToken).AsTask();
+
+        public override void Flush() { }
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+
+        protected override void Dispose(bool disposing)
+        {
+            // 入力ストリームは呼び出し元が所有するため、ここでは閉じない。
+            base.Dispose(disposing);
+        }
     }
 
     private static BitmapSource DecodeBitmap(Stream stream)
     {
         BitmapDecoder decoder = BitmapDecoder.Create(
             stream, BitmapCreateOptions.PreservePixelFormat, BitmapCacheOption.OnLoad);
+        return GetFrozenFrame(decoder);
+    }
+
+    private static BitmapSource GetFrozenFrame(BitmapDecoder decoder)
+    {
         if (decoder.Frames.Count == 0)
             throw new InvalidDataException("画像フレームがありません。");
 
@@ -390,9 +559,7 @@ public sealed class ImageCacheService : IDisposable
             return frame;
         }
 
-        // ZIP/RARの非シーク可能エントリストリームでは、OnLoadでもデコーダーの
-        // FrameがFreeze不可になる形式/プロバイダーがある。CachedBitmapへ画素を
-        // 実体化してからFreezeし、圧縮画像全体のMemoryStreamへは戻らない。
+        // OnLoadでもFrameがFreeze不可になる形式/プロバイダーはCachedBitmapへ画素を実体化する。
         var cachedFrame = new CachedBitmap(
             frame, BitmapCreateOptions.PreservePixelFormat, BitmapCacheOption.OnLoad);
         if (cachedFrame.CanFreeze) cachedFrame.Freeze();

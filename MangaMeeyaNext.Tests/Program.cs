@@ -2574,27 +2574,46 @@ internal static class Program
         });
 
 
-        await RunAsync("書庫画像を中間MemoryStreamなしで標準ストリームデコード", async () =>
+        await RunAsync("書庫の非シーク可能ストリームを形式別WPFデコーダーで正しくデコード", async () =>
         {
             string path = Path.Combine(Path.GetTempPath(), $"mangameeya-archive-stream-{Guid.NewGuid():N}.zip");
-            byte[] pngBytes = CreateTinyPngBytes();
+            var fixtures = new (string Name, byte[] Bytes)[]
+            {
+                ("page.jpg", CreateTinyImageBytes(new JpegBitmapEncoder())),
+                ("page.png", CreateTinyPngBytes()),
+                ("page.bmp", CreateTinyImageBytes(new BmpBitmapEncoder())),
+                ("page.gif", CreateTinyImageBytes(new GifBitmapEncoder())),
+                ("page.tif", CreateTinyImageBytes(new TiffBitmapEncoder())),
+                // 拡張子と実データ形式が異なっても、内容シグネチャから正しく判定する。
+                ("mismatched.jpg", CreateTinyPngBytes())
+            };
+
             try
             {
                 using (var file = new FileStream(path, FileMode.CreateNew, FileAccess.ReadWrite))
                 using (var zip = new System.IO.Compression.ZipArchive(
                     file, System.IO.Compression.ZipArchiveMode.Create, leaveOpen: false))
                 {
-                    var entry = zip.CreateEntry("page.png");
-                    await using var stream = entry.Open();
-                    await stream.WriteAsync(pngBytes);
+                    foreach (var fixture in fixtures)
+                    {
+                        var entry = zip.CreateEntry(fixture.Name);
+                        await using var output = entry.Open();
+                        await output.WriteAsync(fixture.Bytes);
+                    }
                 }
 
                 using var collection = ArchiveImageCollection.Open(path);
-                using Stream imageStream = collection.OpenImageDecodeStream(collection.Images[0]);
-                BitmapSource image = ImageCacheService.DecodeStream(imageStream);
-                Equal(2, image.PixelWidth);
-                Equal(2, image.PixelHeight);
-                Equal(true, image.IsFrozen);
+                foreach (var fixture in fixtures)
+                {
+                    ArchiveImageEntry archiveEntry = collection.Images.Single(
+                        entry => entry.EntryPath == fixture.Name);
+                    using Stream imageStream = collection.OpenImageDecodeStream(archiveEntry);
+                    using var nonSeekableStream = new NonSeekableReadStream(imageStream);
+                    BitmapSource image = ImageCacheService.DecodeStream(nonSeekableStream);
+                    Equal(2, image.PixelWidth);
+                    Equal(2, image.PixelHeight);
+                    Equal(true, image.IsFrozen);
+                }
             }
             finally
             {
@@ -3567,6 +3586,44 @@ internal static class Program
         {
             _failed++;
             Console.WriteLine($"[失敗] {name}: {ex.Message}");
+        }
+    }
+
+    private sealed class NonSeekableReadStream : Stream
+    {
+        private readonly Stream _inner;
+
+        public NonSeekableReadStream(Stream inner) => _inner = inner;
+
+        public override bool CanRead => _inner.CanRead;
+        public override bool CanSeek => false;
+        public override bool CanWrite => false;
+        public override long Length => throw new NotSupportedException();
+        public override long Position
+        {
+            get => throw new NotSupportedException();
+            set => throw new NotSupportedException();
+        }
+
+        public override int Read(byte[] buffer, int offset, int count) =>
+            _inner.Read(buffer, offset, count);
+        public override int Read(Span<byte> buffer) => _inner.Read(buffer);
+        public override ValueTask<int> ReadAsync(
+            Memory<byte> buffer, CancellationToken cancellationToken = default) =>
+            _inner.ReadAsync(buffer, cancellationToken);
+        public override Task<int> ReadAsync(
+            byte[] buffer, int offset, int count, CancellationToken cancellationToken) =>
+            _inner.ReadAsync(buffer, offset, count, cancellationToken);
+        public override int ReadByte() => _inner.ReadByte();
+        public override void Flush() { }
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+
+        protected override void Dispose(bool disposing)
+        {
+            // 内側の書庫リースは呼び出し側が所有する。
+            base.Dispose(disposing);
         }
     }
 
