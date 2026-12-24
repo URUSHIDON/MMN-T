@@ -2546,6 +2546,9 @@ internal static class Program
         await RunAsync("書庫破棄開始後は新規ヘッダー読み取りを拒否し既存リースの解放を待つ", async () =>
         {
             string path = Path.Combine(Path.GetTempPath(), $"mangameeya-archive-dispose-gate-{Guid.NewGuid():N}.zip");
+            ArchiveImageCollection? collection = null;
+            Stream? activeLease = null;
+            Task? disposal = null;
             try
             {
                 using (var file = new FileStream(path, FileMode.CreateNew, FileAccess.ReadWrite))
@@ -2557,9 +2560,9 @@ internal static class Program
                     await stream.WriteAsync(new byte[] { 1, 2, 3 });
                 }
 
-                var collection = ArchiveImageCollection.Open(path);
-                Stream activeLease = collection.OpenImageStream(collection.Images[0]);
-                Task disposal = Task.Run(collection.Dispose);
+                collection = ArchiveImageCollection.Open(path);
+                activeLease = collection.OpenImageStream(collection.Images[0]);
+                disposal = Task.Run(collection.Dispose);
 
                 bool newReadRejected = false;
                 DateTime deadline = DateTime.UtcNow.AddSeconds(5);
@@ -2585,6 +2588,7 @@ internal static class Program
                 Equal(true, newReadRejected);
                 Equal(false, disposal.IsCompleted);
                 activeLease.Dispose();
+                activeLease = null;
                 await disposal.WaitAsync(TimeSpan.FromSeconds(5));
 
                 bool rejectedAfterDispose = false;
@@ -2597,6 +2601,11 @@ internal static class Program
             }
             finally
             {
+                activeLease?.Dispose();
+                if (disposal is not null)
+                    await disposal.WaitAsync(TimeSpan.FromSeconds(5));
+                else
+                    collection?.Dispose();
                 if (File.Exists(path)) File.Delete(path);
             }
         });
