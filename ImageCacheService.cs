@@ -374,7 +374,11 @@ public sealed class ImageCacheService : IDisposable
         cancellationToken.ThrowIfCancellationRequested();
 
         if (stream.CanSeek)
-            return DecodeBitmap(stream);
+        {
+            BitmapSource directBitmap = DecodeBitmap(stream);
+            cancellationToken.ThrowIfCancellationRequested();
+            return directBitmap;
+        }
 
         // WPFのWICデコーダーはseek可能な入力を必要とする。
         // 非seekable書庫ストリームを直接渡すと遅延デコーダー経路に入り、
