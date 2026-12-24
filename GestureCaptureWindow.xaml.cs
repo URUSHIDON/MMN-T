@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Linq;
 using System.Windows;
 using System.Windows.Input;
 using System.Windows.Media;
@@ -11,8 +10,7 @@ namespace MangaMeeyaNext
     public partial class GestureCaptureWindow : Window
     {
         private readonly double _minimumDistance;
-        private readonly double _strictness;
-        private readonly bool _allowDiagonal;
+        private readonly GestureSettings _recognitionSettings;
         private readonly MouseButton _triggerButton;
         private readonly List<Point> _points = new();
         private bool _capturing;
@@ -22,8 +20,12 @@ namespace MangaMeeyaNext
         {
             InitializeComponent();
             _minimumDistance = minimumDistance;
-            _strictness = strictness;
-            _allowDiagonal = allowDiagonal;
+            _recognitionSettings = new GestureSettings
+            {
+                MinimumDistance = minimumDistance,
+                Strictness = strictness,
+                AllowDiagonal = allowDiagonal
+            };
             _triggerButton = triggerButton == "Middle" ? MouseButton.Middle : MouseButton.Right;
         }
 
@@ -93,77 +95,8 @@ namespace MangaMeeyaNext
             DialogResult = true;
         }
 
-        private string Recognize(IReadOnlyList<Point> points)
-        {
-            if (points.Count < 2) return string.Empty;
-            double epsilon = 18.0 - (_strictness / 100.0 * 16.0);
-            List<Point> simplified = Simplify(points, epsilon);
-            var directions = new List<string>();
-            for (int i = 1; i < simplified.Count; i++)
-            {
-                Vector delta = simplified[i] - simplified[i - 1];
-                if (delta.Length < _minimumDistance * 0.25) continue;
-                string direction = DirectionFromVector(delta, _allowDiagonal);
-                if (directions.Count == 0 || directions[^1] != direction)
-                    directions.Add(direction);
-            }
-            return string.Join(">", directions);
-        }
+        private string Recognize(IReadOnlyList<Point> points) =>
+            GesturePathRecognizer.Recognize(points, _recognitionSettings);
 
-        private static double GetPathLength(IReadOnlyList<Point> points)
-        {
-            double length = 0;
-            for (int i = 1; i < points.Count; i++)
-                length += (points[i] - points[i - 1]).Length;
-            return length;
-        }
-
-        private static List<Point> Simplify(IReadOnlyList<Point> points, double epsilon)
-        {
-            if (points.Count <= 2) return points.ToList();
-            var keep = new bool[points.Count];
-            keep[0] = keep[^1] = true;
-            SimplifySegment(points, 0, points.Count - 1, epsilon, keep);
-            return points.Where((point, index) => keep[index]).ToList();
-        }
-
-        private static void SimplifySegment(IReadOnlyList<Point> points, int first, int last, double epsilon, bool[] keep)
-        {
-            if (last <= first + 1) return;
-            Vector line = points[last] - points[first];
-            double lengthSquared = line.LengthSquared;
-            double maxDistance = -1;
-            int selected = -1;
-            for (int i = first + 1; i < last; i++)
-            {
-                double distance;
-                if (lengthSquared <= double.Epsilon)
-                    distance = (points[i] - points[first]).Length;
-                else
-                {
-                    Vector offset = points[i] - points[first];
-                    double t = Math.Clamp((offset.X * line.X + offset.Y * line.Y) / lengthSquared, 0, 1);
-                    distance = (points[i] - (points[first] + t * line)).Length;
-                }
-                if (distance > maxDistance) { maxDistance = distance; selected = i; }
-            }
-            if (maxDistance > epsilon && selected > first)
-            {
-                keep[selected] = true;
-                SimplifySegment(points, first, selected, epsilon, keep);
-                SimplifySegment(points, selected, last, epsilon, keep);
-            }
-        }
-
-        private static string DirectionFromVector(Vector delta, bool allowDiagonal)
-        {
-            double degrees = Math.Atan2(delta.Y, delta.X) * 180.0 / Math.PI;
-            int sector = (int)Math.Round(degrees / (allowDiagonal ? 45.0 : 90.0)) * (allowDiagonal ? 1 : 2);
-            return (((sector % 8) + 8) % 8) switch
-            {
-                0 => "R", 1 => "DR", 2 => "D", 3 => "DL",
-                4 => "L", 5 => "UL", 6 => "U", _ => "UR"
-            };
-        }
     }
 }

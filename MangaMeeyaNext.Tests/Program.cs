@@ -74,6 +74,20 @@ internal static class Program
             Equal("R", GesturePathRecognizer.Recognize(points, settings));
         });
 
+        Run("ジェスチャー登録と実行で共通の認識設定は境界付近の方向列を保持する", () =>
+        {
+            var settings = new GestureSettings
+            {
+                MinimumDistance = 35,
+                Strictness = 65,
+                AllowDiagonal = true
+            };
+            // 旧登録処理の固定epsilonでは単一のDRへ単純化されるが、
+            // 実行時と同じ設定ではR>DRの折れ曲がりを保持する。
+            Point[] points = { new(0, 0), new(20, 3), new(40, 17) };
+            Equal("R>DR", GesturePathRecognizer.Recognize(points, settings));
+        });
+
         Run("斜め認識OFFでも既存の斜めジェスチャー割り当てを保持する", () =>
         {
             var settings = new GestureSettings
