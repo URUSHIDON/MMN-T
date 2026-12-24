@@ -2095,30 +2095,14 @@ namespace MangaMeeyaNext
 
         private bool IsErrorInteractionSource(object? originalSource)
         {
-            if (originalSource is not DependencyObject source) return false;
-            return IsDescendantOf(LeftPageErrorPanel, source) ||
-                   IsDescendantOf(RightPageErrorPanel, source) ||
+            return ErrorInteractionInputGuard.IsWithinErrorUi(
+                       originalSource as DependencyObject,
+                       LeftPageErrorPanel,
+                       RightPageErrorPanel) ||
                    (ImageErrorDetailsToggle.Visibility == Visibility.Visible &&
-                    IsDescendantOf(ImagePlaceholderPanel, source));
-        }
-
-        private static bool IsDescendantOf(DependencyObject ancestor, DependencyObject element)
-        {
-            for (DependencyObject? current = element; current != null; current = GetParent(current))
-                if (ReferenceEquals(current, ancestor)) return true;
-            return false;
-        }
-
-        private static DependencyObject? GetParent(DependencyObject element)
-        {
-            try
-            {
-                DependencyObject? parent = VisualTreeHelper.GetParent(element);
-                if (parent != null) return parent;
-            }
-            catch (ArgumentException) { }
-            catch (InvalidOperationException) { }
-            return LogicalTreeHelper.GetParent(element);
+                    ErrorInteractionInputGuard.IsWithinErrorUi(
+                        originalSource as DependencyObject,
+                        ImagePlaceholderPanel));
         }
 
         private void ErrorDetailsToggle_Click(object sender, RoutedEventArgs e)
