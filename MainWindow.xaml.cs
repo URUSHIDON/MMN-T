@@ -1956,17 +1956,8 @@ namespace MangaMeeyaNext
                 {
                     Tag = setting.CommandId,
                     ToolTip = definition.DisplayName,
-                    IsEnabled = isViewCommand || isZoomCommand || (isImageCommand && _imageFiles.Count > 0 &&
-                        (setting.CommandId switch
-                        {
-                            "PreviousPage" => _currentIndex > 0,
-                            "NextPage" => _currentIndex < _imageFiles.Count - 1,
-                            "FirstPage" => _currentIndex > 0,
-                            "LastPage" => _currentIndex < _imageFiles.Count - 1,
-                            "GoToPage" => _imageFiles.Count > 0,
-                            "ShowThumbnails" => _imageFiles.Count > 0,
-                            _ => false
-                        })),
+                    IsEnabled = ToolbarCommandAvailability.IsEnabled(
+                        setting.CommandId, _currentIndex, _imageFiles.Count),
                     Padding = new Thickness(6, 2, 6, 2),
                     Margin = new Thickness(1, 0, 1, 0),
                     MinWidth = 28

@@ -1461,6 +1461,32 @@ internal static class Program
             Equal(ToolbarDisplayMode.IconOnly, settings.DisplayMode);
         });
 
+        Run("ファイル・フォルダーを開くツールバーボタンは画像未読込でも有効", () =>
+        {
+            Equal(true, ToolbarCommandAvailability.IsEnabled("OpenFile", -1, 0));
+            Equal(true, ToolbarCommandAvailability.IsEnabled("OpenFolder", -1, 0));
+        });
+
+        Run("ツールバーのページ操作は画像数と現在位置に応じて有効状態を切り替える", () =>
+        {
+            Equal(false, ToolbarCommandAvailability.IsEnabled("PreviousPage", 0, 3));
+            Equal(true, ToolbarCommandAvailability.IsEnabled("NextPage", 0, 3));
+            Equal(true, ToolbarCommandAvailability.IsEnabled("PreviousPage", 2, 3));
+            Equal(false, ToolbarCommandAvailability.IsEnabled("NextPage", 2, 3));
+            Equal(false, ToolbarCommandAvailability.IsEnabled("FirstPage", 0, 3));
+            Equal(true, ToolbarCommandAvailability.IsEnabled("LastPage", 0, 3));
+            Equal(false, ToolbarCommandAvailability.IsEnabled("GoToPage", -1, 0));
+            Equal(false, ToolbarCommandAvailability.IsEnabled("ShowThumbnails", -1, 0));
+        });
+
+        Run("ツールバーのズーム・表示切替は画像未読込でも有効", () =>
+        {
+            Equal(true, ToolbarCommandAvailability.IsEnabled("ZoomIn", -1, 0));
+            Equal(true, ToolbarCommandAvailability.IsEnabled("FitWindow", -1, 0));
+            Equal(true, ToolbarCommandAvailability.IsEnabled("ToggleSpreadMode", -1, 0));
+            Equal(false, ToolbarCommandAvailability.IsEnabled("UnknownCommand", -1, 0));
+        });
+
         Run("ツールバーは実装済み20コマンドを候補として保持できる", () =>
         {
             var settings = new ToolbarSettings();
