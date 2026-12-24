@@ -2543,6 +2543,73 @@ internal static class Program
         });
 
 
+        await RunAsync("書庫破棄開始後は新規ヘッダー読み取りを拒否し既存リースの解放を待つ", async () =>
+        {
+            string path = Path.Combine(Path.GetTempPath(), $"mangameeya-archive-dispose-gate-{Guid.NewGuid():N}.zip");
+            ArchiveImageCollection? collection = null;
+            Stream? activeLease = null;
+            Task? disposal = null;
+            try
+            {
+                using (var file = new FileStream(path, FileMode.CreateNew, FileAccess.ReadWrite))
+                using (var zip = new System.IO.Compression.ZipArchive(
+                    file, System.IO.Compression.ZipArchiveMode.Create, leaveOpen: false))
+                {
+                    var entry = zip.CreateEntry("page.png");
+                    await using var stream = entry.Open();
+                    await stream.WriteAsync(new byte[] { 1, 2, 3 });
+                }
+
+                collection = ArchiveImageCollection.Open(path);
+                activeLease = collection.OpenImageStream(collection.Images[0]);
+                disposal = Task.Run(collection.Dispose);
+
+                bool newReadRejected = false;
+                DateTime deadline = DateTime.UtcNow.AddSeconds(5);
+                while (DateTime.UtcNow < deadline && !newReadRejected)
+                {
+                    using var cancellation = new CancellationTokenSource(TimeSpan.FromMilliseconds(20));
+                    try
+                    {
+                        using Stream unexpected = collection.OpenImageStream(
+                            collection.Images[0], cancellation.Token);
+                    }
+                    catch (ObjectDisposedException)
+                    {
+                        newReadRejected = true;
+                    }
+                    catch (OperationCanceledException)
+                    {
+                        // Disposeが破棄状態を公開する前は、既存リースのゲート待ちでタイムアウトする。
+                    }
+                    if (!newReadRejected) await Task.Delay(10);
+                }
+
+                Equal(true, newReadRejected);
+                Equal(false, disposal.IsCompleted);
+                activeLease.Dispose();
+                activeLease = null;
+                await disposal.WaitAsync(TimeSpan.FromSeconds(5));
+
+                bool rejectedAfterDispose = false;
+                try
+                {
+                    using Stream ignored = collection.OpenImageStream(collection.Images[0]);
+                }
+                catch (ObjectDisposedException) { rejectedAfterDispose = true; }
+                Equal(true, rejectedAfterDispose);
+            }
+            finally
+            {
+                activeLease?.Dispose();
+                if (disposal is not null)
+                    await disposal.WaitAsync(TimeSpan.FromSeconds(5));
+                else
+                    collection?.Dispose();
+                if (File.Exists(path)) File.Delete(path);
+            }
+        });
+
         await RunAsync("書庫ヘッダー読み取りのゲート待機をキャンセルできる", async () =>
         {
             string path = Path.Combine(Path.GetTempPath(), $"mangameeya-header-gate-cancel-{Guid.NewGuid():N}.zip");
