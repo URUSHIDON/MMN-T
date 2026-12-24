@@ -1290,6 +1290,24 @@ internal static class Program
             Equal("NextPage", conflicts[1].ConflictingCommandId);
         });
 
+        Run("JSON由来の重複キー割り当ては正規化後も保持して競合を検出", () =>
+        {
+            var settings = new KeyConfigSettings
+            {
+                KeyboardBindings = new List<KeyBindingSetting>
+                {
+                    new() { CommandId = "NextPage", Gestures = "Ctrl+Shift+K" },
+                    new() { CommandId = "PreviousPage", Gestures = "Control+Shift+K" }
+                }
+            };
+
+            settings.Normalize();
+
+            Equal(1, KeyConfigSettings.FindConflicts(settings.KeyboardBindings).Count);
+            Equal("Ctrl+Shift+K", settings.KeyboardBindings.Single(x => x.CommandId == "NextPage").Gestures);
+            Equal("Control+Shift+K", settings.KeyboardBindings.Single(x => x.CommandId == "PreviousPage").Gestures);
+        });
+
         Run("キー設定の既定割り当ては共通コマンドカタログから生成", () =>
         {
             var defaults = KeyConfigSettings.CreateDefaultBindings();
@@ -1352,6 +1370,29 @@ internal static class Program
             Equal(CommandCatalog.PointerCommands.Count, settings.Bindings.Count);
             Equal("R>D",
                 settings.Bindings.Single(binding => binding.CommandId == commandId).Gesture);
+        });
+
+        Run("JSON由来の重複ジェスチャーは正規化後も保持して競合を検出", () =>
+        {
+            var settings = new GestureSettings
+            {
+                Bindings = new List<GestureBindingSetting>
+                {
+                    new() { CommandId = "NextPage", Gesture = "R>D" },
+                    new() { CommandId = "PreviousPage", Gesture = "r > d" },
+                    new() { CommandId = "ZoomIn", Gesture = "" }
+                }
+            };
+
+            settings.Normalize();
+            var conflicts = GestureSettings.FindConflicts(settings.Bindings);
+
+            Equal(1, conflicts.Count);
+            Equal("R>D", conflicts[0].Gesture);
+            Equal("NextPage", conflicts[0].FirstCommandId);
+            Equal("PreviousPage", conflicts[0].ConflictingCommandId);
+            Equal("R>D", settings.Bindings.Single(x => x.CommandId == "NextPage").Gesture);
+            Equal("r > d", settings.Bindings.Single(x => x.CommandId == "PreviousPage").Gesture);
         });
 
         Run("サイドボタンX1/X2は既定で無効、割り当てとJSON往復に対応", () =>

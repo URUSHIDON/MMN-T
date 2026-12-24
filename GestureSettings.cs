@@ -12,6 +12,11 @@ namespace MangaMeeyaNext
         public string Gesture { get; set; } = string.Empty;
     }
 
+    public sealed record GestureBindingConflict(
+        string Gesture,
+        string FirstCommandId,
+        string ConflictingCommandId);
+
     public sealed class GestureSettings
     {
         public bool Enabled { get; set; } = false;
@@ -64,6 +69,41 @@ namespace MangaMeeyaNext
             if (string.IsNullOrWhiteSpace(value)) return true;
             string[] tokens = value.Split('>', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
             return tokens.Length > 0 && tokens.All(token => AllowedDirections.Contains(token, StringComparer.OrdinalIgnoreCase));
+        }
+
+        public static IReadOnlyList<GestureBindingConflict> FindConflicts(
+            IEnumerable<GestureBindingSetting>? bindings)
+        {
+            if (bindings == null) return Array.Empty<GestureBindingConflict>();
+
+            var assigned = new Dictionary<string, (string CommandId, string Gesture)>(StringComparer.OrdinalIgnoreCase);
+            var conflicts = new List<GestureBindingConflict>();
+            foreach (GestureBindingSetting? binding in bindings)
+            {
+                if (binding == null || string.IsNullOrWhiteSpace(binding.CommandId) ||
+                    string.IsNullOrWhiteSpace(binding.Gesture))
+                    continue;
+
+                string[] directions = binding.Gesture.Split(
+                    '>', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
+                if (directions.Length == 0 ||
+                    !directions.All(direction => AllowedDirections.Contains(direction, StringComparer.OrdinalIgnoreCase)))
+                    continue;
+
+                string normalized = string.Join(">", directions.Select(direction => direction.ToUpperInvariant()));
+                if (assigned.TryGetValue(normalized, out var existing))
+                {
+                    if (!string.Equals(existing.CommandId, binding.CommandId, StringComparison.Ordinal))
+                        conflicts.Add(new GestureBindingConflict(
+                            existing.Gesture, existing.CommandId, binding.CommandId));
+                }
+                else
+                {
+                    assigned.Add(normalized, (binding.CommandId, normalized));
+                }
+            }
+
+            return conflicts;
         }
 
         public void Normalize()

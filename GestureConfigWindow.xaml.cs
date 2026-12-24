@@ -76,6 +76,26 @@ namespace MangaMeeyaNext
                 BindingsPanel.Children.Add(row);
                 _fields[command.CommandId] = field;
             }
+
+            Loaded += (_, _) => ShowExistingConflicts();
+        }
+
+        private void ShowExistingConflicts()
+        {
+            var conflicts = GestureSettings.FindConflicts(_settings.Bindings);
+            if (conflicts.Count == 0) return;
+
+            string details = string.Join(Environment.NewLine, conflicts.Select(conflict =>
+                $"・{GestureSettings.FormatGesture(conflict.Gesture)}: " +
+                $"{CommandCatalog.Find(conflict.FirstCommandId)?.DisplayName ?? conflict.FirstCommandId} / " +
+                $"{CommandCatalog.Find(conflict.ConflictingCommandId)?.DisplayName ?? conflict.ConflictingCommandId}"));
+            MessageBox.Show(
+                this,
+                "gestures.json に重複したジェスチャー割り当てがあります。設定値は自動変更していません。\n" +
+                "重複を解消してから保存してください。\n\n" + details,
+                "既存のジェスチャー割り当ての重複",
+                MessageBoxButton.OK,
+                MessageBoxImage.Warning);
         }
 
         private void RegisterGesture(string commandId, TextBox field)
