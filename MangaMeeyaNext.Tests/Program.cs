@@ -17,6 +17,33 @@ internal static class Program
     [STAThread]
     private static async Task Main()
     {
+        Run("エラー表示内のマウス入力を閲覧領域の割り当てから除外する", () =>
+        {
+            Exception? failure = null;
+            var thread = new Thread(() =>
+            {
+                try
+                {
+                    var errorPanel = new System.Windows.Controls.StackPanel();
+                    var errorButton = new System.Windows.Controls.Button();
+                    var outsideButton = new System.Windows.Controls.Button();
+                    errorPanel.Children.Add(errorButton);
+                    Equal(true, ErrorInteractionInputGuard.IsWithinErrorUi(errorButton, errorPanel));
+                    Equal(false, ErrorInteractionInputGuard.IsWithinErrorUi(outsideButton, errorPanel));
+                    Equal(false, ErrorInteractionInputGuard.IsWithinErrorUi(null, errorPanel));
+                }
+                catch (Exception ex)
+                {
+                    failure = ex;
+                }
+            });
+            thread.SetApartmentState(ApartmentState.STA);
+            thread.Start();
+            thread.Join();
+            if (failure is not null)
+                throw new InvalidOperationException("STAスレッドでの入力ガードテストに失敗しました。", failure);
+        });
+
         Run("画像未読込でもポインター入力からファイル/フォルダーを開ける", () =>
         {
             Equal(true, PointerCommandAvailability.CanDispatch("OpenFile", 0));
