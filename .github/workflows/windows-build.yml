@@ -127,6 +127,17 @@ jobs:
             if ($LASTEXITCODE -ne 0) { throw "Susieテスト用$arch DLLのビルドに失敗しました" }
           }
 
+      - name: ANSI専用Susieテストプラグインをビルド
+        shell: pwsh
+        run: |
+          foreach ($arch in @("x86", "x64")) {
+            $output = "artifacts\\susie-ansi-test-if-$arch.dll"
+            $devCmd = Join-Path ((& (Join-Path ${env:ProgramFiles(x86)} "Microsoft Visual Studio/Installer/vswhere.exe") -latest -products * -property installationPath)) "Common7/Tools/VsDevCmd.bat"
+            $command = "`"$devCmd`" -arch=$arch -host_arch=x64 && cl /nologo /LD /O2 /Fe:$output SusieBridge.Tests\\NativeAnsiTestPlugin.cpp"
+            cmd.exe /d /s /c $command
+            if ($LASTEXITCODE -ne 0) { throw "ANSI専用Susieテスト用$arch DLLのビルドに失敗しました" }
+          }
+
       - name: SusieBridgeProcessManager結合テスト
         shell: pwsh
         run: |
@@ -259,3 +270,60 @@ jobs:
               if (-not $server.WaitForExit(1000)) { Stop-Process -Id $server.Id -Force -ErrorAction SilentlyContinue }
             }
           }
+      
+      - name: ANSI専用Susie IF APIフォールバック実ロードテスト
+        shell: pwsh
+        run: |
+          $testFile = Join-Path $env:RUNNER_TEMP "susie-ansi-picture.tst"
+          Set-Content -Path $testFile -Value "test" -NoNewline
+          foreach ($arch in @("x86", "x64")) {
+            $bridge = (Resolve-Path "bin/Release/net10.0-windows/SusieBridge/$arch/SusieBridge.exe").Path
+            $plugin = (Resolve-Path "artifacts/susie-ansi-test-if-$arch.dll").Path
+            $pipe = "MangaMeeyaNext-$([guid]::NewGuid().ToString('N'))"
+            $server = Start-Process -FilePath $bridge -ArgumentList @("--worker-server", $pipe) -PassThru -NoNewWindow
+            try {
+              & $bridge --pipe-plugin-info-client $pipe $plugin
+              if ($LASTEXITCODE -ne 0) { throw "$arch ANSI GetPluginInfo の呼び出しに失敗しました" }
+            }
+            finally {
+              if (-not $server.WaitForExit(1000)) { Stop-Process -Id $server.Id -Force -ErrorAction SilentlyContinue }
+            }
+
+            $pipe = "MangaMeeyaNext-$([guid]::NewGuid().ToString('N'))"
+            $server = Start-Process -FilePath $bridge -ArgumentList @("--worker-server", $pipe) -PassThru -NoNewWindow
+            try {
+              $result = & $bridge --pipe-is-supported-client $pipe $plugin $testFile
+              if ($LASTEXITCODE -ne 0 -or ($result -join "") -ne "Supported=True") {
+                throw "$arch ANSI IsSupported の結果が不正です: $result"
+              }
+            }
+            finally {
+              if (-not $server.WaitForExit(1000)) { Stop-Process -Id $server.Id -Force -ErrorAction SilentlyContinue }
+            }
+
+            $pipe = "MangaMeeyaNext-$([guid]::NewGuid().ToString('N'))"
+            $server = Start-Process -FilePath $bridge -ArgumentList @("--worker-server", $pipe) -PassThru -NoNewWindow
+            try {
+              $result = & $bridge --pipe-get-picture-info-client $pipe $plugin $testFile
+              if ($LASTEXITCODE -ne 0 -or ($result -join "") -ne "Left=1;Top=2;Width=640;Height=480;XDensity=96;YDensity=96;ColorDepth=24") {
+                throw "$arch ANSI GetPictureInfo の結果が不正です: $result"
+              }
+            }
+            finally {
+              if (-not $server.WaitForExit(1000)) { Stop-Process -Id $server.Id -Force -ErrorAction SilentlyContinue }
+            }
+
+            $pipe = "MangaMeeyaNext-$([guid]::NewGuid().ToString('N'))"
+            $server = Start-Process -FilePath $bridge -ArgumentList @("--worker-server", $pipe) -PassThru -NoNewWindow
+            try {
+              $result = & $bridge --pipe-get-picture-client $pipe $plugin $testFile
+              $joined = $result -join ""
+              if ($LASTEXITCODE -ne 0 -or -not $joined.Contains("BitsHex=01020304050600000708090A0B0C0000")) {
+                throw "$arch ANSI GetPicture のDIB結果が不正です: $result"
+              }
+            }
+            finally {
+              if (-not $server.WaitForExit(1000)) { Stop-Process -Id $server.Id -Force -ErrorAction SilentlyContinue }
+            }
+          }
+
