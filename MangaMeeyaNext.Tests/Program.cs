@@ -1393,8 +1393,9 @@ internal static class Program
 
             Equal(1, conflicts.Count);
             Equal("R>D", conflicts[0].Gesture);
-            Equal("NextPage", conflicts[0].FirstCommandId);
-            Equal("PreviousPage", conflicts[0].ConflictingCommandId);
+            // Normalize後はコマンドカタログ順になるため、実行時に先に評価される割り当てを確認する。
+            Equal("PreviousPage", conflicts[0].FirstCommandId);
+            Equal("NextPage", conflicts[0].ConflictingCommandId);
             Equal("R>D", settings.Bindings.Single(x => x.CommandId == "NextPage").Gesture);
             Equal("r > d", settings.Bindings.Single(x => x.CommandId == "PreviousPage").Gesture);
         });
