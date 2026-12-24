@@ -1399,6 +1399,19 @@ internal static class Program
             Equal("r > d", settings.Bindings.Single(x => x.CommandId == "PreviousPage").Gesture);
         });
 
+        Run("ジェスチャー競合検出は同一コマンド内の重複や不正値を競合にしない", () =>
+        {
+            var bindings = new GestureBindingSetting[]
+            {
+                new() { CommandId = "NextPage", Gesture = "R>D" },
+                new() { CommandId = "NextPage", Gesture = "r > d" },
+                new() { CommandId = "PreviousPage", Gesture = "not-a-direction" },
+                null!
+            };
+
+            Equal(0, GestureSettings.FindConflicts(bindings).Count);
+        });
+
         Run("サイドボタンX1/X2は既定で無効、割り当てとJSON往復に対応", () =>
         {
             var defaults = new KeyConfigSettings();
