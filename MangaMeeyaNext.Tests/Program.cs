@@ -1292,7 +1292,7 @@ internal static class Program
 
         Run("JSON由来の重複キー割り当ては正規化後も保持して競合を検出", () =>
         {
-            var settings = new KeyConfigSettings
+            var source = new KeyConfigSettings
             {
                 KeyboardBindings = new List<KeyBindingSetting>
                 {
@@ -1300,6 +1300,8 @@ internal static class Program
                     new() { CommandId = "PreviousPage", Gestures = "Control+Shift+K" }
                 }
             };
+            var settings = System.Text.Json.JsonSerializer.Deserialize<KeyConfigSettings>(
+                System.Text.Json.JsonSerializer.Serialize(source))!;
 
             settings.Normalize();
 
@@ -1374,7 +1376,7 @@ internal static class Program
 
         Run("JSON由来の重複ジェスチャーは正規化後も保持して競合を検出", () =>
         {
-            var settings = new GestureSettings
+            var source = new GestureSettings
             {
                 Bindings = new List<GestureBindingSetting>
                 {
@@ -1383,6 +1385,8 @@ internal static class Program
                     new() { CommandId = "ZoomIn", Gesture = "" }
                 }
             };
+            var settings = System.Text.Json.JsonSerializer.Deserialize<GestureSettings>(
+                System.Text.Json.JsonSerializer.Serialize(source))!;
 
             settings.Normalize();
             var conflicts = GestureSettings.FindConflicts(settings.Bindings);
