@@ -2580,11 +2580,13 @@ internal static class Program
             var fixtures = new (string Name, byte[] Bytes)[]
             {
                 ("page.jpg", CreateTinyImageBytes(new JpegBitmapEncoder())),
+                ("page.jpeg", CreateTinyImageBytes(new JpegBitmapEncoder())),
                 ("page.png", CreateTinyPngBytes()),
                 ("page.bmp", CreateTinyImageBytes(new BmpBitmapEncoder())),
                 ("page.gif", CreateTinyImageBytes(new GifBitmapEncoder())),
                 ("page.tif", CreateTinyImageBytes(new TiffBitmapEncoder())),
-                // 拡張子と実データ形式が異なっても、内容シグネチャから正しく判定する。
+                ("page.tiff", CreateTinyImageBytes(new TiffBitmapEncoder())),
+                // 拡張子と実データ形式が異なっても、内容から形式を判定する。
                 ("mismatched.jpg", CreateTinyPngBytes())
             };
 
