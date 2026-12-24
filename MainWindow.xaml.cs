@@ -47,6 +47,7 @@ namespace MangaMeeyaNext
         private MouseButton _gestureButton;
         private Point _gestureStartPoint;
         private readonly List<Point> _gesturePoints = new();
+        private readonly PointCollection _gestureTrailPoints = new();
         private int _lastGesturePreviewPointCount;
         private ZoomMode _zoomMode = ZoomMode.FitWindow;
         private double _customZoom = 1.0;
@@ -80,6 +81,7 @@ namespace MangaMeeyaNext
         public MainWindow()
         {
             InitializeComponent();
+            GestureTrail.Points = _gestureTrailPoints;
             // 保存済み設定を読み込む
             _settings = AppSettings.Load();
             _keyConfig = KeyConfigSettings.Load();
@@ -1569,7 +1571,10 @@ namespace MangaMeeyaNext
                 _lastGesturePreviewPointCount = 0;
                 _gestureStartPoint = e.GetPosition(ImageViewport);
                 _gesturePoints.Clear();
+                _gestureTrailPoints.Clear();
                 _gesturePoints.Add(_gestureStartPoint);
+                if (_gestureSettings.ShowTrail)
+                    _gestureTrailPoints.Add(_gestureStartPoint);
                 ImageViewport.CaptureMouse();
                 UpdateGestureOverlay();
                 e.Handled = true;
@@ -1597,7 +1602,11 @@ namespace MangaMeeyaNext
             if (!_gestureInProgress) return;
             Point point = e.GetPosition(ImageViewport);
             if (_gesturePoints.Count == 0 || (point - _gesturePoints[^1]).Length >= 2.5)
+            {
                 _gesturePoints.Add(point);
+                if (_gestureSettings.ShowTrail)
+                    _gestureTrailPoints.Add(point);
+            }
 
             if (GetGesturePathLength(_gesturePoints) >= _gestureSettings.MinimumDistance)
                 _gestureMoved = true;
@@ -1612,7 +1621,11 @@ namespace MangaMeeyaNext
 
             Point point = e.GetPosition(ImageViewport);
             if (_gesturePoints.Count == 0 || (point - _gesturePoints[^1]).Length >= 1)
+            {
                 _gesturePoints.Add(point);
+                if (_gestureSettings.ShowTrail)
+                    _gestureTrailPoints.Add(point);
+            }
 
             bool recognized = _gestureMoved &&
                 GetGesturePathLength(_gesturePoints) >= _gestureSettings.MinimumDistance;
@@ -1624,7 +1637,7 @@ namespace MangaMeeyaNext
             _lastGesturePreviewPointCount = 0;
             if (ImageViewport.IsMouseCaptured) ImageViewport.ReleaseMouseCapture();
             GestureOverlay.Visibility = Visibility.Collapsed;
-            GestureTrail.Points.Clear();
+            _gestureTrailPoints.Clear();
 
             if (!string.IsNullOrEmpty(gesture))
             {
@@ -1659,7 +1672,7 @@ namespace MangaMeeyaNext
             _gesturePoints.Clear();
             _lastGesturePreviewPointCount = 0;
             GestureOverlay.Visibility = Visibility.Collapsed;
-            GestureTrail.Points.Clear();
+            _gestureTrailPoints.Clear();
             GestureDirectionText.Text = string.Empty;
             GestureDirectionPanel.Visibility = Visibility.Collapsed;
 
@@ -1694,15 +1707,15 @@ namespace MangaMeeyaNext
         {
             if (!_gestureInProgress) return;
             GestureOverlay.Visibility = Visibility.Visible;
-            GestureTrail.Points = _gestureSettings.ShowTrail
-                ? new PointCollection(_gesturePoints)
-                : new PointCollection();
+            GestureTrail.Visibility = _gestureSettings.ShowTrail
+                ? Visibility.Visible
+                : Visibility.Collapsed;
 
             if (_gestureSettings.ShowRecognizedDirections)
             {
-                // 軌跡線は毎回更新し、方向列のプレビュー再計算は4点ごとにまとめる。
-                if (_lastGesturePreviewPointCount == 0 ||
-                    _gesturePoints.Count - _lastGesturePreviewPointCount >= 4)
+                // 軌跡線はPointCollectionへ差分追加し、方向列の再計算は4点ごとにまとめる。
+                if (GesturePreviewThrottle.ShouldRefresh(
+                    _lastGesturePreviewPointCount, _gesturePoints.Count))
                 {
                     string recognized = GesturePathRecognizer.Recognize(_gesturePoints, _gestureSettings);
                     GestureDirectionText.Text = string.IsNullOrEmpty(recognized)

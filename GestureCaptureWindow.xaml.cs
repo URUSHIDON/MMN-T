@@ -13,12 +13,15 @@ namespace MangaMeeyaNext
         private readonly GestureSettings _recognitionSettings;
         private readonly MouseButton _triggerButton;
         private readonly List<Point> _points = new();
+        private readonly PointCollection _captureTrailPoints = new();
+        private int _lastPreviewPointCount;
         private bool _capturing;
         public string? CapturedGesture { get; private set; }
 
         public GestureCaptureWindow(double minimumDistance, double strictness, bool allowDiagonal, string triggerButton)
         {
             InitializeComponent();
+            CaptureTrail.Points = _captureTrailPoints;
             _minimumDistance = minimumDistance;
             _recognitionSettings = new GestureSettings
             {
@@ -33,13 +36,16 @@ namespace MangaMeeyaNext
         {
             if (e.ChangedButton != _triggerButton) return;
             _points.Clear();
-            CaptureTrail.Points.Clear();
+            _captureTrailPoints.Clear();
+            _lastPreviewPointCount = 0;
             CapturedGesture = null;
             AcceptButton.IsEnabled = false;
             ResultText.Text = "認識結果：動きを記録中…";
             HintText.Visibility = Visibility.Collapsed;
             _capturing = true;
-            _points.Add(e.GetPosition(CaptureArea));
+            Point start = e.GetPosition(CaptureArea);
+            _points.Add(start);
+            _captureTrailPoints.Add(start);
             CaptureArea.CaptureMouse();
             e.Handled = true;
         }
@@ -49,12 +55,18 @@ namespace MangaMeeyaNext
             if (!_capturing) return;
             Point point = e.GetPosition(CaptureArea);
             if (_points.Count == 0 || (point - _points[^1]).Length >= 2.5)
+            {
                 _points.Add(point);
-            CaptureTrail.Points = new PointCollection(_points);
-            string current = Recognize(_points);
-            ResultText.Text = string.IsNullOrEmpty(current)
-                ? "認識結果：動きを記録中…"
-                : $"認識結果：{GestureSettings.FormatGesture(current)}";
+                _captureTrailPoints.Add(point);
+            }
+            if (GesturePreviewThrottle.ShouldRefresh(_lastPreviewPointCount, _points.Count))
+            {
+                string current = Recognize(_points);
+                ResultText.Text = string.IsNullOrEmpty(current)
+                    ? "認識結果：動きを記録中…"
+                    : $"認識結果：{GestureSettings.FormatGesture(current)}";
+                _lastPreviewPointCount = _points.Count;
+            }
             e.Handled = true;
         }
 
@@ -63,8 +75,12 @@ namespace MangaMeeyaNext
             if (!_capturing || e.ChangedButton != _triggerButton) return;
             Point point = e.GetPosition(CaptureArea);
             if (_points.Count == 0 || (point - _points[^1]).Length >= 1)
+            {
                 _points.Add(point);
+                _captureTrailPoints.Add(point);
+            }
             _capturing = false;
+            _lastPreviewPointCount = 0;
             if (CaptureArea.IsMouseCaptured) CaptureArea.ReleaseMouseCapture();
 
             string gesture = GetPathLength(_points) >= _minimumDistance
@@ -82,7 +98,8 @@ namespace MangaMeeyaNext
             _capturing = false;
             if (CaptureArea.IsMouseCaptured) CaptureArea.ReleaseMouseCapture();
             _points.Clear();
-            CaptureTrail.Points.Clear();
+            _captureTrailPoints.Clear();
+            _lastPreviewPointCount = 0;
             CapturedGesture = null;
             AcceptButton.IsEnabled = false;
             ResultText.Text = "認識結果：未登録";

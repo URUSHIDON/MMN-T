@@ -49,6 +49,16 @@ internal static class Program
             Equal(false, PointerCommandAvailability.CanDispatch("OpenFile", -1));
         });
 
+        Run("ジェスチャー方向プレビューは4点ごとに更新し最終認識を間引かない", () =>
+        {
+            Equal(true, GesturePreviewThrottle.ShouldRefresh(0, 1));
+            Equal(false, GesturePreviewThrottle.ShouldRefresh(1, 4));
+            Equal(true, GesturePreviewThrottle.ShouldRefresh(1, 5));
+            Equal(false, GesturePreviewThrottle.ShouldRefresh(5, 8));
+            Equal(true, GesturePreviewThrottle.ShouldRefresh(5, 9));
+            Equal(false, GesturePreviewThrottle.ShouldRefresh(9, 0));
+        });
+
         Run("ジェスチャー認識は短いL字の折れ曲がりを斜め1本へ潰さない", () =>
         {
             var settings = new GestureSettings
