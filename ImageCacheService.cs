@@ -384,10 +384,21 @@ public sealed class ImageCacheService : IDisposable
             throw new InvalidDataException("画像フレームがありません。");
 
         BitmapSource frame = decoder.Frames[0];
-        if (frame.CanFreeze) frame.Freeze();
-        if (!frame.IsFrozen)
-            throw new InvalidOperationException("画像をバックグラウンドスレッドから安全に利用できません。");
-        return frame;
+        if (frame.CanFreeze)
+        {
+            frame.Freeze();
+            return frame;
+        }
+
+        // ZIP/RARの非シーク可能エントリストリームでは、OnLoadでもデコーダーの
+        // FrameがFreeze不可になる形式/プロバイダーがある。CachedBitmapへ画素を
+        // 実体化してからFreezeし、圧縮画像全体のMemoryStreamへは戻らない。
+        var cachedFrame = new CachedBitmap(
+            frame, BitmapCreateOptions.PreservePixelFormat, BitmapCacheOption.OnLoad);
+        if (cachedFrame.CanFreeze) cachedFrame.Freeze();
+        if (!cachedFrame.IsFrozen)
+            throw new InvalidOperationException("デコード画像をバックグラウンドスレッドから安全に共有できません。");
+        return cachedFrame;
     }
 
     private static long EstimateDecodedBytes(BitmapSource bitmap)
