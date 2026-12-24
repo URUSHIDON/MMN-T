@@ -3052,8 +3052,9 @@ internal static class Program
             {
                 await manager.GetPicturePayloadAsync(plugin, nativeCrashFile);
             }
-            catch (IOException)
+            catch (Exception ex) when (ex is IOException or InvalidDataException)
             {
+                // Bridgeプロセス終了時はEOFをInvalidDataExceptionとして通知する場合もある。
                 nativeCrashIsolated = true;
             }
             Equal(true, nativeCrashIsolated);
