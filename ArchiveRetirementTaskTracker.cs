@@ -7,6 +7,18 @@ public sealed class ArchiveRetirementTaskTracker
     private readonly HashSet<Task> _pending = new();
     private bool _accepting = true;
 
+    public int PendingCount
+    {
+        get
+        {
+            lock (_sync)
+            {
+                RemoveCompletedTasks();
+                return _pending.Count;
+            }
+        }
+    }
+
     public void Track(Task task)
     {
         ArgumentNullException.ThrowIfNull(task);
