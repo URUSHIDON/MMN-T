@@ -1542,21 +1542,17 @@ namespace MangaMeeyaNext
 
         private void ImageViewport_MouseWheel(object sender, MouseWheelEventArgs e)
         {
-            if (_imageFiles.Count == 0) return;
-
             bool control = (Keyboard.Modifiers & ModifierKeys.Control) != 0;
             string command = control
                 ? (e.Delta > 0 ? _keyConfig.CtrlWheelUpAction : _keyConfig.CtrlWheelDownAction)
                 : (e.Delta > 0 ? _keyConfig.WheelUpAction : _keyConfig.WheelDownAction);
 
-            ExecuteCommand(command);
-            e.Handled = true;
+            if (ExecutePointerCommand(command))
+                e.Handled = true;
         }
 
         private void ImageViewport_PreviewMouseDown(object sender, MouseButtonEventArgs e)
         {
-            if (_imageFiles.Count == 0) return;
-
             if (e.ChangedButton == MouseButton.Left)
             {
                 ExecuteMouseButtonAction(_keyConfig.LeftButtonAction, e);
@@ -1636,14 +1632,14 @@ namespace MangaMeeyaNext
                     .FirstOrDefault(x => string.Equals(x.Gesture, gesture, StringComparison.OrdinalIgnoreCase))
                     ?.CommandId;
                 if (!string.IsNullOrWhiteSpace(command))
-                    ExecuteCommand(command);
+                    ExecutePointerCommand(command);
                 // 未割り当ての方向列は操作せず、安全に無視する。
             }
             else
             {
                 string clickCommand = _gestureButton == MouseButton.Middle
                     ? _keyConfig.MiddleButtonAction : _keyConfig.RightButtonAction;
-                ExecuteCommand(clickCommand);
+                ExecutePointerCommand(clickCommand);
             }
             e.Handled = true;
         }
@@ -1673,10 +1669,17 @@ namespace MangaMeeyaNext
 
         private void ExecuteMouseButtonAction(string? command, MouseButtonEventArgs e)
         {
-            if (_imageFiles.Count == 0 || string.IsNullOrWhiteSpace(command) || command == "None")
-                return;
+            if (ExecutePointerCommand(command))
+                e.Handled = true;
+        }
+
+        private bool ExecutePointerCommand(string? command)
+        {
+            if (!PointerCommandAvailability.CanDispatch(command, _imageFiles.Count))
+                return false;
+
             ExecuteCommand(command);
-            e.Handled = true;
+            return true;
         }
 
         private static double GetGesturePathLength(IReadOnlyList<Point> points)
