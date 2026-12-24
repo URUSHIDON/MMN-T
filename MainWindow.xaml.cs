@@ -555,6 +555,9 @@ namespace MangaMeeyaNext
                         await _imageCache.WaitForPendingLoadsAsync(previousArchiveKeys)
                             .ConfigureAwait(false);
                         await landscapeReads.ConfigureAwait(false);
+                        // 旧書庫の読み込みが全て終わってから、その書庫のデコード画像だけを解放する。
+                        // 新書庫・通常ファイルのキャッシュは維持し、旧書庫キーのピン留めも解除する。
+                        _imageCache.RemoveCachedKeys(previousArchiveKeys);
                     },
                     previous.Dispose).ConfigureAwait(false);
             });
