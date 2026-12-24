@@ -1720,6 +1720,8 @@ namespace MangaMeeyaNext
         {
             switch (command)
             {
+                case "OpenFile": OpenFileMenuItem_Click(this, new RoutedEventArgs()); break;
+                case "OpenFolder": OpenFolderMenuItem_Click(this, new RoutedEventArgs()); break;
                 case "PreviousPage": MovePage(-1); break;
                 case "NextPage": MovePage(1); break;
                 case "FirstPage": FirstPageMenuItem_Click(this, new RoutedEventArgs()); break;
