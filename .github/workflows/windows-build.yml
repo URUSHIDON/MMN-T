@@ -130,9 +130,12 @@ jobs:
       - name: ANSI専用Susieテストプラグインをビルド
         shell: pwsh
         run: |
+          $vswhere = Join-Path ${env:ProgramFiles(x86)} "Microsoft Visual Studio/Installer/vswhere.exe"
+          $vs = & $vswhere -latest -products * -property installationPath
+          if (-not $vs) { throw "Visual Studio Build Tools が見つかりません" }
+          $devCmd = Join-Path $vs "Common7/Tools/VsDevCmd.bat"
           foreach ($arch in @("x86", "x64")) {
             $output = "artifacts\\susie-ansi-test-if-$arch.dll"
-            $devCmd = Join-Path ((& (Join-Path ${env:ProgramFiles(x86)} "Microsoft Visual Studio/Installer/vswhere.exe") -latest -products * -property installationPath)) "Common7/Tools/VsDevCmd.bat"
             $command = "`"$devCmd`" -arch=$arch -host_arch=x64 && cl /nologo /LD /O2 /Fe:$output SusieBridge.Tests\\NativeAnsiTestPlugin.cpp"
             cmd.exe /d /s /c $command
             if ($LASTEXITCODE -ne 0) { throw "ANSI専用Susieテスト用$arch DLLのビルドに失敗しました" }
