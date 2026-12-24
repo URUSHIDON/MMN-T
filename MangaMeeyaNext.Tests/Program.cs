@@ -1461,11 +1461,11 @@ internal static class Program
             Equal(ToolbarDisplayMode.IconOnly, settings.DisplayMode);
         });
 
-        Run("ツールバーは実装済み18コマンドを候補として保持できる", () =>
+        Run("ツールバーは実装済み20コマンドを候補として保持できる", () =>
         {
             var settings = new ToolbarSettings();
             settings.Normalize();
-            Equal(18, settings.Buttons.Count);
+            Equal(20, settings.Buttons.Count);
             Equal(true, settings.Buttons.All(x => CommandCatalog.Find(x.CommandId)?.CanShowInToolbar == true));
             Equal(true, settings.Buttons.Where(x => x.CommandId is "FirstPage" or "LastPage" or "FitHeight" or "OriginalSize")
                 .All(x => !x.IsVisible));
