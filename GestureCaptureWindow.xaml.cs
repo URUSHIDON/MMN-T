@@ -98,5 +98,13 @@ namespace MangaMeeyaNext
         private string Recognize(IReadOnlyList<Point> points) =>
             GesturePathRecognizer.Recognize(points, _recognitionSettings);
 
+        private static double GetPathLength(IReadOnlyList<Point> points)
+        {
+            double length = 0;
+            for (int i = 1; i < points.Count; i++)
+                length += (points[i] - points[i - 1]).Length;
+            return length;
+        }
+
     }
 }
