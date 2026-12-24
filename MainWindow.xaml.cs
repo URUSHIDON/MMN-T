@@ -47,6 +47,7 @@ namespace MangaMeeyaNext
         private MouseButton _gestureButton;
         private Point _gestureStartPoint;
         private readonly List<Point> _gesturePoints = new();
+        private int _lastGesturePreviewPointCount;
         private ZoomMode _zoomMode = ZoomMode.FitWindow;
         private double _customZoom = 1.0;
         private List<string> _imageFiles = new();
@@ -1569,6 +1570,7 @@ namespace MangaMeeyaNext
                 _gestureInProgress = true;
                 _gestureMoved = false;
                 _gestureButton = configuredTrigger;
+                _lastGesturePreviewPointCount = 0;
                 _gestureStartPoint = e.GetPosition(ImageViewport);
                 _gesturePoints.Clear();
                 _gesturePoints.Add(_gestureStartPoint);
@@ -1623,6 +1625,7 @@ namespace MangaMeeyaNext
                 : string.Empty;
 
             _gestureInProgress = false;
+            _lastGesturePreviewPointCount = 0;
             if (ImageViewport.IsMouseCaptured) ImageViewport.ReleaseMouseCapture();
             GestureOverlay.Visibility = Visibility.Collapsed;
             GestureTrail.Points.Clear();
@@ -1658,6 +1661,7 @@ namespace MangaMeeyaNext
             _gestureInProgress = false;
             _gestureMoved = false;
             _gesturePoints.Clear();
+            _lastGesturePreviewPointCount = 0;
             GestureOverlay.Visibility = Visibility.Collapsed;
             GestureTrail.Points.Clear();
             GestureDirectionText.Text = string.Empty;
@@ -1691,12 +1695,25 @@ namespace MangaMeeyaNext
                 ? new PointCollection(_gesturePoints)
                 : new PointCollection();
 
-            string recognized = GesturePathRecognizer.Recognize(_gesturePoints, _gestureSettings);
-            GestureDirectionText.Text = _gestureSettings.ShowRecognizedDirections
-                ? (string.IsNullOrEmpty(recognized) ? "方向を認識中…" : GestureSettings.FormatGesture(recognized))
-                : string.Empty;
-            GestureDirectionPanel.Visibility = _gestureSettings.ShowRecognizedDirections
-                ? Visibility.Visible : Visibility.Collapsed;
+            if (_gestureSettings.ShowRecognizedDirections)
+            {
+                // 軌跡線は毎回更新し、方向列のプレビュー再計算は4点ごとにまとめる。
+                if (_lastGesturePreviewPointCount == 0 ||
+                    _gesturePoints.Count - _lastGesturePreviewPointCount >= 4)
+                {
+                    string recognized = GesturePathRecognizer.Recognize(_gesturePoints, _gestureSettings);
+                    GestureDirectionText.Text = string.IsNullOrEmpty(recognized)
+                        ? "方向を認識中…"
+                        : GestureSettings.FormatGesture(recognized);
+                    _lastGesturePreviewPointCount = _gesturePoints.Count;
+                }
+                GestureDirectionPanel.Visibility = Visibility.Visible;
+            }
+            else
+            {
+                GestureDirectionText.Text = string.Empty;
+                GestureDirectionPanel.Visibility = Visibility.Collapsed;
+            }
         }
 
         private void ExecuteCommand(string? command)

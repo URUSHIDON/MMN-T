@@ -51,56 +51,58 @@ public static class GesturePathRecognizer
         if (points.Count <= 2)
             return points.ToList();
 
+        // 長い軌跡でも再帰の深さが入力点数に比例しないよう、区間を明示的なスタックで処理する。
         var keep = new bool[points.Count];
         keep[0] = keep[^1] = true;
-        SimplifySegment(points, 0, points.Count - 1, epsilon, keep);
-        return points.Where((_, index) => keep[index]).ToList();
-    }
+        var pending = new Stack<(int First, int Last)>();
+        pending.Push((0, points.Count - 1));
 
-    private static void SimplifySegment(
-        IReadOnlyList<Point> points,
-        int first,
-        int last,
-        double epsilon,
-        bool[] keep)
-    {
-        if (last <= first + 1)
-            return;
-
-        Vector line = points[last] - points[first];
-        double lengthSquared = line.LengthSquared;
-        double maxDistance = -1;
-        int selected = -1;
-        for (int i = first + 1; i < last; i++)
+        while (pending.Count > 0)
         {
-            double distance;
-            if (lengthSquared <= double.Epsilon)
+            (int first, int last) = pending.Pop();
+            if (last <= first + 1)
+                continue;
+
+            Vector line = points[last] - points[first];
+            double lengthSquared = line.LengthSquared;
+            double maxDistance = -1;
+            int selected = -1;
+            for (int i = first + 1; i < last; i++)
             {
-                distance = (points[i] - points[first]).Length;
-            }
-            else
-            {
-                Vector offset = points[i] - points[first];
-                double t = Math.Clamp(
-                    (offset.X * line.X + offset.Y * line.Y) / lengthSquared,
-                    0,
-                    1);
-                distance = (points[i] - (points[first] + t * line)).Length;
+                double distance;
+                if (lengthSquared <= double.Epsilon)
+                {
+                    distance = (points[i] - points[first]).Length;
+                }
+                else
+                {
+                    Vector offset = points[i] - points[first];
+                    double t = Math.Clamp(
+                        (offset.X * line.X + offset.Y * line.Y) / lengthSquared,
+                        0,
+                        1);
+                    distance = (points[i] - (points[first] + t * line)).Length;
+                }
+
+                if (distance > maxDistance)
+                {
+                    maxDistance = distance;
+                    selected = i;
+                }
             }
 
-            if (distance > maxDistance)
+            if (maxDistance > epsilon && selected > first)
             {
-                maxDistance = distance;
-                selected = i;
+                keep[selected] = true;
+                pending.Push((selected, last));
+                pending.Push((first, selected));
             }
         }
 
-        if (maxDistance > epsilon && selected > first)
-        {
-            keep[selected] = true;
-            SimplifySegment(points, first, selected, epsilon, keep);
-            SimplifySegment(points, selected, last, epsilon, keep);
-        }
+        var simplified = new List<Point>();
+        for (int i = 0; i < points.Count; i++)
+            if (keep[i]) simplified.Add(points[i]);
+        return simplified;
     }
 
     private static string DirectionFromVector(Vector delta, bool allowDiagonal)
