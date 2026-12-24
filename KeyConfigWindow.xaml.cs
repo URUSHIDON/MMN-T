@@ -204,8 +204,10 @@ namespace MangaMeeyaNext
         private static string GetCommandDisplayName(string commandId) =>
             commandId switch
             {
-                "__reserved.ToggleMenuBar" => "メニューバー表示切替（固定操作）",
-                "__reserved.ToggleToolBar" => "ツールバー表示切替（固定操作）",
+                "__reserved.ToggleMenuBar" => "メニューバー表示切替（Ctrl+Shift+M・固定操作）",
+                "__reserved.ToggleToolBar" => "ツールバー表示切替（Ctrl+Shift+T・固定操作）",
+                "__reserved.ToggleFullScreen" => "全画面表示切替（F11・固定操作）",
+                "__reserved.ExitFullScreen" => "全画面解除（Esc・固定操作）",
                 _ => CommandCatalog.Find(commandId)?.DisplayName ?? commandId
             };
 
