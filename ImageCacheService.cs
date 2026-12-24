@@ -121,6 +121,8 @@ public sealed class ImageCacheService : IDisposable
         new(StringComparer.OrdinalIgnoreCase);
     private readonly SemaphoreSlim _decodeSlots = new(2, 2);
     private readonly CancellationTokenSource _shutdown = new();
+    // 新規読み込みの受付とDispose開始を同じロックで直列化する。
+    private readonly object _lifecycleSync = new();
     private bool _disposed;
 
     public ImageCacheService(long budgetBytes)
@@ -202,23 +204,33 @@ public sealed class ImageCacheService : IDisposable
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(cacheKey);
         ArgumentNullException.ThrowIfNull(decodeAsync);
-        ObjectDisposedException.ThrowIf(_disposed, this);
         cancellationToken.ThrowIfCancellationRequested();
 
         while (true)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            if (_cache.TryGet(cacheKey, out BitmapSource? cached))
-                return cached!;
+            InflightLoad operation;
+            Task<BitmapSource> sharedTask;
+            bool acquired;
 
-            InflightLoad operation = _inflight.GetOrAdd(
-                cacheKey,
-                key => new InflightLoad(
-                    _shutdown.Token,
-                    token => LoadAndCacheAsync(key, decodeAsync, token),
-                    completed => RemoveInflight(key, completed)));
+            // Disposeとの境界をロックし、破棄開始後にキャッシュヒットを返したり、
+            // 新しい共有読み込みを辞書へ登録したりしない。
+            lock (_lifecycleSync)
+            {
+                ObjectDisposedException.ThrowIf(_disposed, this);
+                if (_cache.TryGet(cacheKey, out BitmapSource? cached))
+                    return cached!;
 
-            if (!operation.TryAcquire(out Task<BitmapSource> sharedTask))
+                operation = _inflight.GetOrAdd(
+                    cacheKey,
+                    key => new InflightLoad(
+                        _shutdown.Token,
+                        token => LoadAndCacheAsync(key, decodeAsync, token),
+                        completed => RemoveInflight(key, completed)));
+                acquired = operation.TryAcquire(out sharedTask!);
+            }
+
+            if (!acquired)
             {
                 // 直前の先読みが全待機者のキャンセルで終了中なら、その終了を待ってから再要求する。
                 // 旧タスクを辞書から先に捨てないことで、書庫破棄側の完了待ちも維持する。
@@ -369,8 +381,12 @@ public sealed class ImageCacheService : IDisposable
 
     public void Dispose()
     {
-        if (_disposed) return;
-        _disposed = true;
+        lock (_lifecycleSync)
+        {
+            if (_disposed) return;
+            _disposed = true;
+        }
+        // キャンセル通知はロック外で行い、登録済み処理の後始末からの再入を避ける。
         _shutdown.Cancel();
         // 実行中のデコード処理がCancellationTokenを参照する可能性があるため、
         // CancellationTokenSourceとSemaphoreSlimはタスク完了後のGCに任せる。
