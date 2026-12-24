@@ -1715,6 +1715,18 @@ namespace MangaMeeyaNext
                 case "FitWidth": SetZoomMode(ZoomMode.FitWidth); break;
                 case "FitHeight": SetZoomMode(ZoomMode.FitHeight); break;
                 case "OriginalSize": SetZoomMode(ZoomMode.OriginalSize); break;
+                case "ToggleMenuBar":
+                    MenuBarVisibilityMenuItem.IsChecked = !MenuBarVisibilityMenuItem.IsChecked;
+                    UpdateMenuBarVisibility();
+                    break;
+                case "ToggleToolBar":
+                    ToolBarVisibilityMenuItem.IsChecked = !ToolBarVisibilityMenuItem.IsChecked;
+                    UpdateToolBarVisibility();
+                    break;
+                case "ToggleFullScreen": ToggleFullScreen(); break;
+                case "ToggleSpreadMode": _spreadMode = !_spreadMode; ApplyPageSettings(); break;
+                case "ToggleReadingDirection": _rightToLeft = !_rightToLeft; ApplyPageSettings(); break;
+                case "ToggleCoverAlone": _coverAlone = !_coverAlone; ApplyPageSettings(); break;
             }
         }
 
@@ -1916,6 +1928,8 @@ namespace MangaMeeyaNext
                     setting.CommandId is "FirstPage" or "LastPage";
                 bool isGoToPageCommand = setting.CommandId == "GoToPage";
                 bool isThumbnailCommand = setting.CommandId == "ShowThumbnails";
+                bool isViewCommand = setting.CommandId is "ToggleMenuBar" or "ToggleToolBar" or
+                    "ToggleFullScreen" or "ToggleSpreadMode" or "ToggleReadingDirection" or "ToggleCoverAlone";
                 bool isImageCommand = isPageNavigation || isFirstOrLastPage ||
                     isGoToPageCommand || isThumbnailCommand;
 
@@ -1923,7 +1937,7 @@ namespace MangaMeeyaNext
                 {
                     Tag = setting.CommandId,
                     ToolTip = definition.DisplayName,
-                    IsEnabled = isZoomCommand || (isImageCommand && _imageFiles.Count > 0 &&
+                    IsEnabled = isViewCommand || isZoomCommand || (isImageCommand && _imageFiles.Count > 0 &&
                         (setting.CommandId switch
                         {
                             "PreviousPage" => _currentIndex > 0,
