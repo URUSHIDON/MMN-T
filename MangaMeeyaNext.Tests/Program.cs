@@ -19,35 +19,49 @@ internal static class Program
     {
         Run("単ページと見開きの切替で非表示画像ソースを解放", () =>
         {
-            static BitmapSource CreateImage(byte value)
+            Exception? failure = null;
+            var thread = new Thread(() =>
             {
-                var bitmap = BitmapSource.Create(2, 2, 96, 96, PixelFormats.Bgra32, null,
-                    Enumerable.Repeat(value, 16).ToArray(), 8);
-                bitmap.Freeze();
-                return bitmap;
-            }
+                try
+                {
+                    static BitmapSource CreateImage(byte value)
+                    {
+                        byte[] pixels = new byte[16];
+                        Array.Fill(pixels, value);
+                        var bitmap = BitmapSource.Create(2, 2, 96, 96, PixelFormats.Bgra32, null, pixels, 8);
+                        bitmap.Freeze();
+                        return bitmap;
+                    }
 
-            var current = new System.Windows.Controls.Image();
-            var left = new System.Windows.Controls.Image();
-            var right = new System.Windows.Controls.Image();
-            BitmapSource singleImage = CreateImage(1);
-            BitmapSource leftImage = CreateImage(2);
-            BitmapSource rightImage = CreateImage(3);
+                    var current = new System.Windows.Controls.Image();
+                    var left = new System.Windows.Controls.Image();
+                    var right = new System.Windows.Controls.Image();
+                    BitmapSource singleImage = CreateImage(1);
+                    BitmapSource leftImage = CreateImage(2);
+                    BitmapSource rightImage = CreateImage(3);
 
-            DisplayImageSourcePresenter.ShowSpread(current, left, right, leftImage, rightImage);
-            Equal(true, current.Source is null);
-            Equal(true, ReferenceEquals(leftImage, left.Source));
-            Equal(true, ReferenceEquals(rightImage, right.Source));
+                    DisplayImageSourcePresenter.ShowSpread(current, left, right, leftImage, rightImage);
+                    Equal(true, current.Source is null);
+                    Equal(true, ReferenceEquals(leftImage, left.Source));
+                    Equal(true, ReferenceEquals(rightImage, right.Source));
 
-            DisplayImageSourcePresenter.ShowSinglePage(current, left, right, singleImage);
-            Equal(true, ReferenceEquals(singleImage, current.Source));
-            Equal(true, left.Source is null);
-            Equal(true, right.Source is null);
+                    DisplayImageSourcePresenter.ShowSinglePage(current, left, right, singleImage);
+                    Equal(true, ReferenceEquals(singleImage, current.Source));
+                    Equal(true, left.Source is null);
+                    Equal(true, right.Source is null);
 
-            DisplayImageSourcePresenter.ShowSpread(current, left, right, leftImage, rightImage);
-            Equal(true, current.Source is null);
-            Equal(true, ReferenceEquals(leftImage, left.Source));
-            Equal(true, ReferenceEquals(rightImage, right.Source));
+                    DisplayImageSourcePresenter.ShowSpread(current, left, right, leftImage, rightImage);
+                    Equal(true, current.Source is null);
+                    Equal(true, ReferenceEquals(leftImage, left.Source));
+                    Equal(true, ReferenceEquals(rightImage, right.Source));
+                }
+                catch (Exception ex) { failure = ex; }
+            });
+            thread.SetApartmentState(ApartmentState.STA);
+            thread.Start();
+            thread.Join();
+            if (failure is not null)
+                throw new InvalidOperationException("STAスレッドでの画像ソース解放テストに失敗しました。", failure);
         });
         Run("エラー表示内のマウス入力を閲覧領域の割り当てから除外する", () =>
         {
