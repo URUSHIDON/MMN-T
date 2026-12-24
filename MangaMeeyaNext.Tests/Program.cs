@@ -2605,17 +2605,40 @@ internal static class Program
                 }
 
                 using var collection = ArchiveImageCollection.Open(path);
+                var temporaryFilesBefore = Directory.GetFiles(
+                    Path.GetTempPath(), "MangaMeeyaNext-decode-*.tmp")
+                    .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
                 foreach (var fixture in fixtures)
                 {
                     ArchiveImageEntry archiveEntry = collection.Images.Single(
                         entry => entry.EntryPath == fixture.Name);
-                    using Stream imageStream = collection.OpenImageDecodeStream(archiveEntry);
-                    using var nonSeekableStream = new NonSeekableReadStream(imageStream);
-                    BitmapSource image = ImageCacheService.DecodeStream(nonSeekableStream);
-                    Equal(2, image.PixelWidth);
-                    Equal(2, image.PixelHeight);
-                    Equal(true, image.IsFrozen);
+
+                    // アプリ本来のArchiveEntryLeaseStreamをそのまま渡す経路を検証する。
+                    using (Stream directStream = collection.OpenImageDecodeStream(archiveEntry))
+                    {
+                        BitmapSource directImage = ImageCacheService.DecodeStream(directStream);
+                        Equal(2, directImage.PixelWidth);
+                        Equal(2, directImage.PixelHeight);
+                        Equal(true, directImage.IsFrozen);
+                    }
+
+                    // CanSeek=falseを明示した経路では一時ファイルへ退避し、後片付けも検証する。
+                    using (Stream imageStream = collection.OpenImageDecodeStream(archiveEntry))
+                    using (var nonSeekableStream = new NonSeekableReadStream(imageStream))
+                    {
+                        BitmapSource image = ImageCacheService.DecodeStream(nonSeekableStream);
+                        Equal(2, image.PixelWidth);
+                        Equal(2, image.PixelHeight);
+                        Equal(true, image.IsFrozen);
+                    }
                 }
+
+                string[] leftoverTemporaryFiles = Directory.GetFiles(
+                    Path.GetTempPath(), "MangaMeeyaNext-decode-*.tmp")
+                    .Where(file => !temporaryFilesBefore.Contains(file))
+                    .ToArray();
+                Equal(0, leftoverTemporaryFiles.Length);
             }
             finally
             {

@@ -343,15 +343,18 @@ internal sealed class ArchiveEntryLeaseStream : Stream
 
         if (_inner.CanSeek)
         {
-            try
+            long position = -1;
+            try { position = _inner.Position; }
+            catch (NotSupportedException) { }
+            catch (IOException) { }
+
+            if (position >= 0)
             {
-                if (_inner.Position > _maximumBytes)
+                if (position > _maximumBytes)
                     throw new InvalidDataException(
                         $"画像エントリの展開サイズが上限を超えています（上限: {_maximumBytes:N0} bytes）。");
                 return read;
             }
-            catch (NotSupportedException) { }
-            catch (IOException) { }
         }
 
         long total = Interlocked.Add(ref _bytesRead, read);
