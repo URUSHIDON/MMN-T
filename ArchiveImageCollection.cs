@@ -22,6 +22,9 @@ public sealed class ArchiveImageCollection : IDisposable
     private readonly IArchiveEntry[] _headerImageEntries;
     private readonly SemaphoreSlim _archiveGate = new(1, 1);
     private readonly SemaphoreSlim _headerArchiveGate = new(1, 1);
+    // 読み取り受付停止と新規ストリーム生成を直列化し、退役後の遅延要求を拒否する。
+    private readonly object _readLifecycleSync = new();
+    private bool _acceptingReads = true;
     private readonly long _maximumImageBytes;
     // Dispose開始直後から新しい読み取りを拒否し、ゲート待機中の新規要求による破棄遅延を防ぐ。
     private readonly TaskCompletionSource _disposeCompletion =
@@ -62,6 +65,23 @@ public sealed class ArchiveImageCollection : IDisposable
     public string ArchivePath { get; }
     public IReadOnlyList<ArchiveImageEntry> Images { get; }
     public long MaximumImageBytes => _maximumImageBytes;
+
+    /// <summary>退役開始時に呼び出し、新しいエントリ読み取りの受付を停止する。</summary>
+    public void StopAcceptingReads()
+    {
+        lock (_readLifecycleSync)
+            _acceptingReads = false;
+    }
+
+    private Stream OpenEntryStream(IArchiveEntry entry)
+    {
+        lock (_readLifecycleSync)
+        {
+            if (!_acceptingReads || Volatile.Read(ref _disposeState) != 0)
+                throw new ObjectDisposedException(nameof(ArchiveImageCollection));
+            return entry.OpenEntryStream();
+        }
+    }
 
     public static bool IsSupportedArchive(string path)
     {
@@ -123,7 +143,7 @@ public sealed class ArchiveImageCollection : IDisposable
         {
             cancellationToken.ThrowIfCancellationRequested();
             ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposeState) != 0, this);
-            Stream inner = entry.OpenEntryStream();
+            Stream inner = OpenEntryStream(entry);
             return new ArchiveEntryLeaseStream(inner, _headerArchiveGate);
         }
         catch
@@ -153,7 +173,7 @@ public sealed class ArchiveImageCollection : IDisposable
         {
             cancellationToken.ThrowIfCancellationRequested();
             ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposeState) != 0, this);
-            Stream inner = entry.OpenEntryStream();
+            Stream inner = OpenEntryStream(entry);
             return new ArchiveEntryLeaseStream(inner, _archiveGate, _maximumImageBytes);
         }
         catch
@@ -197,8 +217,7 @@ public sealed class ArchiveImageCollection : IDisposable
         try
         {
             ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposeState) != 0, this);
-            await using Stream input = await entry.OpenEntryStreamAsync(cancellationToken)
-                .ConfigureAwait(false);
+            await using Stream input = OpenEntryStream(entry);
             var output = new MemoryStream((int)Math.Min(entry.Size, 16L * 1024 * 1024));
             byte[] buffer = ArrayPool<byte>.Shared.Rent(CopyBufferSize);
             try
@@ -264,6 +283,9 @@ public sealed class ArchiveImageCollection : IDisposable
             _disposeCompletion.Task.GetAwaiter().GetResult();
             return;
         }
+
+        lock (_readLifecycleSync)
+            _acceptingReads = false;
 
         try
         {
