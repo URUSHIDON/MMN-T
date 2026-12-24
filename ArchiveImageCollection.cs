@@ -23,7 +23,10 @@ public sealed class ArchiveImageCollection : IDisposable
     private readonly SemaphoreSlim _archiveGate = new(1, 1);
     private readonly SemaphoreSlim _headerArchiveGate = new(1, 1);
     private readonly long _maximumImageBytes;
-    private volatile bool _disposed;
+    // Dispose開始直後から新しい読み取りを拒否し、ゲート待機中の新規要求による破棄遅延を防ぐ。
+    private readonly TaskCompletionSource _disposeCompletion =
+        new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private int _disposeState; // 0=使用中、1=破棄中、2=破棄完了
 
     private ArchiveImageCollection(
         string archivePath, IArchive archive, IArchive headerArchive,
@@ -108,7 +111,7 @@ public sealed class ArchiveImageCollection : IDisposable
     {
         ArgumentNullException.ThrowIfNull(image);
         cancellationToken.ThrowIfCancellationRequested();
-        ObjectDisposedException.ThrowIf(_disposed, this);
+        ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposeState) != 0, this);
         ValidateImageEntry(image);
         IArchiveEntry entry = _headerImageEntries[image.Index];
         ValidateReadableEntry(entry);
@@ -119,7 +122,7 @@ public sealed class ArchiveImageCollection : IDisposable
         try
         {
             cancellationToken.ThrowIfCancellationRequested();
-            ObjectDisposedException.ThrowIf(_disposed, this);
+            ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposeState) != 0, this);
             Stream inner = entry.OpenEntryStream();
             return new ArchiveEntryLeaseStream(inner, _headerArchiveGate);
         }
@@ -153,7 +156,7 @@ public sealed class ArchiveImageCollection : IDisposable
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(image);
-        ObjectDisposedException.ThrowIf(_disposed, this);
+        ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposeState) != 0, this);
         cancellationToken.ThrowIfCancellationRequested();
 
         ValidateImageEntry(image);
@@ -163,7 +166,7 @@ public sealed class ArchiveImageCollection : IDisposable
         await _archiveGate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            ObjectDisposedException.ThrowIf(_disposed, this);
+            ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposeState) != 0, this);
             await using Stream input = await entry.OpenEntryStreamAsync(cancellationToken)
                 .ConfigureAwait(false);
             var output = new MemoryStream((int)Math.Min(entry.Size, 16L * 1024 * 1024));
@@ -225,32 +228,46 @@ public sealed class ArchiveImageCollection : IDisposable
 
     public void Dispose()
     {
-        if (_disposed) return;
-        _archiveGate.Wait();
+        // 破棄中の同時呼び出しも、最初の破棄が完了するまで待機する。
+        if (Interlocked.CompareExchange(ref _disposeState, 1, 0) != 0)
+        {
+            _disposeCompletion.Task.GetAwaiter().GetResult();
+            return;
+        }
+
         try
         {
-            _headerArchiveGate.Wait();
+            // 先に破棄状態を公開した後で既存読み取りの終了を待つ。
+            // ゲート取得後にも状態を再確認するため、待機列にいた新規要求はArchiveへ触れない。
+            _archiveGate.Wait();
             try
             {
-                if (_disposed) return;
-                _disposed = true;
+                _headerArchiveGate.Wait();
                 try
                 {
-                    _archive.Dispose();
+                    try
+                    {
+                        _archive.Dispose();
+                    }
+                    finally
+                    {
+                        _headerArchive.Dispose();
+                    }
                 }
                 finally
                 {
-                    _headerArchive.Dispose();
+                    _headerArchiveGate.Release();
                 }
             }
             finally
             {
-                _headerArchiveGate.Release();
+                _archiveGate.Release();
             }
         }
         finally
         {
-            _archiveGate.Release();
+            Volatile.Write(ref _disposeState, 2);
+            _disposeCompletion.TrySetResult();
         }
     }
 }
