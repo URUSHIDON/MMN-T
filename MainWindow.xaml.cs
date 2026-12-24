@@ -58,6 +58,7 @@ namespace MangaMeeyaNext
             new(StringComparer.OrdinalIgnoreCase);
         private int _sourceOpenRequestId;
         private readonly ArchiveOpenTaskTracker _archiveOpenTasks = new();
+        private readonly ArchiveRetirementTaskTracker _archiveRetirementTasks = new();
         private CancellationTokenSource? _archiveOpenCts;
         private CancellationTokenSource? _folderEnumerationCts;
         private CancellationTokenSource? _pageSeekCts;
@@ -537,6 +538,8 @@ namespace MangaMeeyaNext
             ArchiveImageCollection? previous = _activeArchive;
             if (previous == null) return;
 
+            // キャッシュ待機のスナップショット取得より先に新規読み取りを止める。
+            previous.StopAcceptingReads();
             _displayRequestId++;
             _displayLoadCts?.Cancel();
             CancelPrefetch();
@@ -547,7 +550,7 @@ namespace MangaMeeyaNext
             // 旧書庫に属する画像デコードとヘッダー判定の両方が完了してから破棄する。
             // ヘッダー判定は待機側だけでなく、実際の同期I/Oとストリーム解放まで待つ。
             Task landscapeReads = _landscapeImageCache.ClearAndWaitForPendingReadsAsync();
-            _ = Task.Run(async () =>
+            Task retirementTask = Task.Run(async () =>
             {
                 await ArchiveDisposalCoordinator.DisposeAfterPendingLoadsAsync(
                     async () =>
@@ -561,6 +564,7 @@ namespace MangaMeeyaNext
                     },
                     previous.Dispose).ConfigureAwait(false);
             });
+            _archiveRetirementTasks.Track(retirementTask);
         }
 
         private Task<BitmapSource> GetImageAsync(
@@ -848,7 +852,8 @@ namespace MangaMeeyaNext
                     ImageErrorDetailsToggle.Visibility = Visibility.Collapsed;
                     LeftPageErrorDetailsToggle.Visibility = RightPageErrorDetailsToggle.Visibility = Visibility.Collapsed;
                     UpdateErrorDetailVisibility();
-                    CurrentImage.Source = first;
+                    DisplayImageSourcePresenter.ShowSinglePage(
+                        CurrentImage, LeftPageImage, RightPageImage, first);
                     CurrentImage.Visibility = Visibility.Visible;
                     LeftPageImage.Visibility = RightPageImage.Visibility = Visibility.Collapsed;
                     LeftPageErrorPanel.Visibility = RightPageErrorPanel.Visibility = Visibility.Collapsed;
@@ -861,8 +866,10 @@ namespace MangaMeeyaNext
                 {
                     // 最後の奇数ページは片側を空白にして見開きレイアウトを維持する。
                     CurrentImage.Visibility = Visibility.Collapsed;
-                    LeftPageImage.Source = _rightToLeft ? second : first;
-                    RightPageImage.Source = _rightToLeft ? first : second;
+                    DisplayImageSourcePresenter.ShowSpread(
+                        CurrentImage, LeftPageImage, RightPageImage,
+                        _rightToLeft ? second : first,
+                        _rightToLeft ? first : second);
                     // 失敗・空白側に前のページのサイズが残らないよう、いったん自動サイズへ戻す。
                     if (LeftPageImage.Source is null)
                     {
@@ -2188,7 +2195,10 @@ namespace MangaMeeyaNext
             CancelPrefetch();
             // オープン中の書庫は要求IDを無効化したうえで完了を待ち、未採用のArchiveを確実に破棄させる。
             await _archiveOpenTasks.WaitForPendingAsync();
+            // 以前の書庫の非同期退役を全て回収してから共有キャッシュを停止する。
+            await _archiveRetirementTasks.StopAndWaitForPendingAsync();
             ArchiveImageCollection? archiveToDispose = _activeArchive;
+            archiveToDispose?.StopAcceptingReads();
             _activeArchive = null;
             _archiveImageSources.Clear();
             _imageCache.SetPinnedPaths(Array.Empty<string>());

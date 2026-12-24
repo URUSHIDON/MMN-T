@@ -17,6 +17,52 @@ internal static class Program
     [STAThread]
     private static async Task Main()
     {
+        Run("単ページと見開きの切替で非表示画像ソースを解放", () =>
+        {
+            Exception? failure = null;
+            var thread = new Thread(() =>
+            {
+                try
+                {
+                    static BitmapSource CreateImage(byte value)
+                    {
+                        byte[] pixels = new byte[16];
+                        Array.Fill(pixels, value);
+                        var bitmap = BitmapSource.Create(2, 2, 96, 96, PixelFormats.Bgra32, null, pixels, 8);
+                        bitmap.Freeze();
+                        return bitmap;
+                    }
+
+                    var current = new System.Windows.Controls.Image();
+                    var left = new System.Windows.Controls.Image();
+                    var right = new System.Windows.Controls.Image();
+                    BitmapSource singleImage = CreateImage(1);
+                    BitmapSource leftImage = CreateImage(2);
+                    BitmapSource rightImage = CreateImage(3);
+
+                    DisplayImageSourcePresenter.ShowSpread(current, left, right, leftImage, rightImage);
+                    Equal(true, current.Source is null);
+                    Equal(true, ReferenceEquals(leftImage, left.Source));
+                    Equal(true, ReferenceEquals(rightImage, right.Source));
+
+                    DisplayImageSourcePresenter.ShowSinglePage(current, left, right, singleImage);
+                    Equal(true, ReferenceEquals(singleImage, current.Source));
+                    Equal(true, left.Source is null);
+                    Equal(true, right.Source is null);
+
+                    DisplayImageSourcePresenter.ShowSpread(current, left, right, leftImage, rightImage);
+                    Equal(true, current.Source is null);
+                    Equal(true, ReferenceEquals(leftImage, left.Source));
+                    Equal(true, ReferenceEquals(rightImage, right.Source));
+                }
+                catch (Exception ex) { failure = ex; }
+            });
+            thread.SetApartmentState(ApartmentState.STA);
+            thread.Start();
+            thread.Join();
+            if (failure is not null)
+                throw new InvalidOperationException("STAスレッドでの画像ソース解放テストに失敗しました。", failure);
+        });
         Run("エラー表示内のマウス入力を閲覧領域の割り当てから除外する", () =>
         {
             Exception? failure = null;
@@ -2646,6 +2692,30 @@ internal static class Program
             }
         });
 
+        await RunAsync("書庫退役タスクは終了処理で完了を待ち新規登録を停止", async () =>
+        {
+            var tracker = new ArchiveRetirementTaskTracker();
+            var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            Task retirement = Task.Run(async () =>
+            {
+                started.TrySetResult();
+                await release.Task;
+            });
+            tracker.Track(retirement);
+            await started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+
+            Task shutdown = tracker.StopAndWaitForPendingAsync();
+            await Task.Delay(25);
+            Equal(false, shutdown.IsCompleted);
+            release.SetResult();
+            await shutdown.WaitAsync(TimeSpan.FromSeconds(5));
+
+            bool rejected = false;
+            try { tracker.Track(Task.CompletedTask); }
+            catch (InvalidOperationException) { rejected = true; }
+            Equal(true, rejected);
+        });
         await RunAsync("書庫画像のデコードストリームを閉じるまでArchive破棄を待つ", async () =>
         {
             string path = Path.Combine(Path.GetTempPath(), $"mangameeya-archive-stream-dispose-{Guid.NewGuid():N}.zip");
@@ -2663,6 +2733,12 @@ internal static class Program
 
                 ArchiveImageCollection collection = ArchiveImageCollection.Open(path);
                 Stream imageStream = collection.OpenImageDecodeStream(collection.Images[0]);
+                collection.StopAcceptingReads();
+                bool newReadRejected = false;
+                try { using var ignored = collection.OpenImageDecodeStream(collection.Images[0]); }
+                catch (ObjectDisposedException) { newReadRejected = true; }
+                Equal(true, newReadRejected);
+                Equal(true, imageStream.CanRead);
                 var disposeStarted = new TaskCompletionSource(
                     TaskCreationOptions.RunContinuationsAsynchronously);
                 Task disposeTask = Task.Run(() =>
