@@ -24,6 +24,8 @@ namespace MangaMeeyaNext
         private static readonly IReadOnlyList<CommandDefinition> Definitions =
             Array.AsReadOnly(new[]
             {
+                new CommandDefinition("OpenFile", "ファイルを開く", "ファイル", "📂", "Ctrl+O", true, true, true, true),
+                new CommandDefinition("OpenFolder", "フォルダを開く", "ファイル", "📁", "Ctrl+Shift+O", true, true, true, true),
                 new CommandDefinition("PreviousPage", "前のページ", "ページ移動", "◀", "PageUp;Left", true, true, true, true),
                 new CommandDefinition("NextPage", "次のページ", "ページ移動", "▶", "PageDown;Right", true, true, true, true),
                 new CommandDefinition("FirstPage", "最初のページ", "ページ移動", "|◀", "Home", true, true, true, true),
