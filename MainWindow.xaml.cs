@@ -710,6 +710,7 @@ namespace MangaMeeyaNext
                     SpreadImagePanel.Visibility = Visibility.Collapsed;
                     ImagePlaceholder.Text = "このフォルダに対応画像ファイルがありません";
                     ImageErrorDetailsToggle.Visibility = Visibility.Collapsed;
+                    ImageErrorCopyButton.Visibility = Visibility.Collapsed;
                     ImageErrorDetailText.Visibility = Visibility.Collapsed;
                     ImagePlaceholderPanel.Visibility = Visibility.Visible;
                     UpdatePageStatus();
@@ -836,6 +837,9 @@ namespace MangaMeeyaNext
 
                 if (singlePage)
                 {
+                    ImageErrorDetailsToggle.Visibility = Visibility.Collapsed;
+                    LeftPageErrorDetailsToggle.Visibility = RightPageErrorDetailsToggle.Visibility = Visibility.Collapsed;
+                    UpdateErrorDetailVisibility();
                     CurrentImage.Source = first;
                     CurrentImage.Visibility = Visibility.Visible;
                     LeftPageImage.Visibility = RightPageImage.Visibility = Visibility.Collapsed;
@@ -873,6 +877,8 @@ namespace MangaMeeyaNext
                         ? Visibility.Collapsed : Visibility.Visible;
                     RightPageErrorDetailsToggle.Visibility = rightError is null
                         ? Visibility.Collapsed : Visibility.Visible;
+                    LeftPageErrorCopyButton.Visibility = leftError is null ? Visibility.Collapsed : Visibility.Visible;
+                    RightPageErrorCopyButton.Visibility = rightError is null ? Visibility.Collapsed : Visibility.Visible;
                     LeftPageErrorPanel.Visibility = leftError is null
                         ? Visibility.Collapsed : Visibility.Visible;
                     RightPageErrorPanel.Visibility = rightError is null
@@ -916,6 +922,7 @@ namespace MangaMeeyaNext
                     $"画像を読み込めません\n{GetImageDisplayName(displayPaths[0])}\n{ex.Message}";
                 ImageErrorDetailText.Text = ex.ToString();
                 ImageErrorDetailsToggle.Visibility = Visibility.Visible;
+                ImageErrorCopyButton.Visibility = Visibility.Visible;
                 UpdateErrorDetailVisibility();
                 ImagePlaceholderPanel.Visibility = Visibility.Visible;
                 FileStatusText.Text = GetImageDisplayName(displayPaths[0]);
@@ -1556,6 +1563,9 @@ namespace MangaMeeyaNext
 
         private void ImageViewport_PreviewMouseDown(object sender, MouseButtonEventArgs e)
         {
+            if (IsErrorInteractionSource(e.OriginalSource))
+                return;
+
             if (e.ChangedButton == MouseButton.Left)
             {
                 ExecuteMouseButtonAction(_keyConfig.LeftButtonAction, e);
@@ -2071,6 +2081,46 @@ namespace MangaMeeyaNext
             }
         }
 
+        private void ErrorDetailsCopy_Click(object sender, RoutedEventArgs e)
+        {
+            if (sender is not Button { Tag: string details } || string.IsNullOrWhiteSpace(details))
+                return;
+            try { Clipboard.SetText(details); }
+            catch (Exception ex)
+            {
+                MessageBox.Show(this, $"エラー詳細をクリップボードへコピーできませんでした。\\n\\n{ex.Message}",
+                    "コピーエラー", MessageBoxButton.OK, MessageBoxImage.Warning);
+            }
+        }
+
+        private bool IsErrorInteractionSource(object? originalSource)
+        {
+            if (originalSource is not DependencyObject source) return false;
+            return IsDescendantOf(LeftPageErrorPanel, source) ||
+                   IsDescendantOf(RightPageErrorPanel, source) ||
+                   (ImageErrorDetailsToggle.Visibility == Visibility.Visible &&
+                    IsDescendantOf(ImagePlaceholderPanel, source));
+        }
+
+        private static bool IsDescendantOf(DependencyObject ancestor, DependencyObject element)
+        {
+            for (DependencyObject? current = element; current != null; current = GetParent(current))
+                if (ReferenceEquals(current, ancestor)) return true;
+            return false;
+        }
+
+        private static DependencyObject? GetParent(DependencyObject element)
+        {
+            try
+            {
+                DependencyObject? parent = VisualTreeHelper.GetParent(element);
+                if (parent != null) return parent;
+            }
+            catch (ArgumentException) { }
+            catch (InvalidOperationException) { }
+            return LogicalTreeHelper.GetParent(element);
+        }
+
         private void ErrorDetailsToggle_Click(object sender, RoutedEventArgs e)
         {
             _settings.ErrorDetailsExpanded = !_settings.ErrorDetailsExpanded;
@@ -2097,6 +2147,9 @@ namespace MangaMeeyaNext
             ImageErrorDetailText.Visibility = detailVisibility;
             LeftPageErrorDetailText.Visibility = detailVisibility;
             RightPageErrorDetailText.Visibility = detailVisibility;
+            ImageErrorCopyButton.Visibility = ImageErrorDetailsToggle.Visibility;
+            LeftPageErrorCopyButton.Visibility = LeftPageErrorDetailsToggle.Visibility;
+            RightPageErrorCopyButton.Visibility = RightPageErrorDetailsToggle.Visibility;
             string toggleText = expanded ? "詳細を隠す" : "詳細を表示";
             ImageErrorDetailsToggle.Content = toggleText;
             LeftPageErrorDetailsToggle.Content = toggleText;

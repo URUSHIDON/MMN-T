@@ -168,19 +168,11 @@
                                            Foreground="White"
                                            TextWrapping="Wrap"
                                            TextAlignment="Center"/>
-                                <Button x:Name="LeftPageErrorDetailsToggle"
-                                        Content="詳細を表示"
-                                        Visibility="Collapsed"
-                                        HorizontalAlignment="Center"
-                                        Margin="0,8,0,0"
-                                        Click="ErrorDetailsToggle_Click"/>
-                                <ScrollViewer MaxHeight="140"
-                                              VerticalScrollBarVisibility="Auto">
-                                    <TextBlock x:Name="LeftPageErrorDetailText"
-                                               Foreground="#FFDDDDDD"
-                                               TextWrapping="Wrap"
-                                               Visibility="Collapsed"/>
-                                </ScrollViewer>
+                                <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,8,0,0">
+                                    <Button x:Name="LeftPageErrorDetailsToggle" Content="詳細を表示" Visibility="Collapsed" Margin="0,0,6,0" Click="ErrorDetailsToggle_Click"/>
+                                    <Button x:Name="LeftPageErrorCopyButton" Content="エラーをコピー" Visibility="Collapsed" Tag="{Binding Text, ElementName=LeftPageErrorDetailText}" Click="ErrorDetailsCopy_Click"/>
+                                </StackPanel>
+                                <TextBox x:Name="LeftPageErrorDetailText" Height="140" Foreground="#FFDDDDDD" Background="Transparent" BorderThickness="0" IsReadOnly="True" IsReadOnlyCaretVisible="True" AcceptsReturn="True" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Visibility="Collapsed"/>
                             </StackPanel>
                         </Border>
                     </Grid>
@@ -208,19 +200,11 @@
                                            Foreground="White"
                                            TextWrapping="Wrap"
                                            TextAlignment="Center"/>
-                                <Button x:Name="RightPageErrorDetailsToggle"
-                                        Content="詳細を表示"
-                                        Visibility="Collapsed"
-                                        HorizontalAlignment="Center"
-                                        Margin="0,8,0,0"
-                                        Click="ErrorDetailsToggle_Click"/>
-                                <ScrollViewer MaxHeight="140"
-                                              VerticalScrollBarVisibility="Auto">
-                                    <TextBlock x:Name="RightPageErrorDetailText"
-                                               Foreground="#FFDDDDDD"
-                                               TextWrapping="Wrap"
-                                               Visibility="Collapsed"/>
-                                </ScrollViewer>
+                                <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,8,0,0">
+                                    <Button x:Name="RightPageErrorDetailsToggle" Content="詳細を表示" Visibility="Collapsed" Margin="0,0,6,0" Click="ErrorDetailsToggle_Click"/>
+                                    <Button x:Name="RightPageErrorCopyButton" Content="エラーをコピー" Visibility="Collapsed" Tag="{Binding Text, ElementName=RightPageErrorDetailText}" Click="ErrorDetailsCopy_Click"/>
+                                </StackPanel>
+                                <TextBox x:Name="RightPageErrorDetailText" Height="140" Foreground="#FFDDDDDD" Background="Transparent" BorderThickness="0" IsReadOnly="True" IsReadOnlyCaretVisible="True" AcceptsReturn="True" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Visibility="Collapsed"/>
                             </StackPanel>
                         </Border>
                     </Grid>
@@ -241,20 +225,11 @@
                                FontSize="20"
                                TextAlignment="Center"
                                TextWrapping="Wrap"/>
-                    <Button x:Name="ImageErrorDetailsToggle"
-                            Content="詳細を表示"
-                            Visibility="Collapsed"
-                            HorizontalAlignment="Center"
-                            Margin="0,10,0,0"
-                            Click="ErrorDetailsToggle_Click"/>
-                    <ScrollViewer MaxHeight="180"
-                                  VerticalScrollBarVisibility="Auto">
-                        <TextBlock x:Name="ImageErrorDetailText"
-                                   Foreground="#BBBBBB"
-                                   FontSize="12"
-                                   TextWrapping="Wrap"
-                                   Visibility="Collapsed"/>
-                    </ScrollViewer>
+                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,10,0,0">
+                        <Button x:Name="ImageErrorDetailsToggle" Content="詳細を表示" Visibility="Collapsed" Margin="0,0,6,0" Click="ErrorDetailsToggle_Click"/>
+                        <Button x:Name="ImageErrorCopyButton" Content="エラーをコピー" Visibility="Collapsed" Tag="{Binding Text, ElementName=ImageErrorDetailText}" Click="ErrorDetailsCopy_Click"/>
+                    </StackPanel>
+                    <TextBox x:Name="ImageErrorDetailText" Height="180" Foreground="#BBBBBB" FontSize="12" Background="Transparent" BorderThickness="0" IsReadOnly="True" IsReadOnlyCaretVisible="True" AcceptsReturn="True" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Visibility="Collapsed"/>
                 </StackPanel>
             </Grid>
         </Border>
