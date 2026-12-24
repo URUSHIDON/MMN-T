@@ -1627,6 +1627,7 @@ namespace MangaMeeyaNext
             if (_gesturePoints.Count == 0 || (point - _gesturePoints[^1]).Length >= 1)
             {
                 _gesturePoints.Add(point);
+                _gesturePathLength.Add(point);
                 if (_gestureSettings.ShowTrail)
                     _gestureTrailPoints.Add(point);
             }
