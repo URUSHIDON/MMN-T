@@ -55,7 +55,7 @@ internal static class Program
             Equal(0d, tracker.Add(new Point(0, 0)));
             Equal(5d, tracker.Add(new Point(3, 4)));
             Equal(5d, tracker.Add(new Point(3, 4)));
-            Equal(15d, tracker.Add(new Point(6, 8)));
+            Equal(10d, tracker.Add(new Point(6, 8)));
             tracker.Reset();
             Equal(0d, tracker.Length);
             Equal(0d, tracker.Add(new Point(10, 10)));
