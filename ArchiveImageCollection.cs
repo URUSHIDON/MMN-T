@@ -133,6 +133,36 @@ public sealed class ArchiveImageCollection : IDisposable
         }
     }
 
+    /// <summary>
+    /// 標準画像デコーダー用に書庫エントリのストリームを開く。
+    /// デコードとストリーム破棄が完了するまで画像展開用Archiveのゲートを保持する。
+    /// </summary>
+    public Stream OpenImageDecodeStream(
+        ArchiveImageEntry image,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(image);
+        cancellationToken.ThrowIfCancellationRequested();
+        ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposeState) != 0, this);
+        ValidateImageEntry(image);
+        IArchiveEntry entry = _imageEntries[image.Index];
+        ValidateReadableEntry(entry);
+
+        _archiveGate.Wait(cancellationToken);
+        try
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposeState) != 0, this);
+            Stream inner = entry.OpenEntryStream();
+            return new ArchiveEntryLeaseStream(inner, _archiveGate, _maximumImageBytes);
+        }
+        catch
+        {
+            _archiveGate.Release();
+            throw;
+        }
+    }
+
     private void ValidateImageEntry(ArchiveImageEntry image)
     {
         if (image.Index < 0 || image.Index >= _imageEntries.Length ||
@@ -285,12 +315,19 @@ public sealed record ArchiveImageEntry(
 internal sealed class ArchiveEntryLeaseStream : Stream
 {
     private readonly Stream _inner;
+    private readonly long _maximumBytes;
+    private long _bytesRead;
     private SemaphoreSlim? _gate;
 
-    public ArchiveEntryLeaseStream(Stream inner, SemaphoreSlim gate)
+    public ArchiveEntryLeaseStream(
+        Stream inner, SemaphoreSlim gate, long maximumBytes = long.MaxValue)
     {
+        ArgumentNullException.ThrowIfNull(inner);
+        ArgumentNullException.ThrowIfNull(gate);
+        if (maximumBytes <= 0) throw new ArgumentOutOfRangeException(nameof(maximumBytes));
         _inner = inner;
         _gate = gate;
+        _maximumBytes = maximumBytes;
     }
 
     public override bool CanRead => _inner.CanRead;
@@ -299,12 +336,48 @@ internal sealed class ArchiveEntryLeaseStream : Stream
     public override long Length => _inner.Length;
     public override long Position { get => _inner.Position; set => _inner.Position = value; }
     public override void Flush() => _inner.Flush();
-    public override int Read(byte[] buffer, int offset, int count) => _inner.Read(buffer, offset, count);
-    public override int Read(Span<byte> buffer) => _inner.Read(buffer);
-    public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default) =>
-        _inner.ReadAsync(buffer, cancellationToken);
-    public override Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken) =>
-        _inner.ReadAsync(buffer, offset, count, cancellationToken);
+
+    private int ValidateRead(int read)
+    {
+        if (read <= 0) return read;
+
+        if (_inner.CanSeek)
+        {
+            long position = -1;
+            try { position = _inner.Position; }
+            catch (NotSupportedException) { }
+            catch (IOException) { }
+
+            if (position >= 0)
+            {
+                if (position > _maximumBytes)
+                    throw new InvalidDataException(
+                        $"画像エントリの展開サイズが上限を超えています（上限: {_maximumBytes:N0} bytes）。");
+                return read;
+            }
+        }
+
+        long total = Interlocked.Add(ref _bytesRead, read);
+        if (total > _maximumBytes)
+            throw new InvalidDataException(
+                $"画像エントリの展開サイズが上限を超えています（上限: {_maximumBytes:N0} bytes）。");
+        return read;
+    }
+
+    public override int Read(byte[] buffer, int offset, int count) =>
+        ValidateRead(_inner.Read(buffer, offset, count));
+
+    public override int Read(Span<byte> buffer) =>
+        ValidateRead(_inner.Read(buffer));
+
+    public override async ValueTask<int> ReadAsync(
+        Memory<byte> buffer, CancellationToken cancellationToken = default) =>
+        ValidateRead(await _inner.ReadAsync(buffer, cancellationToken).ConfigureAwait(false));
+
+    public override async Task<int> ReadAsync(
+        byte[] buffer, int offset, int count, CancellationToken cancellationToken) =>
+        ValidateRead(await _inner.ReadAsync(buffer, offset, count, cancellationToken).ConfigureAwait(false));
+
     public override long Seek(long offset, SeekOrigin origin) => _inner.Seek(offset, origin);
     public override void SetLength(long value) => throw new NotSupportedException();
     public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();

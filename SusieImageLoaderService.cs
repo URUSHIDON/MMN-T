@@ -328,6 +328,95 @@ public sealed class SusieImageLoaderService : IAsyncDisposable
         }
     }
 
+    /// <summary>
+    /// 書庫など、標準デコーダーではストリームを利用し、Susieが必要な場合だけ
+    /// メモリ入力を遅延生成する。標準デコード成功時の中間画像バッファ確保を避ける。
+    /// </summary>
+    public async Task<BitmapSource> LoadImageAsync(
+        Func<CancellationToken, Task<BitmapSource>> standardDecoder,
+        Func<CancellationToken, Task<ReadOnlyMemory<byte>>> readImageDataAsync,
+        string extension,
+        SusieLoaderMode mode,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(standardDecoder);
+        ArgumentNullException.ThrowIfNull(readImageDataAsync);
+        ArgumentException.ThrowIfNullOrWhiteSpace(extension);
+        cancellationToken.ThrowIfCancellationRequested();
+
+        if (mode == SusieLoaderMode.StandardOnly)
+            return await standardDecoder(cancellationToken).ConfigureAwait(false);
+
+        using (await _operationGate.EnterReadAsync(cancellationToken).ConfigureAwait(false))
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            await InitializeCoreAsync(cancellationToken).ConfigureAwait(false);
+
+            async Task<BitmapSource> DecodeWithSusieAsync()
+            {
+                ReadOnlyMemory<byte> imageData = await readImageDataAsync(cancellationToken)
+                    .ConfigureAwait(false);
+                if (imageData.IsEmpty)
+                    throw new InvalidDataException("書庫画像データが空です。");
+                return await LoadWithSusieAsync(imageData, extension, cancellationToken)
+                    .ConfigureAwait(false);
+            }
+
+            if (mode == SusieLoaderMode.SusieOnly)
+                return await DecodeWithSusieAsync().ConfigureAwait(false);
+
+            if (mode == SusieLoaderMode.StandardFirst)
+            {
+                Exception standardError;
+                try
+                {
+                    return await standardDecoder(cancellationToken).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+                {
+                    throw;
+                }
+                catch (Exception ex)
+                {
+                    standardError = ex;
+                }
+
+                try
+                {
+                    return await DecodeWithSusieAsync().ConfigureAwait(false);
+                }
+                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+                {
+                    throw;
+                }
+                catch (Exception susieError)
+                {
+                    throw new InvalidOperationException(
+                        $"標準ストリームローダーとSusieローダーの両方で画像を読み込めませんでした。標準: {standardError.Message} / Susie: {susieError.Message}",
+                        new AggregateException(standardError, susieError));
+                }
+            }
+
+            if (mode == SusieLoaderMode.SusieFirst)
+            {
+                try
+                {
+                    return await DecodeWithSusieAsync().ConfigureAwait(false);
+                }
+                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+                {
+                    throw;
+                }
+                catch
+                {
+                    return await standardDecoder(cancellationToken).ConfigureAwait(false);
+                }
+            }
+
+            return await standardDecoder(cancellationToken).ConfigureAwait(false);
+        }
+    }
+
     /// <summary>メモリ上の画像データを標準デコーダー/Susie IFの順序設定に従って展開する。</summary>
     public async Task<BitmapSource> LoadImageAsync(
         ReadOnlyMemory<byte> imageData,

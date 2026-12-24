@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Collections.Concurrent;
 using System.IO;
 using System.Runtime.InteropServices;
@@ -361,18 +362,102 @@ public sealed class ImageCacheService : IDisposable
             return Task.FromResult(DecodeBitmap(stream));
     }
 
+    /// <summary>
+    /// 呼び出し元が所有するストリームから画像をデコードする。
+    /// BitmapCacheOption.OnLoadにより、戻り値はストリームの寿命に依存しない。
+    /// </summary>
+    public static BitmapSource DecodeStream(
+        Stream stream,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(stream);
+        cancellationToken.ThrowIfCancellationRequested();
+
+        if (stream.CanSeek)
+        {
+            BitmapSource directBitmap = DecodeBitmap(stream);
+            cancellationToken.ThrowIfCancellationRequested();
+            return directBitmap;
+        }
+
+        // WPFのWICデコーダーはseek可能な入力を必要とする。
+        // 非seekable書庫ストリームを直接渡すと遅延デコーダー経路に入り、
+        // BitmapDecoder.Createが1x1のフレームを返すケースがある。
+        // 圧縮画像全体をMemoryStreamやWIC内部メモリへ複製しないよう、
+        // DeleteOnClose付き一時ファイルへ逐次退避してFileStreamからデコードする。
+        string temporaryPath = Path.Combine(
+            Path.GetTempPath(), $"MangaMeeyaNext-decode-{Guid.NewGuid():N}.tmp");
+        try
+        {
+            using var seekableStream = new FileStream(
+                temporaryPath,
+                FileMode.CreateNew,
+                FileAccess.ReadWrite,
+                FileShare.Read | FileShare.Delete,
+                bufferSize: 128 * 1024,
+                options: FileOptions.SequentialScan | FileOptions.DeleteOnClose);
+
+            byte[] buffer = ArrayPool<byte>.Shared.Rent(128 * 1024);
+            try
+            {
+                while (true)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    int read = stream.Read(buffer, 0, buffer.Length);
+                    if (read == 0) break;
+                    seekableStream.Write(buffer, 0, read);
+                }
+            }
+            finally
+            {
+                ArrayPool<byte>.Shared.Return(buffer);
+            }
+
+            cancellationToken.ThrowIfCancellationRequested();
+            seekableStream.Position = 0;
+            BitmapSource bitmap = DecodeBitmap(seekableStream);
+            cancellationToken.ThrowIfCancellationRequested();
+            return bitmap;
+        }
+        finally
+        {
+            // DeleteOnCloseを主経路とし、例外時も残存ファイルがあれば回収する。
+            try
+            {
+                if (File.Exists(temporaryPath))
+                    File.Delete(temporaryPath);
+            }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+        }
+    }
+
     private static BitmapSource DecodeBitmap(Stream stream)
     {
         BitmapDecoder decoder = BitmapDecoder.Create(
             stream, BitmapCreateOptions.PreservePixelFormat, BitmapCacheOption.OnLoad);
+        return GetFrozenFrame(decoder);
+    }
+
+    private static BitmapSource GetFrozenFrame(BitmapDecoder decoder)
+    {
         if (decoder.Frames.Count == 0)
             throw new InvalidDataException("画像フレームがありません。");
 
         BitmapSource frame = decoder.Frames[0];
-        if (frame.CanFreeze) frame.Freeze();
-        if (!frame.IsFrozen)
-            throw new InvalidOperationException("画像をバックグラウンドスレッドから安全に利用できません。");
-        return frame;
+        if (frame.CanFreeze)
+        {
+            frame.Freeze();
+            return frame;
+        }
+
+        // OnLoadでもFrameがFreeze不可になる形式/プロバイダーはCachedBitmapへ画素を実体化する。
+        var cachedFrame = new CachedBitmap(
+            frame, BitmapCreateOptions.PreservePixelFormat, BitmapCacheOption.OnLoad);
+        if (cachedFrame.CanFreeze) cachedFrame.Freeze();
+        if (!cachedFrame.IsFrozen)
+            throw new InvalidOperationException("デコード画像をバックグラウンドスレッドから安全に共有できません。");
+        return cachedFrame;
     }
 
     private static long EstimateDecodedBytes(BitmapSource bitmap)

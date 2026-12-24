@@ -571,23 +571,28 @@ namespace MangaMeeyaNext
             {
                 return _imageCache.GetDecodedAsync(
                     sourceKey,
-                    async token =>
-                    {
-                        using MemoryStream imageStream = await source.Collection
-                            .OpenImageAsync(source.Entry, token).ConfigureAwait(false);
-                        if (!imageStream.TryGetBuffer(out ArraySegment<byte> segment) ||
-                            segment.Array is null)
-                            throw new InvalidDataException("書庫画像データをメモリ入力として参照できません。");
+                    token => _susieLoader.LoadImageAsync(
+                        standardToken =>
+                        {
+                            using Stream imageStream = source.Collection.OpenImageDecodeStream(
+                                source.Entry, standardToken);
+                            return Task.FromResult(
+                                ImageCacheService.DecodeStream(imageStream, standardToken));
+                        },
+                        async susieToken =>
+                        {
+                            using MemoryStream imageStream = await source.Collection
+                                .OpenImageAsync(source.Entry, susieToken).ConfigureAwait(false);
+                            if (!imageStream.TryGetBuffer(out ArraySegment<byte> segment) ||
+                                segment.Array is null)
+                                throw new InvalidDataException("書庫画像データをメモリ入力として参照できません。");
 
-                        var imageData = new ReadOnlyMemory<byte>(
-                            segment.Array, segment.Offset, checked((int)imageStream.Length));
-                        return await _susieLoader.LoadImageAsync(
-                            imageData,
-                            Path.GetExtension(source.Entry.EntryPath),
-                            standardToken => ImageCacheService.DecodeMemoryAsync(imageData, standardToken),
-                            _activeSusieLoaderMode,
-                            token).ConfigureAwait(false);
-                    },
+                            return new ReadOnlyMemory<byte>(
+                                segment.Array, segment.Offset, checked((int)imageStream.Length));
+                        },
+                        Path.GetExtension(source.Entry.EntryPath),
+                        _activeSusieLoaderMode,
+                        token),
                     cancellationToken);
             }
 
