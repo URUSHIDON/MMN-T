@@ -1854,6 +1854,36 @@ internal static class Program
             Equal(true, rejected);
         });
 
+        Run("指定した書庫のキャッシュだけを解放しピン留めも解除", async () =>
+        {
+            using var cache = new ImageCacheService(128);
+            static BitmapSource CreateFrozenImage()
+            {
+                var bitmap = BitmapSource.Create(
+                    2, 2, 96, 96, PixelFormats.Bgra32, null, new byte[16], 8);
+                bitmap.Freeze();
+                return bitmap;
+            }
+
+            const string oldArchiveKey = "archive://retired-book/0";
+            const string activeArchiveKey = "archive://active-book/0";
+            await cache.GetDecodedAsync(oldArchiveKey, _ => Task.FromResult(CreateFrozenImage()));
+            await cache.GetDecodedAsync(activeArchiveKey, _ => Task.FromResult(CreateFrozenImage()));
+            cache.SetPinnedKeys(new[] { oldArchiveKey, activeArchiveKey });
+
+            cache.RemoveCachedKeys(new[] { oldArchiveKey });
+            Equal(false, cache.IsCachedKey(oldArchiveKey));
+            Equal(true, cache.IsCachedKey(activeArchiveKey));
+            Equal(16L, cache.CurrentBytes);
+
+            // 旧キーが再登録された場合も、以前のピン留め状態を引き継がずLRU対象になる。
+            await cache.GetDecodedAsync(oldArchiveKey, _ => Task.FromResult(CreateFrozenImage()));
+            cache.SetBudget(16);
+            Equal(false, cache.IsCachedKey(oldArchiveKey));
+            Equal(true, cache.IsCachedKey(activeArchiveKey));
+            Equal(16L, cache.CurrentBytes);
+        });
+
         Run("LRUは最近使われていない画像から解放", () =>
         {
             var cache = new WeightedLruCache<string, string>(10, StringComparer.OrdinalIgnoreCase);
@@ -1971,6 +2001,8 @@ internal static class Program
 
             releaseArchive.SetResult(CreateFrozenImage());
             await scopedWait.WaitAsync(TimeSpan.FromSeconds(5));
+            cache.RemoveCachedKeys(new[] { "archive://old-book/0" });
+            Equal(false, cache.IsCachedKey("archive://old-book/0"));
             Equal(false, unrelatedLoad.IsCompleted);
 
             releaseUnrelated.SetResult(CreateFrozenImage());

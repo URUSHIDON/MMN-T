@@ -160,6 +160,13 @@ public sealed class ImageCacheService : IDisposable
     public void SetPinnedKeys(IEnumerable<string> cacheKeys) =>
         _cache.SetPinnedKeys(cacheKeys);
 
+    /// <summary>
+    /// 読み込み完了済みの指定キーだけをキャッシュとピン留め対象から除去する。
+    /// 呼び出し元は対象キーの進行中読み込みを先に待機すること。
+    /// </summary>
+    public void RemoveCachedKeys(IEnumerable<string> cacheKeys) =>
+        _cache.RemoveKeys(cacheKeys);
+
     public Task<BitmapSource> GetAsync(
         string path, CancellationToken cancellationToken = default)
     {
@@ -481,6 +488,28 @@ public sealed class WeightedLruCache<TKey, TValue> where TKey : notnull
             _pinned.Clear();
             _currentWeight = 0;
         }
+    }
+
+    /// <summary>指定キーのキャッシュ項目とピン留めを同じロック内で除去する。</summary>
+    public int RemoveKeys(IEnumerable<TKey> keys)
+    {
+        ArgumentNullException.ThrowIfNull(keys);
+        TKey[] requestedKeys = keys.Distinct(_entries.Comparer).ToArray();
+        int removed = 0;
+        lock (_sync)
+        {
+            foreach (TKey key in requestedKeys)
+            {
+                _pinned.Remove(key);
+                if (!_entries.TryGetValue(key, out LinkedListNode<Entry>? node))
+                    continue;
+
+                RemoveNode(node);
+                removed++;
+            }
+        }
+
+        return removed;
     }
 
     private void EvictUntilFits(long incomingWeight)
