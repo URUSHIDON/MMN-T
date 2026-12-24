@@ -29,6 +29,22 @@ internal static class Program
             Equal("R>D", GesturePathRecognizer.Recognize(points, settings));
         });
 
+        Run("長いジェスチャー軌跡を再帰スタックに依存せず認識する", () =>
+        {
+            const int pointCount = 20000;
+            var points = new Point[pointCount];
+            for (int i = 0; i < pointCount; i++)
+                points[i] = new Point(i, i * 0.1 + Math.Sin(i * 0.1) * 0.5);
+
+            var settings = new GestureSettings
+            {
+                MinimumDistance = 35,
+                Strictness = 65,
+                AllowDiagonal = true
+            };
+            Equal("R", GesturePathRecognizer.Recognize(points, settings));
+        });
+
         Run("ジェスチャー認識は8方向設定で斜め方向を認識する", () =>
         {
             var settings = new GestureSettings { AllowDiagonal = true };
