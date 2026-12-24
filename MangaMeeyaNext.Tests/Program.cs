@@ -433,6 +433,7 @@ internal static class Program
             }, cancellation.Token);
 
             await started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            Equal(1, cache.PendingReadCount);
             cancellation.Cancel();
             bool wasCancelled = false;
             try { await waiter; }
