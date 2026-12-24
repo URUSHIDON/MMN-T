@@ -2574,7 +2574,7 @@ internal static class Program
         });
 
 
-        await RunAsync("書庫の非シーク可能ストリームを形式別WPFデコーダーで正しくデコード", async () =>
+        await RunAsync("書庫の非シーク可能ストリームを一時ファイル経由で正しくデコード", async () =>
         {
             string path = Path.Combine(Path.GetTempPath(), $"mangameeya-archive-stream-{Guid.NewGuid():N}.zip");
             var fixtures = new (string Name, byte[] Bytes)[]
