@@ -57,6 +57,24 @@ namespace MangaMeeyaNext
             ConfigureActionCombo(MiddleButtonCombo, settings.MiddleButtonAction);
             ConfigureActionCombo(XButton1Combo, settings.XButton1Action);
             ConfigureActionCombo(XButton2Combo, settings.XButton2Action);
+            Loaded += (_, _) => ShowExistingConflicts();
+        }
+
+        private void ShowExistingConflicts()
+        {
+            var conflicts = KeyConfigSettings.FindConflicts(_settings.KeyboardBindings);
+            if (conflicts.Count == 0) return;
+
+            string details = string.Join(Environment.NewLine, conflicts.Select(conflict =>
+                $"・{conflict.Gesture}: {GetCommandDisplayName(conflict.FirstCommandId)} / " +
+                $"{GetCommandDisplayName(conflict.ConflictingCommandId)}"));
+            MessageBox.Show(
+                this,
+                "keyconfig.json に重複したキー割り当てがあります。設定値は自動変更していません。\n" +
+                "重複を解消してから保存してください。\n\n" + details,
+                "既存のキー割り当ての重複",
+                MessageBoxButton.OK,
+                MessageBoxImage.Warning);
         }
 
         private void BuildKeyboardBindingRows()
