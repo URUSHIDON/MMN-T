@@ -63,6 +63,12 @@ namespace MangaMeeyaNext
                 (System.Windows.Input.Key.T,
                  System.Windows.Input.ModifierKeys.Control | System.Windows.Input.ModifierKeys.Shift),
                 ("__reserved.ToggleToolBar", "Ctrl+Shift+T"));
+            assigned.Add(
+                (System.Windows.Input.Key.F11, System.Windows.Input.ModifierKeys.None),
+                ("__reserved.ToggleFullScreen", "F11"));
+            assigned.Add(
+                (System.Windows.Input.Key.Escape, System.Windows.Input.ModifierKeys.None),
+                ("__reserved.ExitFullScreen", "Escape"));
 
             foreach (KeyBindingSetting? binding in bindings)
             {

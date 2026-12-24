@@ -1209,7 +1209,9 @@ internal static class Program
             Equal(true, CommandCatalog.PointerCommands.All(x => x.CanAssignToPointer && x.IsImplemented));
             Equal(true, CommandCatalog.ToolbarCommands.All(x => x.CanShowInToolbar && x.IsImplemented));
             Equal(true, CommandCatalog.All.All(x => CommandCatalog.Find(x.CommandId) == x));
-            Equal(12, CommandCatalog.All.Count);
+            Equal(18, CommandCatalog.All.Count);
+            Equal(true, CommandCatalog.All.Where(x => x.CommandId.StartsWith("Toggle", StringComparison.Ordinal))
+                .All(x => x.IsImplemented && x.CanAssignToKeyboard && x.CanAssignToPointer && x.CanShowInToolbar));
             Equal(true, CommandCatalog.Find("GoToPage") is { IsImplemented: true, CanAssignToKeyboard: true, CanAssignToPointer: true, CanShowInToolbar: true });
             Equal(true, CommandCatalog.Find("ShowThumbnails") is { IsImplemented: true, CanAssignToKeyboard: true, CanAssignToPointer: true, CanShowInToolbar: true });
         });
@@ -1245,13 +1247,15 @@ internal static class Program
                 new KeyBindingSetting
                 {
                     CommandId = "NextPage",
-                    Gestures = "Ctrl+Shift+M;Control+Shift+T"
+                    Gestures = "Ctrl+Shift+M;Control+Shift+T;F11;Escape"
                 }
             };
             var conflicts = KeyConfigSettings.FindConflicts(bindings);
-            Equal(2, conflicts.Count);
+            Equal(4, conflicts.Count);
             Equal("__reserved.ToggleMenuBar", conflicts[0].FirstCommandId);
             Equal("__reserved.ToggleToolBar", conflicts[1].FirstCommandId);
+            Equal("__reserved.ToggleFullScreen", conflicts[2].FirstCommandId);
+            Equal("__reserved.ExitFullScreen", conflicts[3].FirstCommandId);
             Equal("NextPage", conflicts[0].ConflictingCommandId);
             Equal("NextPage", conflicts[1].ConflictingCommandId);
         });
@@ -1366,16 +1370,18 @@ internal static class Program
             Equal(ToolbarDisplayMode.IconOnly, settings.DisplayMode);
         });
 
-        Run("ツールバーは実装済み12コマンドを候補として保持できる", () =>
+        Run("ツールバーは実装済み18コマンドを候補として保持できる", () =>
         {
             var settings = new ToolbarSettings();
             settings.Normalize();
-            Equal(12, settings.Buttons.Count);
+            Equal(18, settings.Buttons.Count);
             Equal(true, settings.Buttons.All(x => CommandCatalog.Find(x.CommandId)?.CanShowInToolbar == true));
             Equal(true, settings.Buttons.Where(x => x.CommandId is "FirstPage" or "LastPage" or "FitHeight" or "OriginalSize")
                 .All(x => !x.IsVisible));
             Equal(false, settings.Buttons.Single(x => x.CommandId == "GoToPage").IsVisible);
             Equal(false, settings.Buttons.Single(x => x.CommandId == "ShowThumbnails").IsVisible);
+            Equal(true, settings.Buttons.Where(x => x.CommandId.StartsWith("Toggle", StringComparison.Ordinal))
+                .All(x => !x.IsVisible));
         });
 
         Run("ジェスチャー設定も共通コマンドカタログの全ポインター操作を利用", () =>
