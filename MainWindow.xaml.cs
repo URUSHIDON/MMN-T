@@ -47,6 +47,7 @@ namespace MangaMeeyaNext
         private MouseButton _gestureButton;
         private Point _gestureStartPoint;
         private readonly List<Point> _gesturePoints = new();
+        private readonly GesturePathLengthTracker _gesturePathLength = new();
         private readonly PointCollection _gestureTrailPoints = new();
         private int _lastGesturePreviewPointCount;
         private ZoomMode _zoomMode = ZoomMode.FitWindow;
@@ -1571,8 +1572,10 @@ namespace MangaMeeyaNext
                 _lastGesturePreviewPointCount = 0;
                 _gestureStartPoint = e.GetPosition(ImageViewport);
                 _gesturePoints.Clear();
+                _gesturePathLength.Reset();
                 _gestureTrailPoints.Clear();
                 _gesturePoints.Add(_gestureStartPoint);
+                _gesturePathLength.Add(_gestureStartPoint);
                 if (_gestureSettings.ShowTrail)
                     _gestureTrailPoints.Add(_gestureStartPoint);
                 ImageViewport.CaptureMouse();
@@ -1604,11 +1607,12 @@ namespace MangaMeeyaNext
             if (_gesturePoints.Count == 0 || (point - _gesturePoints[^1]).Length >= 2.5)
             {
                 _gesturePoints.Add(point);
+                _gesturePathLength.Add(point);
                 if (_gestureSettings.ShowTrail)
                     _gestureTrailPoints.Add(point);
             }
 
-            if (GetGesturePathLength(_gesturePoints) >= _gestureSettings.MinimumDistance)
+            if (_gesturePathLength.Length >= _gestureSettings.MinimumDistance)
                 _gestureMoved = true;
 
             UpdateGestureOverlay();
@@ -1623,12 +1627,13 @@ namespace MangaMeeyaNext
             if (_gesturePoints.Count == 0 || (point - _gesturePoints[^1]).Length >= 1)
             {
                 _gesturePoints.Add(point);
+                _gesturePathLength.Add(point);
                 if (_gestureSettings.ShowTrail)
                     _gestureTrailPoints.Add(point);
             }
 
             bool recognized = _gestureMoved &&
-                GetGesturePathLength(_gesturePoints) >= _gestureSettings.MinimumDistance;
+                _gesturePathLength.Length >= _gestureSettings.MinimumDistance;
             string gesture = recognized
                 ? GesturePathRecognizer.Recognize(_gesturePoints, _gestureSettings)
                 : string.Empty;
@@ -1670,6 +1675,7 @@ namespace MangaMeeyaNext
             _gestureInProgress = false;
             _gestureMoved = false;
             _gesturePoints.Clear();
+            _gesturePathLength.Reset();
             _lastGesturePreviewPointCount = 0;
             GestureOverlay.Visibility = Visibility.Collapsed;
             _gestureTrailPoints.Clear();
@@ -1693,14 +1699,6 @@ namespace MangaMeeyaNext
 
             ExecuteCommand(command);
             return true;
-        }
-
-        private static double GetGesturePathLength(IReadOnlyList<Point> points)
-        {
-            double length = 0;
-            for (int i = 1; i < points.Count; i++)
-                length += (points[i] - points[i - 1]).Length;
-            return length;
         }
 
         private void UpdateGestureOverlay()

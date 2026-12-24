@@ -49,6 +49,19 @@ internal static class Program
             Equal(false, PointerCommandAvailability.CanDispatch("OpenFile", -1));
         });
 
+        Run("ジェスチャー移動距離は新しい区間だけを累積しリセットできる", () =>
+        {
+            var tracker = new GesturePathLengthTracker();
+            Equal(0d, tracker.Add(new Point(0, 0)));
+            Equal(5d, tracker.Add(new Point(3, 4)));
+            Equal(5d, tracker.Add(new Point(3, 4)));
+            Equal(10d, tracker.Add(new Point(6, 8)));
+            tracker.Reset();
+            Equal(0d, tracker.Length);
+            Equal(0d, tracker.Add(new Point(10, 10)));
+            Equal(10d, tracker.Add(new Point(10, 20)));
+        });
+
         Run("ジェスチャー方向プレビューは4点ごとに更新し最終認識を間引かない", () =>
         {
             Equal(true, GesturePreviewThrottle.ShouldRefresh(0, 1));
