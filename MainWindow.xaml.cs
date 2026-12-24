@@ -545,15 +545,14 @@ namespace MangaMeeyaNext
             if (previous == null) return;
 
             int retiredArchiveEntryCount = _archiveImageSources.Count;
+            // キャッシュ待機のスナップショット取得より先に新規読み取りを止める。
+            previous.StopAcceptingReads();
             MemoryLifecycleDiagnostics.Record(
-                "書庫退役開始",
+                "書庫退役開始・読み取り受付停止",
                 _imageCache,
                 retiredArchiveEntryCount,
                 _archiveRetirementTasks.PendingCount,
                 _landscapeImageCache.PendingReadCount);
-
-            // キャッシュ待機のスナップショット取得より先に新規読み取りを止める。
-            previous.StopAcceptingReads();
             _displayRequestId++;
             _displayLoadCts?.Cancel();
             CancelPrefetch();
@@ -593,15 +592,22 @@ namespace MangaMeeyaNext
                         try
                         {
                             previous.Dispose();
-                        }
-                        finally
-                        {
                             MemoryLifecycleDiagnostics.Record(
-                                "書庫退役完了",
+                                "書庫破棄完了",
                                 _imageCache,
                                 retiredArchiveEntryCount,
                                 _archiveRetirementTasks.PendingCount,
                                 _landscapeImageCache.PendingReadCount);
+                        }
+                        catch
+                        {
+                            MemoryLifecycleDiagnostics.Record(
+                                "書庫破棄失敗",
+                                _imageCache,
+                                retiredArchiveEntryCount,
+                                _archiveRetirementTasks.PendingCount,
+                                _landscapeImageCache.PendingReadCount);
+                            throw;
                         }
                     }).ConfigureAwait(false);
             });
