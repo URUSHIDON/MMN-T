@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text.Json.Serialization;
@@ -52,6 +53,9 @@ namespace MangaMeeyaNext
 
         public void Normalize()
         {
+            if (!Enum.IsDefined(typeof(ToolbarDisplayMode), DisplayMode))
+                DisplayMode = ToolbarDisplayMode.IconOnly;
+
             if (Buttons == null || Buttons.Count == 0)
             {
                 Buttons = CreateDefaultButtons();

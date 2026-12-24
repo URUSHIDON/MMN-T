@@ -1341,6 +1341,31 @@ internal static class Program
             Equal("NextPage", settings.XButton2Action);
         });
 
+        Run("ジェスチャー設定のNaN・無限大は安全な既定値へ補正", () =>
+        {
+            var settings = new GestureSettings
+            {
+                MinimumDistance = double.NaN,
+                Strictness = double.PositiveInfinity
+            };
+            settings.Normalize();
+            Equal(35.0, settings.MinimumDistance);
+            Equal(65.0, settings.Strictness);
+
+            settings.MinimumDistance = double.NegativeInfinity;
+            settings.Strictness = double.NaN;
+            settings.Normalize();
+            Equal(35.0, settings.MinimumDistance);
+            Equal(65.0, settings.Strictness);
+        });
+
+        Run("不正なツールバー表示モードはアイコンのみへ補正", () =>
+        {
+            var settings = new ToolbarSettings { DisplayMode = (ToolbarDisplayMode)999 };
+            settings.Normalize();
+            Equal(ToolbarDisplayMode.IconOnly, settings.DisplayMode);
+        });
+
         Run("ツールバーは実装済み12コマンドを候補として保持できる", () =>
         {
             var settings = new ToolbarSettings();
