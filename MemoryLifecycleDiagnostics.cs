@@ -17,6 +17,7 @@ internal static class MemoryLifecycleDiagnostics
     private static readonly string LogPath = Path.Combine(
         Path.GetTempPath(), $"MangaMeeyaNext-memory-{Environment.ProcessId}.tsv");
     private static readonly object Sync = new();
+    private static bool _initialized;
 
     public static void Record(
         string stage,
@@ -56,11 +57,15 @@ internal static class MemoryLifecycleDiagnostics
 
             lock (Sync)
             {
-                bool writeHeader = !File.Exists(LogPath);
-                using var writer = new StreamWriter(LogPath, append: true, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
-                if (writeHeader)
+                using var writer = new StreamWriter(
+                    LogPath,
+                    append: _initialized,
+                    new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+                if (!_initialized)
                     writer.WriteLine("utc\tstage\tmanaged_bytes\theap_after_gc_bytes\tloh_after_gc_bytes\tprivate_bytes\tworking_set_bytes\tcache_bytes\tcache_budget_bytes\tcached_images\tinflight_loads\tarchive_entries\tpending_retirements\tpending_landscape_reads");
                 writer.WriteLine(string.Join('\t', values));
+                writer.Flush();
+                _initialized = true;
             }
         }
         catch
