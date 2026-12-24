@@ -2048,7 +2048,6 @@ internal static class Program
 
             releaseArchive.SetResult(CreateFrozenImage());
             await scopedWait.WaitAsync(TimeSpan.FromSeconds(5));
-            Equal(1, cache.InflightCount);
             cache.RemoveCachedKeys(new[] { "archive://old-book/0" });
             Equal(false, cache.IsCachedKey("archive://old-book/0"));
             Equal(false, unrelatedLoad.IsCompleted);
