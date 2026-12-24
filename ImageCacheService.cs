@@ -361,6 +361,21 @@ public sealed class ImageCacheService : IDisposable
             return Task.FromResult(DecodeBitmap(stream));
     }
 
+    /// <summary>
+    /// 呼び出し元が所有するストリームから画像をデコードする。
+    /// BitmapCacheOption.OnLoadにより、戻り値はストリームの寿命に依存しない。
+    /// </summary>
+    public static BitmapSource DecodeStream(
+        Stream stream,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(stream);
+        cancellationToken.ThrowIfCancellationRequested();
+        BitmapSource bitmap = DecodeBitmap(stream);
+        cancellationToken.ThrowIfCancellationRequested();
+        return bitmap;
+    }
+
     private static BitmapSource DecodeBitmap(Stream stream)
     {
         BitmapDecoder decoder = BitmapDecoder.Create(

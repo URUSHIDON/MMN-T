@@ -2574,6 +2574,70 @@ internal static class Program
         });
 
 
+        await RunAsync("書庫画像を中間MemoryStreamなしで標準ストリームデコード", async () =>
+        {
+            string path = Path.Combine(Path.GetTempPath(), $"mangameeya-archive-stream-{Guid.NewGuid():N}.zip");
+            byte[] pngBytes = CreateTinyPngBytes();
+            try
+            {
+                using (var file = new FileStream(path, FileMode.CreateNew, FileAccess.ReadWrite))
+                using (var zip = new System.IO.Compression.ZipArchive(
+                    file, System.IO.Compression.ZipArchiveMode.Create, leaveOpen: false))
+                {
+                    var entry = zip.CreateEntry("page.png");
+                    await using var stream = entry.Open();
+                    await stream.WriteAsync(pngBytes);
+                }
+
+                using var collection = ArchiveImageCollection.Open(path);
+                using Stream imageStream = collection.OpenImageDecodeStream(collection.Images[0]);
+                BitmapSource image = ImageCacheService.DecodeStream(imageStream);
+                Equal(2, image.PixelWidth);
+                Equal(2, image.PixelHeight);
+                Equal(true, image.IsFrozen);
+            }
+            finally
+            {
+                if (File.Exists(path)) File.Delete(path);
+            }
+        });
+
+        await RunAsync("書庫画像のデコードストリームを閉じるまでArchive破棄を待つ", async () =>
+        {
+            string path = Path.Combine(Path.GetTempPath(), $"mangameeya-archive-stream-dispose-{Guid.NewGuid():N}.zip");
+            byte[] pngBytes = CreateTinyPngBytes();
+            try
+            {
+                using (var file = new FileStream(path, FileMode.CreateNew, FileAccess.ReadWrite))
+                using (var zip = new System.IO.Compression.ZipArchive(
+                    file, System.IO.Compression.ZipArchiveMode.Create, leaveOpen: false))
+                {
+                    var entry = zip.CreateEntry("page.png");
+                    await using var stream = entry.Open();
+                    await stream.WriteAsync(pngBytes);
+                }
+
+                ArchiveImageCollection collection = ArchiveImageCollection.Open(path);
+                Stream imageStream = collection.OpenImageDecodeStream(collection.Images[0]);
+                var disposeStarted = new TaskCompletionSource(
+                    TaskCreationOptions.RunContinuationsAsynchronously);
+                Task disposeTask = Task.Run(() =>
+                {
+                    disposeStarted.TrySetResult();
+                    collection.Dispose();
+                });
+                await disposeStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+                await Task.Delay(50);
+                Equal(false, disposeTask.IsCompleted);
+                imageStream.Dispose();
+                await disposeTask.WaitAsync(TimeSpan.FromSeconds(5));
+            }
+            finally
+            {
+                if (File.Exists(path)) File.Delete(path);
+            }
+        });
+
         await RunAsync("別の書庫のエントリを誤って読み込まない", async () =>
         {
             string firstPath = Path.Combine(Path.GetTempPath(), $"mangameeya-owner-a-{Guid.NewGuid():N}.zip");
@@ -3193,6 +3257,29 @@ internal static class Program
             Equal(2, susieImage.PixelWidth);
             Equal(2, susieImage.PixelHeight);
             Equal(true, susieImage.IsFrozen);
+
+            bool unusedMemoryRead = false;
+            BitmapSource streamedStandardImage = await loader.LoadImageAsync(
+                _ => Task.FromResult(BitmapSource.Create(
+                    3, 2, 96, 96, PixelFormats.Bgra32, null, new byte[24], 12)),
+                _ =>
+                {
+                    unusedMemoryRead = true;
+                    return Task.FromResult(ReadOnlyMemory<byte>.Empty);
+                },
+                ".tst",
+                SusieLoaderMode.StandardOnly);
+            Equal(3, streamedStandardImage.PixelWidth);
+            Equal(false, unusedMemoryRead);
+
+            BitmapSource streamedSusieFallbackImage = await loader.LoadImageAsync(
+                _ => Task.FromException<BitmapSource>(
+                    new InvalidDataException("標準ストリームデコード失敗")),
+                _ => Task.FromResult(new ReadOnlyMemory<byte>(memoryInput)),
+                ".tst",
+                SusieLoaderMode.StandardFirst);
+            Equal(2, streamedSusieFallbackImage.PixelWidth);
+            Equal(true, streamedSusieFallbackImage.IsFrozen);
 
             BitmapSource memorySusieImage = await loader.LoadImageAsync(
                 new ReadOnlyMemory<byte>(memoryInput),

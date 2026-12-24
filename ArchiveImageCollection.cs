@@ -133,6 +133,36 @@ public sealed class ArchiveImageCollection : IDisposable
         }
     }
 
+    /// <summary>
+    /// 標準画像デコーダー用に書庫エントリのストリームを開く。
+    /// デコードとストリーム破棄が完了するまで画像展開用Archiveのゲートを保持する。
+    /// </summary>
+    public Stream OpenImageDecodeStream(
+        ArchiveImageEntry image,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(image);
+        cancellationToken.ThrowIfCancellationRequested();
+        ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposeState) != 0, this);
+        ValidateImageEntry(image);
+        IArchiveEntry entry = _imageEntries[image.Index];
+        ValidateReadableEntry(entry);
+
+        _archiveGate.Wait(cancellationToken);
+        try
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposeState) != 0, this);
+            Stream inner = entry.OpenEntryStream();
+            return new ArchiveEntryLeaseStream(inner, _archiveGate);
+        }
+        catch
+        {
+            _archiveGate.Release();
+            throw;
+        }
+    }
+
     private void ValidateImageEntry(ArchiveImageEntry image)
     {
         if (image.Index < 0 || image.Index >= _imageEntries.Length ||
