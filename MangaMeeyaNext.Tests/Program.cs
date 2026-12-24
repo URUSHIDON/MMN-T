@@ -2646,6 +2646,30 @@ internal static class Program
             }
         });
 
+        await RunAsync("書庫退役タスクは終了処理で完了を待ち新規登録を停止", async () =>
+        {
+            var tracker = new ArchiveRetirementTaskTracker();
+            var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            Task retirement = Task.Run(async () =>
+            {
+                started.TrySetResult();
+                await release.Task;
+            });
+            tracker.Track(retirement);
+            await started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+
+            Task shutdown = tracker.StopAndWaitForPendingAsync();
+            await Task.Delay(25);
+            Equal(false, shutdown.IsCompleted);
+            release.SetResult();
+            await shutdown.WaitAsync(TimeSpan.FromSeconds(5));
+
+            bool rejected = false;
+            try { tracker.Track(Task.CompletedTask); }
+            catch (InvalidOperationException) { rejected = true; }
+            Equal(true, rejected);
+        });
         await RunAsync("書庫画像のデコードストリームを閉じるまでArchive破棄を待つ", async () =>
         {
             string path = Path.Combine(Path.GetTempPath(), $"mangameeya-archive-stream-dispose-{Guid.NewGuid():N}.zip");
@@ -2663,6 +2687,12 @@ internal static class Program
 
                 ArchiveImageCollection collection = ArchiveImageCollection.Open(path);
                 Stream imageStream = collection.OpenImageDecodeStream(collection.Images[0]);
+                collection.StopAcceptingReads();
+                bool newReadRejected = false;
+                try { using var ignored = collection.OpenImageDecodeStream(collection.Images[0]); }
+                catch (ObjectDisposedException) { newReadRejected = true; }
+                Equal(true, newReadRejected);
+                Equal(true, imageStream.CanRead);
                 var disposeStarted = new TaskCompletionSource(
                     TaskCreationOptions.RunContinuationsAsynchronously);
                 Task disposeTask = Task.Run(() =>
