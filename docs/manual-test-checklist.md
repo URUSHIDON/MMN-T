@@ -121,7 +121,7 @@
 | E-22 | 異bit数間の名前付きパイプ | x86サーバー↔x64クライアント、x64サーバー↔x86クライアントでPingを往復 | 双方向とも要求IDと成功応答が一致する | CI確認 |
 | E-23 | ブリッジ異常終了・応答停止 | SusieBridgeProcessManager経由でブリッジを外部から強制終了/応答停止させる | 対象プラグインのブリッジだけが破棄され、タイムアウト・異常終了を個別エラーとして扱う | キャンセル/要求タイムアウト/再起動はCI成功（run 50982255279）。外部強制終了・ネイティブクラッシュの隔離は未確認 |
 | E-24 | SPI返却メモリの所有権 | IFのGetPictureで返却HLOCALをブリッジ内でLock・コピー・Unlock・Freeする | ハンドルをIPCへ渡さず、解放後も受信したDIBデータが一致する | CI成功（run 50978688016、x86/x64テストIF） |
-| E-25 | ANSI/W APIの選択 | W APIあり/なしのテストプラグインでIF APIを呼び出す | W APIを優先し、未実装時はANSI経路または明示的な非対応扱いとなる | W API経路はCI成功。ANSI専用DLLのフォールバック試験待ち |
+| E-25 | ANSI/W APIの選択 | W APIあり/なしのテストプラグインでIF APIを呼び出す | W APIを優先し、未実装時はANSI経路または明示的な非対応扱いとなる | W API経路はCI成功。ANSI専用DLL（GetPluginInfo / IsSupported / GetPictureInfo / GetPicture）のx86/x64実ロード検証を追加、CI結果待ち。日本語パスと実在プラグインは実機確認待ち |
 | E-26 | IF/AX呼び出し系列 | テスト用IFとAXプラグインで基本API順序を確認 | IFはGetPluginInfo/IsSupported/GetPictureInfo/GetPictureを実行し、AXは別契約として扱う | IFの基本APIはCI成功。AX APIは未実装 |
 | E-27 | プラグインごとの個別プロセス | SusieBridgeProcessManagerから同じbit数のプラグインA/Bを起動し、一方を停止して他方へ要求する | プラグインごとに別のブリッジプロセスと接続が作成され、一方の停止後も他方が利用できる | CI成功（run 50982255279） |
 | E-28 | 名前付きパイプの分離・要求ID | x86/x64間のPingと、Susie IF要求の応答IDを確認 | 双方向IPCとIF要求の要求IDが一致する | CI成功（run 50982255279） |

@@ -1,0 +1,106 @@
+#include <windows.h>
+#include <string.h>
+#include <ctype.h>
+
+extern "C" __declspec(dllexport) int __stdcall GetPluginInfo(
+    int infoNumber, char* buffer, int bufferLength)
+{
+    const char* values[] = {
+        "00IN",
+        "MangaMeeyaNext CI ANSI Test IF",
+        "tst",
+        "ANSI-only CI Susie image plugin"
+    };
+    if (infoNumber < 0 || infoNumber >= 4 || buffer == nullptr || bufferLength <= 0)
+        return -1;
+    const size_t length = strlen(values[infoNumber]);
+    if (length + 1 > static_cast<size_t>(bufferLength))
+        return -1;
+    memcpy(buffer, values[infoNumber], length + 1);
+    return static_cast<int>(length);
+}
+
+extern "C" __declspec(dllexport) int __stdcall IsSupported(
+    HWND, const char* fileName, void*)
+{
+    if (fileName == nullptr)
+        return 0;
+    const char* extension = strrchr(fileName, '.');
+    return extension != nullptr && _stricmp(extension, ".tst") == 0 ? 1 : 0;
+}
+
+#pragma pack(push, 1)
+struct SusiePictureInfo
+{
+    LONG left, top, width, height;
+    WORD x_density, y_density;
+    short colorDepth;
+#ifdef _WIN64
+    char dummy[2];
+#endif
+    HLOCAL hInfo;
+};
+#pragma pack(pop)
+
+extern "C" __declspec(dllexport) int __stdcall GetPictureInfo(
+    const char* fileName, LONG_PTR lengthOrOffset, unsigned int flags, SusiePictureInfo* info)
+{
+    if (fileName == nullptr || info == nullptr || lengthOrOffset != 0 || flags != 0)
+        return 1;
+    const char* extension = strrchr(fileName, '.');
+    if (extension == nullptr || _stricmp(extension, ".tst") != 0)
+        return 2;
+    info->left = 1;
+    info->top = 2;
+    info->width = 640;
+    info->height = 480;
+    info->x_density = 96;
+    info->y_density = 96;
+    info->colorDepth = 24;
+    info->hInfo = nullptr;
+    return 0;
+}
+
+extern "C" __declspec(dllexport) int __stdcall GetPicture(
+    const char* fileName, LONG_PTR lengthOrOffset, unsigned int flags,
+    HLOCAL* infoHandle, HLOCAL* bitsHandle,
+    int (__stdcall* progress)(int, int, LONG_PTR), LONG_PTR userData)
+{
+    if (fileName == nullptr || infoHandle == nullptr || bitsHandle == nullptr ||
+        progress == nullptr || lengthOrOffset != 0 || flags != 0)
+        return 8;
+    const char* extension = strrchr(fileName, '.');
+    if (extension == nullptr || _stricmp(extension, ".tst") != 0)
+        return 2;
+
+    *infoHandle = nullptr;
+    *bitsHandle = nullptr;
+    HLOCAL info = LocalAlloc(LMEM_FIXED, sizeof(BITMAPINFOHEADER));
+    HLOCAL bits = LocalAlloc(LMEM_FIXED, 16);
+    if (info == nullptr || bits == nullptr) {
+        if (info != nullptr) LocalFree(info);
+        if (bits != nullptr) LocalFree(bits);
+        return 4;
+    }
+    BITMAPINFOHEADER* header = reinterpret_cast<BITMAPINFOHEADER*>(info);
+    ZeroMemory(header, sizeof(*header));
+    header->biSize = sizeof(BITMAPINFOHEADER);
+    header->biWidth = 2;
+    header->biHeight = 2;
+    header->biPlanes = 1;
+    header->biBitCount = 24;
+    header->biCompression = BI_RGB;
+    header->biSizeImage = 16;
+    header->biXPelsPerMeter = 3780;
+    header->biYPelsPerMeter = 3780;
+    const BYTE pixels[16] = {
+        0x01,0x02,0x03,0x04,0x05,0x06,0x00,0x00,
+        0x07,0x08,0x09,0x0A,0x0B,0x0C,0x00,0x00
+    };
+    memcpy(bits, pixels, sizeof(pixels));
+    *infoHandle = info;
+    *bitsHandle = bits;
+    progress(0, 1, userData);
+    progress(1, 1, userData);
+    return 0;
+}

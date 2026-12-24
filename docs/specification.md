@@ -1303,6 +1303,7 @@ GitHub ActionsのWindowsランナーで.NET 10 Windows Desktopターゲットを
 ### 23.2 未対応・制約
 - SusieDibDecoderによるWPF BitmapSource変換はSusieImageLoaderService・ImageCacheServiceを通じて通常ディスク画像のMainWindow表示経路へ統合済み。
 - 進捗UI・キャンセル、ANSI専用DLLでの日本語パス互換性、実プラグインでの多様なDIB（パレット/ビットフィールド/圧縮形式等）の互換性確認は後続工程。
+- ANSI APIフォールバックは、W APIを一切エクスポートしない専用テストDLLを用意し、GetPluginInfo / IsSupported / GetPictureInfo / GetPictureをx86/x64 Bridge経由で実ロードするCI検証を追加中。CI成功までは検証待ちとして扱う。
 - 現時点のDIB検証は安全な受け渡しのための基本検証であり、全DIB形式をデコードできることを意味しない。
 
 
