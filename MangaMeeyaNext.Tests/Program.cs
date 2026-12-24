@@ -2161,6 +2161,33 @@ internal static class Program
                 CacheBudgetCalculator.ResolveBytes(settings, 128UL * 1024 * 1024 * 1024));
         });
 
+        await RunAsync("画像キャッシュ破棄後はキャッシュ済み・新規キーの読み込みを拒否", async () =>
+        {
+            using var cache = new ImageCacheService(1024);
+            var bitmap = BitmapSource.Create(
+                2, 2, 96, 96, PixelFormats.Bgra32, null, new byte[16], 8);
+            bitmap.Freeze();
+            await cache.GetDecodedAsync("cached-before-dispose", _ => Task.FromResult<BitmapSource>(bitmap));
+
+            cache.Dispose();
+            int decodeCount = 0;
+            foreach (string key in new[] { "cached-before-dispose", "new-after-dispose" })
+            {
+                bool rejected = false;
+                try
+                {
+                    await cache.GetDecodedAsync(key, _ =>
+                    {
+                        Interlocked.Increment(ref decodeCount);
+                        return Task.FromResult<BitmapSource>(bitmap);
+                    });
+                }
+                catch (ObjectDisposedException) { rejected = true; }
+                Equal(true, rejected);
+            }
+            Equal(0, decodeCount);
+        });
+
         await RunAsync("WPF画像デコードはフリーズ済み画像を返しファイルをロックしない", async () =>
         {
             string path = Path.Combine(Path.GetTempPath(), $"mangameeya-cache-{Guid.NewGuid():N}.png");
