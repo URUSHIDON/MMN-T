@@ -852,7 +852,8 @@ namespace MangaMeeyaNext
                     ImageErrorDetailsToggle.Visibility = Visibility.Collapsed;
                     LeftPageErrorDetailsToggle.Visibility = RightPageErrorDetailsToggle.Visibility = Visibility.Collapsed;
                     UpdateErrorDetailVisibility();
-                    CurrentImage.Source = first;
+                    DisplayImageSourcePresenter.ShowSinglePage(
+                        CurrentImage, LeftPageImage, RightPageImage, first);
                     CurrentImage.Visibility = Visibility.Visible;
                     LeftPageImage.Visibility = RightPageImage.Visibility = Visibility.Collapsed;
                     LeftPageErrorPanel.Visibility = RightPageErrorPanel.Visibility = Visibility.Collapsed;
@@ -865,8 +866,10 @@ namespace MangaMeeyaNext
                 {
                     // 最後の奇数ページは片側を空白にして見開きレイアウトを維持する。
                     CurrentImage.Visibility = Visibility.Collapsed;
-                    LeftPageImage.Source = _rightToLeft ? second : first;
-                    RightPageImage.Source = _rightToLeft ? first : second;
+                    DisplayImageSourcePresenter.ShowSpread(
+                        CurrentImage, LeftPageImage, RightPageImage,
+                        _rightToLeft ? second : first,
+                        _rightToLeft ? first : second);
                     // 失敗・空白側に前のページのサイズが残らないよう、いったん自動サイズへ戻す。
                     if (LeftPageImage.Source is null)
                     {

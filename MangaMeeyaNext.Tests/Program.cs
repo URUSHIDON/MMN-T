@@ -17,6 +17,38 @@ internal static class Program
     [STAThread]
     private static async Task Main()
     {
+        Run("単ページと見開きの切替で非表示画像ソースを解放", () =>
+        {
+            static BitmapSource CreateImage(byte value)
+            {
+                var bitmap = BitmapSource.Create(2, 2, 96, 96, PixelFormats.Bgra32, null,
+                    Enumerable.Repeat(value, 16).ToArray(), 8);
+                bitmap.Freeze();
+                return bitmap;
+            }
+
+            var current = new System.Windows.Controls.Image();
+            var left = new System.Windows.Controls.Image();
+            var right = new System.Windows.Controls.Image();
+            BitmapSource singleImage = CreateImage(1);
+            BitmapSource leftImage = CreateImage(2);
+            BitmapSource rightImage = CreateImage(3);
+
+            DisplayImageSourcePresenter.ShowSpread(current, left, right, leftImage, rightImage);
+            Equal(true, current.Source is null);
+            Equal(true, ReferenceEquals(leftImage, left.Source));
+            Equal(true, ReferenceEquals(rightImage, right.Source));
+
+            DisplayImageSourcePresenter.ShowSinglePage(current, left, right, singleImage);
+            Equal(true, ReferenceEquals(singleImage, current.Source));
+            Equal(true, left.Source is null);
+            Equal(true, right.Source is null);
+
+            DisplayImageSourcePresenter.ShowSpread(current, left, right, leftImage, rightImage);
+            Equal(true, current.Source is null);
+            Equal(true, ReferenceEquals(leftImage, left.Source));
+            Equal(true, ReferenceEquals(rightImage, right.Source));
+        });
         Run("エラー表示内のマウス入力を閲覧領域の割り当てから除外する", () =>
         {
             Exception? failure = null;
