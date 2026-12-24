@@ -1,4 +1,6 @@
+using System;
 using System.Diagnostics;
+using System.IO;
 using System.Globalization;
 using System.Text;
 
@@ -57,7 +59,7 @@ internal static class MemoryLifecycleDiagnostics
                 bool writeHeader = !File.Exists(LogPath);
                 using var writer = new StreamWriter(LogPath, append: true, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
                 if (writeHeader)
-                    writer.WriteLine("utc\tstage\tmanaged_bytes\theap_bytes\tloh_bytes\tprivate_bytes\tworking_set_bytes\tcache_bytes\tcache_budget_bytes\tcached_images\tinflight_loads\tarchive_entries\tpending_retirements\tpending_landscape_reads");
+                    writer.WriteLine("utc\tstage\tmanaged_bytes\theap_after_gc_bytes\tloh_after_gc_bytes\tprivate_bytes\tworking_set_bytes\tcache_bytes\tcache_budget_bytes\tcached_images\tinflight_loads\tarchive_entries\tpending_retirements\tpending_landscape_reads");
                 writer.WriteLine(string.Join('\t', values));
             }
         }
