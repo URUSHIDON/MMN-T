@@ -331,6 +331,32 @@ internal static class Program
             Equal(2, openCount);
         });
 
+        await RunAsync("書庫切替時は横長画像読み取りの待機者後始末まで完了を待つ", async () =>
+        {
+            var cache = new ImageLandscapeCache();
+            var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            Task<bool> waiter = cache.GetAsync("retiring-image", _ =>
+            {
+                started.TrySetResult();
+                release.Task.GetAwaiter().GetResult();
+                return new MemoryStream(Array.Empty<byte>());
+            });
+
+            await started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            Task retirement = cache.ClearAndWaitForPendingReadsAsync();
+            bool wasCancelled = false;
+            try { await waiter.WaitAsync(TimeSpan.FromSeconds(5)); }
+            catch (OperationCanceledException) { wasCancelled = true; }
+            Equal(true, wasCancelled);
+            Equal(1, cache.PendingReadCount);
+            Equal(false, retirement.IsCompleted);
+
+            release.SetResult();
+            await retirement.WaitAsync(TimeSpan.FromSeconds(5));
+            Equal(0, cache.PendingReadCount);
+        });
+
         await RunAsync("最後の待機者がキャンセルした横長画像判定は未開始の読み取り枠待ちも中止する", async () =>
         {
             var cache = new ImageLandscapeCache();
