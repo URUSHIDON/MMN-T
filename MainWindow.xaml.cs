@@ -500,6 +500,12 @@ namespace MangaMeeyaNext
                 _pendingPageDelta = 0;
                 _currentIndex = 0;
                 _lastNavigationDirection = 1;
+                MemoryLifecycleDiagnostics.Record(
+                    "書庫読み込み完了",
+                    _imageCache,
+                    _archiveImageSources.Count,
+                    _archiveRetirementTasks.PendingCount,
+                    _landscapeImageCache.PendingReadCount);
                 ShowCurrentImage();
             }
             catch (OperationCanceledException) when (requestCts.IsCancellationRequested)
@@ -538,8 +544,15 @@ namespace MangaMeeyaNext
             ArchiveImageCollection? previous = _activeArchive;
             if (previous == null) return;
 
+            int retiredArchiveEntryCount = _archiveImageSources.Count;
             // キャッシュ待機のスナップショット取得より先に新規読み取りを止める。
             previous.StopAcceptingReads();
+            MemoryLifecycleDiagnostics.Record(
+                "書庫退役開始・読み取り受付停止",
+                _imageCache,
+                retiredArchiveEntryCount,
+                _archiveRetirementTasks.PendingCount,
+                _landscapeImageCache.PendingReadCount);
             _displayRequestId++;
             _displayLoadCts?.Cancel();
             CancelPrefetch();
@@ -558,11 +571,45 @@ namespace MangaMeeyaNext
                         await _imageCache.WaitForPendingLoadsAsync(previousArchiveKeys)
                             .ConfigureAwait(false);
                         await landscapeReads.ConfigureAwait(false);
+                        MemoryLifecycleDiagnostics.Record(
+                            "旧書庫読み込み完了",
+                            _imageCache,
+                            retiredArchiveEntryCount,
+                            _archiveRetirementTasks.PendingCount,
+                            _landscapeImageCache.PendingReadCount);
                         // 旧書庫の読み込みが全て終わってから、その書庫のデコード画像だけを解放する。
                         // 新書庫・通常ファイルのキャッシュは維持し、旧書庫キーのピン留めも解除する。
                         _imageCache.RemoveCachedKeys(previousArchiveKeys);
+                        MemoryLifecycleDiagnostics.Record(
+                            "旧書庫キャッシュ除去",
+                            _imageCache,
+                            retiredArchiveEntryCount,
+                            _archiveRetirementTasks.PendingCount,
+                            _landscapeImageCache.PendingReadCount);
                     },
-                    previous.Dispose).ConfigureAwait(false);
+                    () =>
+                    {
+                        try
+                        {
+                            previous.Dispose();
+                            MemoryLifecycleDiagnostics.Record(
+                                "書庫破棄完了",
+                                _imageCache,
+                                retiredArchiveEntryCount,
+                                _archiveRetirementTasks.PendingCount,
+                                _landscapeImageCache.PendingReadCount);
+                        }
+                        catch
+                        {
+                            MemoryLifecycleDiagnostics.Record(
+                                "書庫破棄失敗",
+                                _imageCache,
+                                retiredArchiveEntryCount,
+                                _archiveRetirementTasks.PendingCount,
+                                _landscapeImageCache.PendingReadCount);
+                            throw;
+                        }
+                    }).ConfigureAwait(false);
             });
             _archiveRetirementTasks.Track(retirementTask);
         }

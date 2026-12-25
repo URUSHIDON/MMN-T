@@ -43,6 +43,11 @@ public sealed class ImageLandscapeCache
     private readonly HashSet<PendingRead> _activeReads = new();
     private long _generation;
 
+    public int PendingReadCount
+    {
+        get { lock (_gate) return _activeReads.Count; }
+    }
+
     public bool TryGet(string key, out bool isLandscape)
     {
         ArgumentNullException.ThrowIfNull(key);

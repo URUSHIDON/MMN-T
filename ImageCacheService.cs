@@ -133,6 +133,7 @@ public sealed class ImageCacheService : IDisposable
     }
 
     public int CachedCount => _cache.Count;
+    public int InflightCount => _inflight.Count;
     public long CurrentBytes => _cache.CurrentWeight;
     public long BudgetBytes => _cache.Capacity;
 

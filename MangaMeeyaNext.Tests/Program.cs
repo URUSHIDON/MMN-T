@@ -433,6 +433,7 @@ internal static class Program
             }, cancellation.Token);
 
             await started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            Equal(1, cache.PendingReadCount);
             cancellation.Cancel();
             bool wasCancelled = false;
             try { await waiter; }
@@ -2041,6 +2042,7 @@ internal static class Program
 
             await Task.WhenAll(archiveStarted.Task, unrelatedStarted.Task)
                 .WaitAsync(TimeSpan.FromSeconds(5));
+            Equal(2, cache.InflightCount);
 
             Task scopedWait = cache.WaitForPendingLoadsAsync(new[] { "archive://old-book/0" });
             Equal(false, scopedWait.IsCompleted);
@@ -2704,12 +2706,14 @@ internal static class Program
             });
             tracker.Track(retirement);
             await started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            Equal(1, tracker.PendingCount);
 
             Task shutdown = tracker.StopAndWaitForPendingAsync();
             await Task.Delay(25);
             Equal(false, shutdown.IsCompleted);
             release.SetResult();
             await shutdown.WaitAsync(TimeSpan.FromSeconds(5));
+            Equal(0, tracker.PendingCount);
 
             bool rejected = false;
             try { tracker.Track(Task.CompletedTask); }
