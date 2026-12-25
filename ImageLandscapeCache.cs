@@ -31,6 +31,8 @@ public sealed class ImageLandscapeCache
         public Task<bool> ReadTask { get; set; } = System.Threading.Tasks.Task.FromResult(false);
         public int WaiterCount { get; set; }
         public bool Completed { get; set; }
+        public TaskCompletionSource Drained { get; } =
+            new(TaskCreationOptions.RunContinuationsAsynchronously);
     }
 
     private readonly object _gate = new();
@@ -151,6 +153,7 @@ public sealed class ImageLandscapeCache
     private void CompletePendingRead(PendingRead pendingRead, Task<bool> completed)
     {
         bool disposeCancellation = false;
+        bool removedFromActiveReads = false;
         lock (_gate)
         {
             pendingRead.Completed = true;
@@ -169,11 +172,13 @@ public sealed class ImageLandscapeCache
 
             if (pendingRead.WaiterCount == 0)
             {
-                _activeReads.Remove(pendingRead);
+                removedFromActiveReads = _activeReads.Remove(pendingRead);
                 disposeCancellation = true;
             }
         }
 
+        if (removedFromActiveReads)
+            pendingRead.Drained.TrySetResult();
         if (disposeCancellation)
             pendingRead.Cancellation.Dispose();
     }
@@ -182,6 +187,7 @@ public sealed class ImageLandscapeCache
     {
         bool cancelRead = false;
         bool disposeCancellation = false;
+        bool removedFromActiveReads = false;
         lock (_gate)
         {
             pendingRead.WaiterCount--;
@@ -189,7 +195,7 @@ public sealed class ImageLandscapeCache
             {
                 if (pendingRead.Completed)
                 {
-                    _activeReads.Remove(pendingRead);
+                    removedFromActiveReads = _activeReads.Remove(pendingRead);
                     disposeCancellation = true;
                 }
                 else if (!pendingRead.ReadTask.IsCompleted)
@@ -217,6 +223,8 @@ public sealed class ImageLandscapeCache
                 // 読み取り完了の継続処理が先にCTSを破棄した場合は何もしない。
             }
         }
+        if (removedFromActiveReads)
+            pendingRead.Drained.TrySetResult();
         if (disposeCancellation)
             pendingRead.Cancellation.Dispose();
     }
@@ -231,13 +239,13 @@ public sealed class ImageLandscapeCache
     /// </summary>
     public Task ClearAndWaitForPendingReadsAsync()
     {
-        Task<bool>[] pendingReads;
+        PendingRead[] pendingReads;
         CancellationTokenSource previousGeneration;
         lock (_gate)
         {
             _generation++;
             _results.Clear();
-            pendingReads = _activeReads.Select(read => read.ReadTask).ToArray();
+            pendingReads = _activeReads.ToArray();
             _pending.Clear();
             previousGeneration = _generationCancellation;
             _generationCancellation = new CancellationTokenSource();
@@ -249,7 +257,7 @@ public sealed class ImageLandscapeCache
         return WaitForReadsToFinishAsync(pendingReads);
     }
 
-    private static async Task WaitForReadsToFinishAsync(Task<bool>[] pendingReads)
+    private static async Task WaitForReadsToFinishAsync(PendingRead[] pendingReads)
     {
         if (pendingReads.Length == 0)
             return;
@@ -258,7 +266,7 @@ public sealed class ImageLandscapeCache
         {
             // GetAsyncの待機側がキャンセル済みでも、実際の同期I/OとStream.Disposeの
             // 完了を待つ。ArchiveImageCollectionの破棄はこの後に行う。
-            await Task.WhenAll(pendingReads).ConfigureAwait(false);
+            await Task.WhenAll(pendingReads.Select(read => read.ReadTask)).ConfigureAwait(false);
         }
         catch (OperationCanceledException)
         {
@@ -268,5 +276,9 @@ public sealed class ImageLandscapeCache
         {
             // 個別ヘッダーの失敗で書庫解放を妨げない。
         }
+
+        // 読み取りTaskの完了直後はGetAsync側のfinallyがまだ実行中の可能性がある。
+        // 全待機者の後始末も終わってから戻ることで、旧世代のPendingRead参照を残さない。
+        await Task.WhenAll(pendingReads.Select(read => read.Drained.Task)).ConfigureAwait(false);
     }
 }
