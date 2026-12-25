@@ -6,6 +6,7 @@
 2. [仕様書](docs/specification.md)
 3. [手動テストチェックリスト](docs/manual-test-checklist.md)
 4. 必要に応じて [元機能対応表](docs/original-feature-matrix.md)
+5. ローカルでPull・Releaseビルドする場合は [ローカルビルド手順](docs/local-release-build-guide.md)
 
 ## 必須事項
 
@@ -19,4 +20,4 @@
 - コミットメッセージは日本語にする。
 - PR #13はユーザーの明示的な指示がない限り変更・Merge・Closeしない。
 
-新しいチャットでも、過去チャットの要約だけに依存せず、この文書・開発手法文書・GitHubの最新状態を作業開始時に確認してください。
+新しいチャットでも、過去チャットの要約だけに依存せず、この文書・開発手法文書・関連する仕様/テスト文書・GitHubの最新状態を作業開始時に確認してください。
