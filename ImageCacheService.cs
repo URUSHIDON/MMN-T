@@ -408,7 +408,8 @@ public sealed class ImageCacheService : IDisposable
         // 非seekable書庫ストリームを直接渡すと遅延デコーダー経路に入り、
         // BitmapDecoder.Createが1x1のフレームを返すケースがある。
         // 圧縮画像全体をMemoryStreamへ複製せず、DeleteOnClose付き一時ファイルへ逐次退避する。
-        long startedAt = Stopwatch.GetTimestamp();
+        bool traceTemporaryDecode = TemporaryDecodeDiagnostics.IsEnabled;
+        long startedAt = traceTemporaryDecode ? Stopwatch.GetTimestamp() : 0;
         long copiedBytes = 0;
         string outcome = "failed";
         string? temporaryPath = null;
@@ -438,7 +439,8 @@ public sealed class ImageCacheService : IDisposable
                     int read = stream.Read(buffer, 0, buffer.Length);
                     if (read == 0) break;
                     seekableStream.Write(buffer, 0, read);
-                    copiedBytes += read;
+                    if (traceTemporaryDecode)
+                        copiedBytes += read;
                 }
             }
             finally
@@ -474,8 +476,11 @@ public sealed class ImageCacheService : IDisposable
             catch (IOException) { }
             catch (UnauthorizedAccessException) { }
 
-            TemporaryDecodeDiagnostics.Record(
-                outcome, copiedBytes, Stopwatch.GetElapsedTime(startedAt).TotalMilliseconds);
+            if (traceTemporaryDecode)
+            {
+                TemporaryDecodeDiagnostics.Record(
+                    outcome, copiedBytes, Stopwatch.GetElapsedTime(startedAt).TotalMilliseconds);
+            }
         }
     }
 

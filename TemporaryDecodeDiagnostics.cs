@@ -16,6 +16,8 @@ internal static class TemporaryDecodeDiagnostics
     private static readonly string LogPath = Path.Combine(
         Path.GetTempPath(), $"MangaMeeyaNext-decode-temp-{Environment.ProcessId}.tsv");
     private static readonly object Sync = new();
+
+    public static bool IsEnabled => Enabled;
     private static long _totalCopiedBytes;
     private static long _attemptCount;
     private static long _successCount;
