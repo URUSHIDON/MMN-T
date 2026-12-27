@@ -851,6 +851,69 @@ internal static class Program
             }
         });
 
+        Run("画像読み込みスキップ拡張子はドット・大小文字・重複を正規化する", () =>
+        {
+            bool valid = ImageExtensionPolicy.TryNormalizeSkippedExtensions(
+                new[] { " exe ", ".MSI", "txt", "exe", "", "bad/path", ".tar.gz" },
+                out List<string> normalized,
+                out List<string> invalid);
+
+            Equal(false, valid);
+            Equal(true, normalized.SequenceEqual(new[] { ".exe", ".msi", ".txt" }));
+            Equal(2, invalid.Count);
+        });
+
+        Run("読み込みスキップ拡張子はSusie対応判定より優先される", () =>
+        {
+            foreach ((string path, string[] skipped) in new[]
+            {
+                ("archive/notes.TXT", new[] { ".txt" }),
+                ("archive/setup.EXE", new[] { ".exe" })
+            })
+            {
+                bool pluginSupportWasQueried = false;
+                bool candidate = ImageExtensionPolicy.IsImageCandidate(
+                    path,
+                    skipped,
+                    _ =>
+                    {
+                        pluginSupportWasQueried = true;
+                        return true;
+                    });
+
+                Equal(false, candidate);
+                Equal(false, pluginSupportWasQueried);
+            }
+        });
+
+        Run("WebPとSusie独自拡張子は画像候補となり、スキップ設定が優先される", () =>
+        {
+            Equal(true, ImageExtensionPolicy.IsImageCandidate("page.webp", Array.Empty<string>(), null));
+            Equal(true, ImageExtensionPolicy.IsImageCandidate("page.custom", Array.Empty<string>(), _ => true));
+            Equal(false, ImageExtensionPolicy.IsImageCandidate("page.custom", new[] { "CUSTOM" }, _ => true));
+        });
+
+        Run("画像読み込みスキップ拡張子の既定値とsettings.json互換性", () =>
+        {
+            var defaults = new AppSettings();
+            Equal(true, defaults.SkipImageExtensions.Contains(".exe"));
+            Equal(true, defaults.SkipImageExtensions.Contains(".msi"));
+            Equal(false, defaults.SkipImageExtensions.Contains(".txt"));
+
+            AppSettings restoredOld = System.Text.Json.JsonSerializer.Deserialize<AppSettings>("{}")!;
+            restoredOld.Normalize();
+            Equal(true, restoredOld.SkipImageExtensions.Contains(".exe"));
+
+            var configured = new AppSettings { SkipImageExtensions = new List<string> { "TXT", ".exe", "txt" } };
+            configured.Normalize();
+            Equal(true, configured.SkipImageExtensions.SequenceEqual(new[] { ".txt", ".exe" }));
+
+            string json = System.Text.Json.JsonSerializer.Serialize(configured);
+            AppSettings restored = System.Text.Json.JsonSerializer.Deserialize<AppSettings>(json)!;
+            restored.Normalize();
+            Equal(true, restored.SkipImageExtensions.SequenceEqual(configured.SkipImageExtensions));
+        });
+
         await RunAsync("フォルダー画像列挙は拡張子フィルター適用後に指定比較規則で整列する", async () =>
         {
             string directory = Path.Combine(Path.GetTempPath(), $"MangaMeeyaNext-folder-{Guid.NewGuid():N}");
