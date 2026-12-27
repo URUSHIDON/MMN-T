@@ -472,6 +472,7 @@ namespace MangaMeeyaNext
             CancelPendingPageSeek();
             _pendingPageDelta = 0;
             int requestId = ++_sourceOpenRequestId;
+            Func<string, bool> candidatePredicate = CreateImageCandidatePredicate();
             Mouse.OverrideCursor = Cursors.Wait;
             ArchiveImageCollection? opened = null;
             try
@@ -479,7 +480,7 @@ namespace MangaMeeyaNext
                 // 書庫を開く処理とエントリの自然順ソートはUIスレッド外で実行する。
                 opened = await Task.Run(
                     () => ArchiveImageCollection.Open(
-                        archivePath, isSupportedImage: IsSupportedImageFile),
+                        archivePath, isSupportedImage: candidatePredicate),
                     requestCts.Token);
                 requestCts.Token.ThrowIfCancellationRequested();
                 if (requestId != _sourceOpenRequestId)
@@ -766,6 +767,16 @@ namespace MangaMeeyaNext
                 extension => _activeSusieLoaderMode != SusieLoaderMode.StandardOnly &&
                     _susieLoader.SupportsExtension(extension));
 
+        private Func<string, bool> CreateImageCandidatePredicate()
+        {
+            string[] skippedExtensions = _settings.SkipImageExtensions.ToArray();
+            return path => ImageExtensionPolicy.IsImageCandidate(
+                path,
+                skippedExtensions,
+                extension => _activeSusieLoaderMode != SusieLoaderMode.StandardOnly &&
+                    _susieLoader.SupportsExtension(extension));
+        }
+
         private void ShowFileLoadMessage(string path, string summary, string detail)
         {
             if (_closeCleanupStarted) return;
@@ -819,13 +830,14 @@ namespace MangaMeeyaNext
             _pendingPageDelta = 0;
             var requestCts = new CancellationTokenSource();
             _folderEnumerationCts = requestCts;
+            Func<string, bool> candidatePredicate = CreateImageCandidatePredicate();
             Mouse.OverrideCursor = Cursors.Wait;
 
             try
             {
                 List<string> files = await FolderImageEnumerator.EnumerateAsync(
                     folderPath,
-                    IsSupportedImageFile,
+                    candidatePredicate,
                     NaturalFileNameComparer.Instance,
                     requestCts.Token);
 
