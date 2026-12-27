@@ -16,7 +16,7 @@ public sealed class ImageCacheService : IDisposable
     {
         private readonly object _sync = new();
         private readonly CancellationToken _shutdownToken;
-        private readonly Func<CancellationToken, Task<BitmapSource>> _load;
+        private readonly Func<CancellationToken, Func<Action, bool>, Task<BitmapSource>> _load;
         private readonly Action<InflightLoad> _onCompleted;
         private readonly Lazy<Task<BitmapSource>> _task;
         private CancellationTokenSource? _cancellation;
@@ -25,7 +25,7 @@ public sealed class ImageCacheService : IDisposable
 
         public InflightLoad(
             CancellationToken shutdownToken,
-            Func<CancellationToken, Task<BitmapSource>> load,
+            Func<CancellationToken, Func<Action, bool>, Task<BitmapSource>> load,
             Action<InflightLoad> onCompleted)
         {
             _shutdownToken = shutdownToken;
@@ -62,6 +62,19 @@ public sealed class ImageCacheService : IDisposable
             }
         }
 
+        private bool TryPublish(Action publish)
+        {
+            lock (_sync)
+            {
+                // 最後の待機者が離れる処理とキャッシュ登録を同じロックで直列化する。
+                if (_abandoned || _waiters == 0 || _shutdownToken.IsCancellationRequested)
+                    return false;
+
+                publish();
+                return true;
+            }
+        }
+
         public void ReleaseWaiter()
         {
             CancellationTokenSource? cancellation = null;
@@ -91,7 +104,7 @@ public sealed class ImageCacheService : IDisposable
             Task<BitmapSource> task;
             try
             {
-                task = _load(cancellation.Token);
+                task = _load(cancellation.Token, TryPublish);
             }
             catch
             {
@@ -237,7 +250,7 @@ public sealed class ImageCacheService : IDisposable
                     cacheKey,
                     key => new InflightLoad(
                         _shutdown.Token,
-                        token => LoadAndCacheAsync(key, decodeAsync, token),
+                        (token, tryPublish) => LoadAndCacheAsync(key, decodeAsync, token, tryPublish),
                         completed => RemoveInflight(key, completed)));
                 acquired = operation.TryAcquire(out sharedTask!);
             }
@@ -271,7 +284,8 @@ public sealed class ImageCacheService : IDisposable
     private async Task<BitmapSource> LoadAndCacheAsync(
         string cacheKey,
         Func<CancellationToken, Task<BitmapSource>> decodeAsync,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        Func<Action, bool> tryPublish)
     {
         bool slotAcquired = false;
         try
@@ -287,8 +301,9 @@ public sealed class ImageCacheService : IDisposable
             if (!bitmap.IsFrozen)
                 throw new InvalidOperationException("デコード画像をバックグラウンドスレッドから安全に共有できません。");
 
-            cancellationToken.ThrowIfCancellationRequested();
-            _cache.Add(cacheKey, bitmap, EstimateDecodedBytes(bitmap));
+            long decodedBytes = EstimateDecodedBytes(bitmap);
+            if (!tryPublish(() => _cache.Add(cacheKey, bitmap, decodedBytes)))
+                throw new OperationCanceledException(cancellationToken);
             return bitmap;
         }
         finally
