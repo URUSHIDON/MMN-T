@@ -173,8 +173,10 @@ namespace MangaMeeyaNext
             return paths.Any(path =>
                 Directory.Exists(path) ||
                 (File.Exists(path) &&
-                 (IsSupportedImageFile(path) ||
-                  ArchiveImageCollection.IsSupportedArchive(path))));
+                 (ArchiveImageCollection.IsSupportedArchive(path) ||
+                  (!IsSkippedImageFile(path) &&
+                   (IsSupportedImageFile(path) ||
+                    _activeSusieLoaderMode != SusieLoaderMode.StandardOnly)))));
         }
 
         private void UpdateSusieLoaderModeMenuItems()
