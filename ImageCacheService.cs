@@ -417,7 +417,7 @@ public sealed class ImageCacheService : IDisposable
             string directory = string.IsNullOrWhiteSpace(temporaryDirectory)
                 ? Path.GetTempPath()
                 : Path.GetFullPath(Environment.ExpandEnvironmentVariables(temporaryDirectory));
-            Directory.CreateDirectory(directory);
+            // 保存先フォルダーは設定画面で事前検証・作成する。ページごとのデコードで作成APIを呼ばない。
             temporaryPath = Path.Combine(
                 directory, $"MangaMeeyaNext-decode-{Guid.NewGuid():N}.tmp");
 
