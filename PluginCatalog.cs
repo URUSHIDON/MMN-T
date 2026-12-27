@@ -231,13 +231,37 @@ public sealed class PluginCatalogService
 
     /// <summary>
     /// 正常に存在確認できた「ファイルなし」項目の登録情報だけを削除する。
-    /// ファイルシステムには一切アクセスせず、プラグイン本体や登録フォルダーを変更しない。
+    /// ファイル属性の読み取りで直前に復元されたファイルや確認不能なパスを除外し、実ファイルは変更しない。
     /// </summary>
     public static int RemoveMissingPlugins(PluginCatalogSettings settings)
     {
         ArgumentNullException.ThrowIfNull(settings);
-        return settings.Plugins.RemoveAll(plugin =>
-            plugin.IsPresenceKnown && !plugin.IsPresent);
+        return settings.Plugins.RemoveAll(IsConfirmedMissing);
+    }
+
+    private static bool IsConfirmedMissing(SusiePluginEntry plugin)
+    {
+        if (!plugin.IsPresenceKnown || plugin.IsPresent) return false;
+
+        try
+        {
+            _ = System.IO.File.GetAttributes(plugin.Path);
+            return false;
+        }
+        catch (FileNotFoundException)
+        {
+            return true;
+        }
+        catch (DirectoryNotFoundException)
+        {
+            // 親フォルダーがない場合は、外付けドライブ未接続等の可能性があるため削除しない。
+            return false;
+        }
+        catch (UnauthorizedAccessException) { return false; }
+        catch (System.Security.SecurityException) { return false; }
+        catch (IOException) { return false; }
+        catch (ArgumentException) { return false; }
+        catch (NotSupportedException) { return false; }
     }
 
     public static void UnregisterPlugin(PluginCatalogSettings settings, SusiePluginEntry plugin)

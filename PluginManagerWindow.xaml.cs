@@ -92,6 +92,11 @@ public partial class PluginManagerWindow : Window
 
     private void RemoveMissing_Click(object sender, RoutedEventArgs e)
     {
+        // ボタンを押した時点でもう一度走査し、追加・復元されたファイルを反映する。
+        _catalog.Refresh(_settings);
+        _settings.Save();
+        ApplyFilter();
+
         int count = _settings.Plugins.Count(p => p.IsPresenceKnown && !p.IsPresent);
         if (count == 0) return;
 

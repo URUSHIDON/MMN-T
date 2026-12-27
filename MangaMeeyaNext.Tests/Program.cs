@@ -1741,9 +1741,10 @@ internal static class Program
 
                 int removed = PluginCatalogService.RemoveMissingPlugins(settings);
 
-                Equal(2, removed);
-                Equal(1, settings.Plugins.Count);
-                Equal(presentPath, settings.Plugins.Single().Path);
+                Equal(1, removed);
+                Equal(2, settings.Plugins.Count);
+                Equal(true, settings.Plugins.Any(p => p.Path == presentPath));
+                Equal(true, settings.Plugins.Any(p => p.Path == staleButExistingPath));
                 Equal(true, File.Exists(presentPath));
                 Equal(true, File.Exists(staleButExistingPath));
                 Equal(true, Directory.Exists(plugins));
