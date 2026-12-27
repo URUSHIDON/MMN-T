@@ -1657,7 +1657,7 @@ RLE/JPEG/PNG等の圧縮DIB、BI_ALPHABITFIELDS、未知のヘッダーや不正
 ## 23.34 書庫メモリ推移の任意診断
 
 - 起動前に環境変数 `MMN_MEMORY_TRACE=1` を設定した場合だけ、書庫を開いた時と退役処理の各段階でメモリ状態を一時TSVへ記録する。
-- 出力先は `%TEMP%\MangaMeeyaNext-memory-{PID}.tsv`。記録対象はUTC時刻、イベント名、現在のManaged Memory概算、直近GC後のHeap/LOHサイズ、プロセスPrivate Bytes/Working Set、画像キャッシュ使用量・上限・件数、処理中デコード数、対象書庫エントリ数、退役タスク数、横長画像判定の保留数。
+- 出力先は `%TEMP%\MangaMeeyaNext-memory-{PID}.tsv`。記録対象はUTC時刻、イベント名、現在のManaged Memory概算、直近GC後のHeap/LOHサイズ、プロセスPrivate Bytes/Working Set、画像キャッシュ使用量・上限・件数、ピン留めキー数・キャッシュ内ピン留め画像数・ピン留め画像の推定バイト数、処理中デコード数、対象書庫エントリ数、退役タスク数、横長画像判定の保留数。
 - 書庫パス・画像ファイル名などコンテンツを特定できる情報は記録しない。既定では無効で、診断ログの失敗は閲覧処理へ伝播させない。
 - 計測のための強制GCやWorking Set削減は行わない。Managed Memoryは取得時点の概算、Heap/LOHは直近GC後の値、Private Bytes/Working Setはプロセス全体の値として区別する。キャッシュ参照の除去後も、GCやOSの都合でプロセスメモリ値が直ちに減るとは限らない。
 - Windows実機でA→B→C→フォルダーの切替を繰り返し、イベント間のキャッシュ量・処理中件数と、Managed Memory/Private Bytes/Working Setの推移を比較する。診断ログはB-38で確認する。

@@ -133,6 +133,9 @@ public sealed class ImageCacheService : IDisposable
     }
 
     public int CachedCount => _cache.Count;
+    public int PinnedKeyCount => _cache.PinnedKeyCount;
+    public int PinnedImageCount => _cache.PinnedEntryCount;
+    public long PinnedBytes => _cache.PinnedWeight;
     public int InflightCount => _inflight.Count;
     public long CurrentBytes => _cache.CurrentWeight;
     public long BudgetBytes => _cache.Capacity;
@@ -506,6 +509,31 @@ public sealed class WeightedLruCache<TKey, TValue> where TKey : notnull
     public long Capacity { get { lock (_sync) return _capacity; } }
     public long CurrentWeight { get { lock (_sync) return _currentWeight; } }
     public int Count { get { lock (_sync) return _entries.Count; } }
+    public int PinnedKeyCount { get { lock (_sync) return _pinned.Count; } }
+    public int PinnedEntryCount
+    {
+        get
+        {
+            lock (_sync)
+                return _entries.Values.Count(node => _pinned.Contains(node.Value.Key));
+        }
+    }
+    public long PinnedWeight
+    {
+        get
+        {
+            lock (_sync)
+            {
+                long weight = 0;
+                foreach (LinkedListNode<Entry> node in _entries.Values)
+                {
+                    if (_pinned.Contains(node.Value.Key))
+                        weight += node.Value.Weight;
+                }
+                return weight;
+            }
+        }
+    }
 
     public bool TryGet(TKey key, out TValue? value)
     {

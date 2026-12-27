@@ -1942,12 +1942,26 @@ internal static class Program
             const string activeArchiveKey = "archive://active-book/0";
             await cache.GetDecodedAsync(oldArchiveKey, _ => Task.FromResult(CreateFrozenImage()));
             await cache.GetDecodedAsync(activeArchiveKey, _ => Task.FromResult(CreateFrozenImage()));
-            cache.SetPinnedKeys(new[] { oldArchiveKey, activeArchiveKey });
+            cache.SetPinnedKeys(new[]
+            {
+                oldArchiveKey,
+                activeArchiveKey,
+                "archive://not-cached/0"
+            });
+            Equal(3, cache.PinnedKeyCount);
+            Equal(2, cache.PinnedImageCount);
+            Equal(32L, cache.PinnedBytes);
 
             cache.RemoveCachedKeys(new[] { oldArchiveKey });
+            Equal(2, cache.PinnedKeyCount);
+            Equal(1, cache.PinnedImageCount);
+            Equal(16L, cache.PinnedBytes);
             Equal(false, cache.IsCachedKey(oldArchiveKey));
             Equal(true, cache.IsCachedKey(activeArchiveKey));
             Equal(16L, cache.CurrentBytes);
+            Equal(2, cache.PinnedKeyCount);
+            Equal(1, cache.PinnedImageCount);
+            Equal(16L, cache.PinnedBytes);
 
             // 旧キーが再登録された場合も、以前のピン留め状態を引き継がずLRU対象になる。
             await cache.GetDecodedAsync(oldArchiveKey, _ => Task.FromResult(CreateFrozenImage()));
@@ -1955,6 +1969,9 @@ internal static class Program
             Equal(false, cache.IsCachedKey(oldArchiveKey));
             Equal(true, cache.IsCachedKey(activeArchiveKey));
             Equal(16L, cache.CurrentBytes);
+            Equal(2, cache.PinnedKeyCount);
+            Equal(1, cache.PinnedImageCount);
+            Equal(16L, cache.PinnedBytes);
         });
 
         Run("LRUは最近使われていない画像から解放", () =>

@@ -49,6 +49,9 @@ internal static class MemoryLifecycleDiagnostics
                 cache.CurrentBytes.ToString(CultureInfo.InvariantCulture),
                 cache.BudgetBytes.ToString(CultureInfo.InvariantCulture),
                 cache.CachedCount.ToString(CultureInfo.InvariantCulture),
+                cache.PinnedKeyCount.ToString(CultureInfo.InvariantCulture),
+                cache.PinnedImageCount.ToString(CultureInfo.InvariantCulture),
+                cache.PinnedBytes.ToString(CultureInfo.InvariantCulture),
                 cache.InflightCount.ToString(CultureInfo.InvariantCulture),
                 archiveEntryCount.ToString(CultureInfo.InvariantCulture),
                 pendingRetirementCount.ToString(CultureInfo.InvariantCulture),
@@ -62,7 +65,7 @@ internal static class MemoryLifecycleDiagnostics
                     append: _initialized,
                     new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
                 if (!_initialized)
-                    writer.WriteLine("utc\tstage\tmanaged_bytes\theap_after_gc_bytes\tloh_after_gc_bytes\tprivate_bytes\tworking_set_bytes\tcache_bytes\tcache_budget_bytes\tcached_images\tinflight_loads\tarchive_entries\tpending_retirements\tpending_landscape_reads");
+                    writer.WriteLine("utc\tstage\tmanaged_bytes\theap_after_gc_bytes\tloh_after_gc_bytes\tprivate_bytes\tworking_set_bytes\tcache_bytes\tcache_budget_bytes\tcached_images\tpinned_keys\tpinned_images\tpinned_bytes\tinflight_loads\tarchive_entries\tpending_retirements\tpending_landscape_reads");
                 writer.WriteLine(string.Join('\t', values));
                 writer.Flush();
                 _initialized = true;
