@@ -2739,6 +2739,28 @@ internal static class Program
             }
         });
 
+        await RunAsync("書庫退役タスクは完了直後に追跡集合から除去される", async () =>
+        {
+            var tracker = new ArchiveRetirementTaskTracker();
+            var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            Task retirement = Task.Run(async () =>
+            {
+                started.TrySetResult();
+                await release.Task;
+            });
+            tracker.Track(retirement);
+            await started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            Equal(1, tracker.PendingCount);
+
+            release.SetResult();
+            await retirement.WaitAsync(TimeSpan.FromSeconds(5));
+            bool removed = SpinWait.SpinUntil(
+                () => tracker.PendingCount == 0,
+                TimeSpan.FromSeconds(5));
+            Equal(true, removed);
+        });
+
         await RunAsync("書庫退役タスクは終了処理で完了を待ち新規登録を停止", async () =>
         {
             var tracker = new ArchiveRetirementTaskTracker();

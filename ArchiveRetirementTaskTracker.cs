@@ -12,10 +12,7 @@ public sealed class ArchiveRetirementTaskTracker
         get
         {
             lock (_sync)
-            {
-                RemoveCompletedTasks();
                 return _pending.Count;
-            }
         }
     }
 
@@ -26,9 +23,21 @@ public sealed class ArchiveRetirementTaskTracker
         {
             if (!_accepting)
                 throw new InvalidOperationException("書庫退役タスクの受付は停止しています。");
-            RemoveCompletedTasks();
             _pending.Add(task);
         }
+
+        // 完了タスクが次の書庫切替やアプリ終了まで残り続けないよう、完了時点で追跡集合から外す。
+        // 例外もこの継続処理内で観測し、未観測例外として残さない。
+        _ = task.ContinueWith(
+            completed =>
+            {
+                _ = completed.Exception;
+                lock (_sync)
+                    _pending.Remove(completed);
+            },
+            CancellationToken.None,
+            TaskContinuationOptions.ExecuteSynchronously,
+            TaskScheduler.Default);
     }
 
     /// <summary>新規登録を停止し、登録済みの退役処理が全て完了するまで待機する。</summary>
@@ -54,18 +63,9 @@ public sealed class ArchiveRetirementTaskTracker
 
             lock (_sync)
             {
-                RemoveCompletedTasks();
                 pending = _pending.ToArray();
             }
         }
     }
 
-    private void RemoveCompletedTasks()
-    {
-        foreach (Task completed in _pending.Where(task => task.IsCompleted).ToArray())
-        {
-            _ = completed.Exception;
-            _pending.Remove(completed);
-        }
-    }
 }
