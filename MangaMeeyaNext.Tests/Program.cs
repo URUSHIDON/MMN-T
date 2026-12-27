@@ -2205,6 +2205,8 @@ internal static class Program
 
             releaseDecode.SetResult(CreateFrozenImage());
             await retirementWait.WaitAsync(TimeSpan.FromSeconds(5));
+            // デコーダーがキャンセルを無視して完了しても、待機者のいない画像は登録しない。
+            Equal(false, cache.IsCachedKey("archive://retiring-book/0"));
         });
 
         await RunAsync("表示要求が共有している先読みは表示完了まで継続", async () =>

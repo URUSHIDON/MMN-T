@@ -281,10 +281,13 @@ public sealed class ImageCacheService : IDisposable
 
             BitmapSource bitmap = await Task.Run(
                 () => decodeAsync(cancellationToken), cancellationToken).ConfigureAwait(false);
+            // デコーダーがキャンセルを無視して完了した場合も、待機者のいない結果をキャッシュへ残さない。
+            cancellationToken.ThrowIfCancellationRequested();
             if (bitmap.CanFreeze && !bitmap.IsFrozen) bitmap.Freeze();
             if (!bitmap.IsFrozen)
                 throw new InvalidOperationException("デコード画像をバックグラウンドスレッドから安全に共有できません。");
 
+            cancellationToken.ThrowIfCancellationRequested();
             _cache.Add(cacheKey, bitmap, EstimateDecodedBytes(bitmap));
             return bitmap;
         }
