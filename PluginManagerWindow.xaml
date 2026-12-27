@@ -9,13 +9,17 @@
             <StackPanel Orientation="Horizontal" DockPanel.Dock="Left">
                 <Button Content="フォルダを登録..." Click="RegisterDirectory_Click" Padding="12,5" Margin="0,0,8,0"/>
                 <Button Content="リロード" Click="Reload_Click" Padding="12,5" Margin="0,0,8,0"/>
-                <Button Content="登録解除" Click="Unregister_Click" Padding="12,5"/>
+                <Button Content="登録解除" Click="Unregister_Click" Padding="12,5" Margin="0,0,8,0"/>
+                <Button x:Name="RemoveMissingButton" Content="ファイルなしを一括整理 (0)"
+                        Click="RemoveMissing_Click" Padding="12,5" IsEnabled="False"/>
             </StackPanel>
             <StackPanel Orientation="Horizontal" DockPanel.Dock="Right">
                 <TextBlock Text="表示：" VerticalAlignment="Center" Margin="8,0,6,0"/>
-                <ComboBox x:Name="FilterCombo" Width="130" SelectionChanged="FilterCombo_SelectionChanged">
-                    <ComboBoxItem Content="すべて" IsSelected="True"/><ComboBoxItem Content="有効"/>
-                    <ComboBoxItem Content="無効"/><ComboBoxItem Content="エラー"/>
+                <ComboBox x:Name="FilterCombo" Width="150" SelectionChanged="FilterCombo_SelectionChanged">
+                    <ComboBoxItem Content="ファイルあり" IsSelected="True"/>
+                    <ComboBoxItem Content="ファイルなし"/><ComboBoxItem Content="フォルダー未確認"/>
+                    <ComboBoxItem Content="有効"/><ComboBoxItem Content="無効"/>
+                    <ComboBoxItem Content="エラー"/><ComboBoxItem Content="すべて"/>
                 </ComboBox>
             </StackPanel>
         </DockPanel>

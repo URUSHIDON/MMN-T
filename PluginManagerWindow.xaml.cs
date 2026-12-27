@@ -42,13 +42,20 @@ public partial class PluginManagerWindow : Window
         string filter = (FilterCombo.SelectedItem as ComboBoxItem)?.Content?.ToString() ?? "すべて";
         var items = _settings.Plugins.Where(p => filter switch
         {
-            "有効" => p.IsEnabled && !p.IsAutoDisabled && p.IsPresent && string.IsNullOrWhiteSpace(p.LastError),
-            "無効" => (!p.IsEnabled || p.IsAutoDisabled) && p.IsPresent,
-            "エラー" => !string.IsNullOrWhiteSpace(p.LastError) || !p.IsPresent,
+            "ファイルあり" => p.IsPresenceKnown && p.IsPresent,
+            "ファイルなし" => p.IsPresenceKnown && !p.IsPresent,
+            "フォルダー未確認" => !p.IsPresenceKnown,
+            "有効" => p.IsPresenceKnown && p.IsPresent && p.IsEnabled && !p.IsAutoDisabled && string.IsNullOrWhiteSpace(p.LastError),
+            "無効" => p.IsPresenceKnown && p.IsPresent && (!p.IsEnabled || p.IsAutoDisabled),
+            "エラー" => p.IsPresenceKnown && p.IsPresent && !string.IsNullOrWhiteSpace(p.LastError),
             _ => true
         }).ToArray();
         _visiblePlugins.Clear();
         foreach (var item in items) _visiblePlugins.Add(item);
+
+        int missingCount = _settings.Plugins.Count(p => p.IsPresenceKnown && !p.IsPresent);
+        RemoveMissingButton.Content = $"ファイルなしを一括整理 ({missingCount})";
+        RemoveMissingButton.IsEnabled = missingCount > 0;
     }
 
     private void RegisterDirectory_Click(object sender, RoutedEventArgs e)
@@ -81,6 +88,32 @@ public partial class PluginManagerWindow : Window
             MessageBox.Show(this, ex.Message, "プラグイン再読み込みエラー",
                 MessageBoxButton.OK, MessageBoxImage.Warning);
         }
+    }
+
+    private void RemoveMissing_Click(object sender, RoutedEventArgs e)
+    {
+        // ボタンを押した時点でもう一度走査し、追加・復元されたファイルを反映する。
+        _catalog.Refresh(_settings);
+        _settings.Save();
+        ApplyFilter();
+
+        int count = _settings.Plugins.Count(p => p.IsPresenceKnown && !p.IsPresent);
+        if (count == 0) return;
+
+        string message =
+            $"ファイルが存在しないことを確認できたプラグイン登録情報を {count} 件削除します。\n\n" +
+            "削除するのは plugins.json 内の登録情報だけです。\n" +
+            "プラグインファイル、登録フォルダー、その他のファイルは削除・移動・変更しません。\n\n" +
+            "この操作を実行しますか？";
+        if (MessageBox.Show(this, message, "ファイルなし項目の一括整理",
+            MessageBoxButton.YesNo, MessageBoxImage.Warning) != MessageBoxResult.Yes) return;
+
+        int removed = PluginCatalogService.RemoveMissingPlugins(_settings);
+        if (removed == 0) return;
+        _settings.Save();
+        ApplyFilter();
+        MessageBox.Show(this, $"{removed} 件の登録情報を整理しました。プラグインファイルには変更を加えていません。",
+            "一括整理完了", MessageBoxButton.OK, MessageBoxImage.Information);
     }
 
     private void Unregister_Click(object sender, RoutedEventArgs e)

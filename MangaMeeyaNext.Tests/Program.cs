@@ -1707,6 +1707,160 @@ internal static class Program
             }
         });
 
+
+        Run("Susie新規検出プラグインは既存の最大優先順位の末尾へ追加する", () =>
+        {
+            string temp = Path.Combine(Path.GetTempPath(), "MangaMeeyaNext.PluginPriorityAppend." + Guid.NewGuid().ToString("N"));
+            string appBase = Path.Combine(temp, "app");
+            string appPlugins = Path.Combine(appBase, "Plugins");
+            string unavailable = Path.Combine(temp, "unavailable");
+            Directory.CreateDirectory(appPlugins);
+            string newPluginPath = Path.Combine(appPlugins, "new-plugin.spi");
+            File.WriteAllBytes(newPluginPath, Array.Empty<byte>());
+            try
+            {
+                var settings = new PluginCatalogSettings();
+                settings.Plugins.Add(new SusiePluginEntry
+                {
+                    Path = Path.Combine(unavailable, "first.spi"), SourceDirectory = unavailable,
+                    Priority = 0, IsPresent = false, IsPresenceKnown = false
+                });
+                settings.Plugins.Add(new SusiePluginEntry
+                {
+                    Path = Path.Combine(unavailable, "second.spi"), SourceDirectory = unavailable,
+                    Priority = 2, IsPresent = false, IsPresenceKnown = false
+                });
+                settings.Plugins.Add(new SusiePluginEntry
+                {
+                    Path = Path.Combine(unavailable, "third.spi"), SourceDirectory = unavailable,
+                    Priority = 3, IsPresent = false, IsPresenceKnown = false
+                });
+
+                new PluginCatalogService(appBase).Refresh(settings);
+
+                var added = settings.Plugins.Single(p => p.Path == newPluginPath);
+                Equal(4, added.Priority);
+                Equal(0, settings.Plugins.Single(p => p.Path.EndsWith("first.spi")).Priority);
+                Equal(2, settings.Plugins.Single(p => p.Path.EndsWith("second.spi")).Priority);
+                Equal(3, settings.Plugins.Single(p => p.Path.EndsWith("third.spi")).Priority);
+            }
+            finally
+            {
+                Directory.Delete(temp, true);
+            }
+        });
+
+        Run("Susieプラグインの一括整理は確認済みのファイルなし登録だけを削除し、実ファイルに触れない", () =>
+        {
+            string temp = Path.Combine(Path.GetTempPath(), "MangaMeeyaNext.PluginMissingCleanup." + Guid.NewGuid().ToString("N"));
+            string plugins = Path.Combine(temp, "Plugins");
+            Directory.CreateDirectory(plugins);
+            string presentPath = Path.Combine(plugins, "present.spi");
+            string staleButExistingPath = Path.Combine(plugins, "stale.sph");
+            string missingPath = Path.Combine(plugins, "missing.sph");
+            File.WriteAllBytes(presentPath, Array.Empty<byte>());
+            File.WriteAllBytes(staleButExistingPath, Array.Empty<byte>());
+            try
+            {
+                var settings = new PluginCatalogSettings();
+                settings.RegisteredDirectories.Add(plugins);
+                settings.IgnoredPluginPaths.Add(Path.Combine(plugins, "ignored.spi"));
+                settings.Plugins.Add(new SusiePluginEntry
+                {
+                    Path = presentPath, SourceDirectory = plugins,
+                    IsPresent = true, IsPresenceKnown = true
+                });
+                settings.Plugins.Add(new SusiePluginEntry
+                {
+                    Path = staleButExistingPath, SourceDirectory = plugins,
+                    IsPresent = false, IsPresenceKnown = true
+                });
+                settings.Plugins.Add(new SusiePluginEntry
+                {
+                    Path = missingPath, SourceDirectory = plugins,
+                    IsPresent = false, IsPresenceKnown = true
+                });
+
+                int removed = PluginCatalogService.RemoveMissingPlugins(settings);
+
+                Equal(1, removed);
+                Equal(2, settings.Plugins.Count);
+                Equal(true, settings.Plugins.Any(p => p.Path == presentPath));
+                Equal(true, settings.Plugins.Any(p => p.Path == staleButExistingPath));
+                Equal(true, File.Exists(presentPath));
+                Equal(true, File.Exists(staleButExistingPath));
+                Equal(true, Directory.Exists(plugins));
+                Equal(1, settings.RegisteredDirectories.Count);
+                Equal(1, settings.IgnoredPluginPaths.Count);
+            }
+            finally
+            {
+                Directory.Delete(temp, true);
+            }
+        });
+
+        Run("Susieプラグインの存在確認は未接続フォルダーをファイルなしと誤認せず一括整理対象から除外する", () =>
+        {
+            string temp = Path.Combine(Path.GetTempPath(), "MangaMeeyaNext.PluginUnavailableRoot." + Guid.NewGuid().ToString("N"));
+            string appBase = Path.Combine(temp, "app");
+            string external = Path.Combine(temp, "external");
+            Directory.CreateDirectory(Path.Combine(appBase, "Plugins"));
+            Directory.CreateDirectory(external);
+            string pluginPath = Path.Combine(external, "external.spi");
+            File.WriteAllBytes(pluginPath, Array.Empty<byte>());
+            try
+            {
+                var settings = new PluginCatalogSettings();
+                PluginCatalogService.RegisterDirectory(settings, external);
+                var catalog = new PluginCatalogService(appBase);
+                catalog.Refresh(settings);
+                Equal(true, settings.Plugins.Single().IsPresenceKnown);
+                Equal(true, settings.Plugins.Single().IsPresent);
+
+                Directory.Delete(external, true);
+                catalog.Refresh(settings);
+
+                Equal(false, settings.Plugins.Single().IsPresenceKnown);
+                Equal(true, settings.Plugins.Single().IsPresent);
+                Equal("フォルダー未確認", settings.Plugins.Single().StatusLabel);
+                Equal(0, PluginCatalogService.RemoveMissingPlugins(settings));
+                Equal(1, settings.Plugins.Count);
+            }
+            finally
+            {
+                Directory.Delete(temp, true);
+            }
+        });
+
+        Run("Susieプラグインの削除済みファイルは親フォルダーの正常走査後にだけファイルなしと判定する", () =>
+        {
+            string temp = Path.Combine(Path.GetTempPath(), "MangaMeeyaNext.PluginMissingDetection." + Guid.NewGuid().ToString("N"));
+            string appBase = Path.Combine(temp, "app");
+            string appPlugins = Path.Combine(appBase, "Plugins");
+            Directory.CreateDirectory(appPlugins);
+            string deletedPath = Path.Combine(appPlugins, "deleted.spi");
+            try
+            {
+                var settings = new PluginCatalogSettings();
+                settings.Plugins.Add(new SusiePluginEntry
+                {
+                    Path = deletedPath, SourceDirectory = appPlugins,
+                    IsPresent = true, IsPresenceKnown = true
+                });
+                new PluginCatalogService(appBase).Refresh(settings);
+
+                Equal(false, settings.Plugins.Single().IsPresent);
+                Equal(true, settings.Plugins.Single().IsPresenceKnown);
+                Equal("ファイルなし", settings.Plugins.Single().StatusLabel);
+                Equal(1, PluginCatalogService.RemoveMissingPlugins(settings));
+                Equal(0, settings.Plugins.Count);
+            }
+            finally
+            {
+                Directory.Delete(temp, true);
+            }
+        });
+
         Run("Susieプラグイン設定は原子的に保存し既存バックアップを維持", () =>
         {
             string temp = Path.Combine(Path.GetTempPath(), "MangaMeeyaNext.PluginSettingsSave." + Guid.NewGuid().ToString("N"));
