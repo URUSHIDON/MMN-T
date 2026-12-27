@@ -1708,6 +1708,48 @@ internal static class Program
         });
 
 
+        Run("Susie新規検出プラグインは既存の最大優先順位の末尾へ追加する", () =>
+        {
+            string temp = Path.Combine(Path.GetTempPath(), "MangaMeeyaNext.PluginPriorityAppend." + Guid.NewGuid().ToString("N"));
+            string appBase = Path.Combine(temp, "app");
+            string appPlugins = Path.Combine(appBase, "Plugins");
+            string unavailable = Path.Combine(temp, "unavailable");
+            Directory.CreateDirectory(appPlugins);
+            string newPluginPath = Path.Combine(appPlugins, "new-plugin.spi");
+            File.WriteAllBytes(newPluginPath, Array.Empty<byte>());
+            try
+            {
+                var settings = new PluginCatalogSettings();
+                settings.Plugins.Add(new SusiePluginEntry
+                {
+                    Path = Path.Combine(unavailable, "first.spi"), SourceDirectory = unavailable,
+                    Priority = 0, IsPresent = false, IsPresenceKnown = false
+                });
+                settings.Plugins.Add(new SusiePluginEntry
+                {
+                    Path = Path.Combine(unavailable, "second.spi"), SourceDirectory = unavailable,
+                    Priority = 2, IsPresent = false, IsPresenceKnown = false
+                });
+                settings.Plugins.Add(new SusiePluginEntry
+                {
+                    Path = Path.Combine(unavailable, "third.spi"), SourceDirectory = unavailable,
+                    Priority = 3, IsPresent = false, IsPresenceKnown = false
+                });
+
+                new PluginCatalogService(appBase).Refresh(settings);
+
+                var added = settings.Plugins.Single(p => p.Path == newPluginPath);
+                Equal(4, added.Priority);
+                Equal(0, settings.Plugins.Single(p => p.Path.EndsWith("first.spi")).Priority);
+                Equal(2, settings.Plugins.Single(p => p.Path.EndsWith("second.spi")).Priority);
+                Equal(3, settings.Plugins.Single(p => p.Path.EndsWith("third.spi")).Priority);
+            }
+            finally
+            {
+                Directory.Delete(temp, true);
+            }
+        });
+
         Run("Susieプラグインの一括整理は確認済みのファイルなし登録だけを削除し、実ファイルに触れない", () =>
         {
             string temp = Path.Combine(Path.GetTempPath(), "MangaMeeyaNext.PluginMissingCleanup." + Guid.NewGuid().ToString("N"));

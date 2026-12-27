@@ -154,6 +154,18 @@ public sealed class PluginCatalogService
         }
 
         var existing = settings.Plugins.ToDictionary(p => p.Path, StringComparer.OrdinalIgnoreCase);
+        // 新規検出プラグインは既存の最大優先順位の末尾へ追加し、既存順序を変えない。
+        // 上限到達時だけ既存項目を現在の順序で詰め直してから追加する。
+        int nextPriority = settings.Plugins.Count == 0 ? 0 : settings.Plugins.Max(p => p.Priority) + 1;
+        if (nextPriority > 100000)
+        {
+            var orderedExisting = settings.Plugins
+                .OrderBy(p => p.Priority)
+                .ThenBy(p => p.FileName, StringComparer.OrdinalIgnoreCase).ToList();
+            for (int i = 0; i < orderedExisting.Count; i++)
+                orderedExisting[i].Priority = i;
+            nextPriority = orderedExisting.Count;
+        }
         var result = new List<SusiePluginEntry>();
         foreach (var item in found.OrderBy(p => System.IO.Path.GetFileName(p.Key), StringComparer.OrdinalIgnoreCase))
         {
@@ -171,7 +183,8 @@ public sealed class PluginCatalogService
                 {
                     Path = item.Key, Architecture = item.Value.Architecture,
                     SourceDirectory = item.Value.Root, IsEnabled = true,
-                    IsPresent = true, IsPresenceKnown = true
+                    IsPresent = true, IsPresenceKnown = true,
+                    Priority = nextPriority++
                 });
             }
         }
