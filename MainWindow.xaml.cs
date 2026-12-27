@@ -784,6 +784,8 @@ namespace MangaMeeyaNext
             _currentIndex = -1;
             _displayedImagePaths = Array.Empty<string>();
             _imageCache.SetPinnedKeys(Array.Empty<string>());
+            _landscapeImageCache.Clear();
+            _previousDisplayStartCache.Clear();
             CurrentImage.Source = LeftPageImage.Source = RightPageImage.Source = null;
             CurrentImage.Visibility = LeftPageImage.Visibility = RightPageImage.Visibility = Visibility.Collapsed;
             LeftPageImage.Visibility = RightPageImage.Visibility = Visibility.Collapsed;
