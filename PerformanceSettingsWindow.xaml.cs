@@ -82,7 +82,7 @@ public partial class PerformanceSettingsWindow : Window
         }
         catch (Exception ex)
         {
-            ShowValidationError($"一時ファイル保存先を利用できません。別のフォルダーを指定してください。\\n{ex.Message}");
+            ShowValidationError($"一時ファイル保存先を利用できません。別のフォルダーを指定してください。\n{ex.Message}");
             return;
         }
 

@@ -661,6 +661,7 @@ namespace MangaMeeyaNext
             CancellationToken cancellationToken)
         {
             string displayName = GetImageDisplayName(sourceKey);
+            string decodeTemporaryDirectory = _settings.DecodeTemporaryDirectory;
             if (IsSkippedImageFile(displayName))
                 throw new NotSupportedException(ImageExtensionPolicy.GetSkippedMessage(displayName));
 
@@ -675,7 +676,7 @@ namespace MangaMeeyaNext
                                 source.Entry, standardToken);
                             return Task.FromResult(
                                 ImageCacheService.DecodeStream(
-                                    imageStream, standardToken, _settings.DecodeTemporaryDirectory));
+                                    imageStream, standardToken, decodeTemporaryDirectory));
                         },
                         async susieToken =>
                         {
