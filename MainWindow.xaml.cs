@@ -176,7 +176,7 @@ namespace MangaMeeyaNext
                  (ArchiveImageCollection.IsSupportedArchive(path) ||
                   IsSkippedImageFile(path) ||
                   IsSupportedImageFile(path) ||
-                  _activeSusieLoaderMode != SusieLoaderMode.StandardOnly));
+                  _activeSusieLoaderMode != SusieLoaderMode.StandardOnly)));
         }
 
         private void UpdateSusieLoaderModeMenuItems()
