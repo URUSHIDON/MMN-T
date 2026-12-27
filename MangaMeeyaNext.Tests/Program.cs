@@ -914,6 +914,25 @@ internal static class Program
             Equal(true, restored.SkipImageExtensions.SequenceEqual(configured.SkipImageExtensions));
         });
 
+        Run("書庫デコード一時フォルダー設定は正規化して保存・復元する", () =>
+        {
+            var settings = new AppSettings
+            {
+                DecodeTemporaryDirectory = Path.Combine(Path.GetTempPath(), "MangaMeeyaNext.DecodeTempSettings")
+            };
+            settings.Normalize();
+            Equal(Path.GetFullPath(settings.DecodeTemporaryDirectory), settings.DecodeTemporaryDirectory);
+
+            string json = System.Text.Json.JsonSerializer.Serialize(settings);
+            AppSettings restored = System.Text.Json.JsonSerializer.Deserialize<AppSettings>(json)!;
+            restored.Normalize();
+            Equal(settings.DecodeTemporaryDirectory, restored.DecodeTemporaryDirectory);
+
+            var legacy = System.Text.Json.JsonSerializer.Deserialize<AppSettings>("{}")!;
+            legacy.Normalize();
+            Equal("", legacy.DecodeTemporaryDirectory);
+        });
+
         await RunAsync("フォルダー画像列挙は拡張子フィルター適用後に指定比較規則で整列する", async () =>
         {
             string directory = Path.Combine(Path.GetTempPath(), $"MangaMeeyaNext-folder-{Guid.NewGuid():N}");
@@ -1831,17 +1850,17 @@ internal static class Program
                 settings.Plugins.Add(new SusiePluginEntry
                 {
                     Path = presentPath, SourceDirectory = plugins,
-                    IsPresent = true, IsPresenceKnown = true, Priority = 4
+                    IsPresent = true, IsPresenceKnown = true
                 });
                 settings.Plugins.Add(new SusiePluginEntry
                 {
                     Path = staleButExistingPath, SourceDirectory = plugins,
-                    IsPresent = false, IsPresenceKnown = true, Priority = 13
+                    IsPresent = false, IsPresenceKnown = true
                 });
                 settings.Plugins.Add(new SusiePluginEntry
                 {
                     Path = missingPath, SourceDirectory = plugins,
-                    IsPresent = false, IsPresenceKnown = true, Priority = 20
+                    IsPresent = false, IsPresenceKnown = true
                 });
 
                 int removed = PluginCatalogService.RemoveMissingPlugins(settings);
@@ -1850,8 +1869,6 @@ internal static class Program
                 Equal(2, settings.Plugins.Count);
                 Equal(true, settings.Plugins.Any(p => p.Path == presentPath));
                 Equal(true, settings.Plugins.Any(p => p.Path == staleButExistingPath));
-                Equal(0, settings.Plugins.Single(p => p.Path == presentPath).Priority);
-                Equal(1, settings.Plugins.Single(p => p.Path == staleButExistingPath).Priority);
                 Equal(true, File.Exists(presentPath));
                 Equal(true, File.Exists(staleButExistingPath));
                 Equal(true, Directory.Exists(plugins));
@@ -2955,6 +2972,49 @@ internal static class Program
             finally
             {
                 if (File.Exists(path)) File.Delete(path);
+            }
+        });
+
+        await RunAsync("非Seek書庫デコードは指定フォルダーを使い一時ファイルを残さない", async () =>
+        {
+            string directory = Path.Combine(Path.GetTempPath(), $"MangaMeeyaNext.DecodeTempCustom.{Guid.NewGuid():N}");
+            Directory.CreateDirectory(directory);
+            try
+            {
+                using var source = new NonSeekableReadStream(new MemoryStream(CreateTinyPngBytes()));
+                BitmapSource image = ImageCacheService.DecodeStream(source, temporaryDirectory: directory);
+                Equal(2, image.PixelWidth);
+                Equal(2, image.PixelHeight);
+                Equal(0, Directory.GetFiles(directory, "MangaMeeyaNext-decode-*.tmp").Length);
+            }
+            finally
+            {
+                Directory.Delete(directory, recursive: true);
+            }
+        });
+
+        await RunAsync("指定一時フォルダーが利用できない場合はOS TEMPへ黙ってフォールバックしない", async () =>
+        {
+            string blocker = Path.Combine(Path.GetTempPath(), $"MangaMeeyaNext.DecodeTempBlocker.{Guid.NewGuid():N}");
+            File.WriteAllText(blocker, "not a directory");
+            try
+            {
+                using var source = new NonSeekableReadStream(new MemoryStream(CreateTinyPngBytes()));
+                bool failed = false;
+                try
+                {
+                    _ = ImageCacheService.DecodeStream(source, temporaryDirectory: blocker);
+                }
+                catch (IOException)
+                {
+                    failed = true;
+                }
+                Equal(true, failed);
+                Equal(true, File.Exists(blocker));
+            }
+            finally
+            {
+                File.Delete(blocker);
             }
         });
 

@@ -1,5 +1,6 @@
 using System.Buffers;
 using System.Collections.Concurrent;
+using System.Diagnostics;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Windows.Media.Imaging;
@@ -390,7 +391,8 @@ public sealed class ImageCacheService : IDisposable
     /// </summary>
     public static BitmapSource DecodeStream(
         Stream stream,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        string? temporaryDirectory = null)
     {
         ArgumentNullException.ThrowIfNull(stream);
         cancellationToken.ThrowIfCancellationRequested();
@@ -405,12 +407,20 @@ public sealed class ImageCacheService : IDisposable
         // WPFのWICデコーダーはseek可能な入力を必要とする。
         // 非seekable書庫ストリームを直接渡すと遅延デコーダー経路に入り、
         // BitmapDecoder.Createが1x1のフレームを返すケースがある。
-        // 圧縮画像全体をMemoryStreamやWIC内部メモリへ複製しないよう、
-        // DeleteOnClose付き一時ファイルへ逐次退避してFileStreamからデコードする。
-        string temporaryPath = Path.Combine(
-            Path.GetTempPath(), $"MangaMeeyaNext-decode-{Guid.NewGuid():N}.tmp");
+        // 圧縮画像全体をMemoryStreamへ複製せず、DeleteOnClose付き一時ファイルへ逐次退避する。
+        long startedAt = Stopwatch.GetTimestamp();
+        long copiedBytes = 0;
+        string outcome = "failed";
+        string? temporaryPath = null;
         try
         {
+            string directory = string.IsNullOrWhiteSpace(temporaryDirectory)
+                ? Path.GetTempPath()
+                : Path.GetFullPath(Environment.ExpandEnvironmentVariables(temporaryDirectory));
+            Directory.CreateDirectory(directory);
+            temporaryPath = Path.Combine(
+                directory, $"MangaMeeyaNext-decode-{Guid.NewGuid():N}.tmp");
+
             using var seekableStream = new FileStream(
                 temporaryPath,
                 FileMode.CreateNew,
@@ -428,6 +438,7 @@ public sealed class ImageCacheService : IDisposable
                     int read = stream.Read(buffer, 0, buffer.Length);
                     if (read == 0) break;
                     seekableStream.Write(buffer, 0, read);
+                    copiedBytes += read;
                 }
             }
             finally
@@ -439,18 +450,32 @@ public sealed class ImageCacheService : IDisposable
             seekableStream.Position = 0;
             BitmapSource bitmap = DecodeBitmap(seekableStream);
             cancellationToken.ThrowIfCancellationRequested();
+            outcome = "success";
             return bitmap;
+        }
+        catch (OperationCanceledException)
+        {
+            outcome = "cancelled";
+            throw;
+        }
+        catch
+        {
+            outcome = "failed";
+            throw;
         }
         finally
         {
             // DeleteOnCloseを主経路とし、例外時も残存ファイルがあれば回収する。
             try
             {
-                if (File.Exists(temporaryPath))
+                if (!string.IsNullOrEmpty(temporaryPath) && File.Exists(temporaryPath))
                     File.Delete(temporaryPath);
             }
             catch (IOException) { }
             catch (UnauthorizedAccessException) { }
+
+            TemporaryDecodeDiagnostics.Record(
+                outcome, copiedBytes, Stopwatch.GetElapsedTime(startedAt).TotalMilliseconds);
         }
     }
 

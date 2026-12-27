@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.IO;
 using System.Windows;
 using System.Windows.Controls;
 
@@ -10,7 +11,8 @@ public sealed record PerformanceSettingsValues(
     int CacheLimitMegabytes,
     int PrefetchForwardPages,
     int PrefetchBackwardPages,
-    bool DoublePrefetchInSpreadMode);
+    bool DoublePrefetchInSpreadMode,
+    string DecodeTemporaryDirectory);
 
 public partial class PerformanceSettingsWindow : Window
 {
@@ -25,6 +27,7 @@ public partial class PerformanceSettingsWindow : Window
         PrefetchForwardTextBox.Text = settings.PrefetchForwardPages.ToString(CultureInfo.CurrentCulture);
         PrefetchBackwardTextBox.Text = settings.PrefetchBackwardPages.ToString(CultureInfo.CurrentCulture);
         DoublePrefetchCheckBox.IsChecked = settings.DoublePrefetchInSpreadMode;
+        DecodeTemporaryDirectoryTextBox.Text = settings.DecodeTemporaryDirectory;
         UpdateCacheModeInputs();
     }
 
@@ -72,14 +75,52 @@ public partial class PerformanceSettingsWindow : Window
             return;
         }
 
+        string temporaryDirectory;
+        try
+        {
+            temporaryDirectory = NormalizeAndValidateTemporaryDirectory(DecodeTemporaryDirectoryTextBox.Text);
+        }
+        catch (Exception ex)
+        {
+            ShowValidationError($"一時ファイル保存先を利用できません。別のフォルダーを指定してください。\\n{ex.Message}");
+            return;
+        }
+
         ResultSettings = new PerformanceSettingsValues(
             CacheModeComboBox.SelectedIndex == 1,
             percent,
             fixedMegabytes,
             forward,
             backward,
-            DoublePrefetchCheckBox.IsChecked == true);
+            DoublePrefetchCheckBox.IsChecked == true,
+            temporaryDirectory);
         DialogResult = true;
+    }
+
+    private static string NormalizeAndValidateTemporaryDirectory(string value)
+    {
+        if (string.IsNullOrWhiteSpace(value))
+            return "";
+
+        string directory = Path.GetFullPath(Environment.ExpandEnvironmentVariables(value.Trim()));
+        Directory.CreateDirectory(directory);
+        string probePath = Path.Combine(directory, $".mangameeya-next-write-test-{Guid.NewGuid():N}.tmp");
+        try
+        {
+            using (var probe = new FileStream(
+                probePath, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None,
+                bufferSize: 1, options: FileOptions.DeleteOnClose))
+            {
+                probe.WriteByte(0);
+            }
+        }
+        finally
+        {
+            if (File.Exists(probePath))
+                File.Delete(probePath);
+        }
+
+        return directory;
     }
 
     private void ShowValidationError(string message) =>
