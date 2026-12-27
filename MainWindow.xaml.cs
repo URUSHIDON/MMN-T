@@ -282,7 +282,11 @@ namespace MangaMeeyaNext
         private void ImageLoadSettingsMenuItem_Click(object sender, RoutedEventArgs e)
         {
             var window = new ImageLoadSettingsWindow(_settings) { Owner = this };
-            if (window.ShowDialog() != true || window.ResultExtensions is not { } result)
+            if (window.ShowDialog() != true)
+                return;
+
+            List<string>? result = window.ResultExtensions;
+            if (result is null)
                 return;
 
             List<string> previous = _settings.SkipImageExtensions;
