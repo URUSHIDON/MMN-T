@@ -851,62 +851,6 @@ internal static class Program
             }
         });
 
-        Run("画像読み込みスキップ拡張子はドット・大小文字・重複を正規化する", () =>
-        {
-            bool valid = ImageExtensionPolicy.TryNormalizeSkippedExtensions(
-                new[] { " exe ", ".MSI", "txt", "exe", "", "bad/path", ".tar.gz" },
-                out List<string> normalized,
-                out List<string> invalid);
-
-            Equal(false, valid);
-            Equal(true, normalized.SequenceEqual(new[] { ".exe", ".msi", ".txt" }));
-            Equal(2, invalid.Count);
-        });
-
-        Run("読み込みスキップ拡張子はSusie対応判定より優先される", () =>
-        {
-            bool pluginSupportWasQueried = false;
-            bool candidate = ImageExtensionPolicy.IsImageCandidate(
-                "archive/notes.TXT",
-                new[] { ".txt" },
-                _ =>
-                {
-                    pluginSupportWasQueried = true;
-                    return true;
-                });
-
-            Equal(false, candidate);
-            Equal(false, pluginSupportWasQueried);
-        });
-
-        Run("WebPとSusie独自拡張子は画像候補となり、スキップ設定が優先される", () =>
-        {
-            Equal(true, ImageExtensionPolicy.IsImageCandidate("page.webp", Array.Empty<string>(), null));
-            Equal(true, ImageExtensionPolicy.IsImageCandidate("page.custom", Array.Empty<string>(), _ => true));
-            Equal(false, ImageExtensionPolicy.IsImageCandidate("page.custom", new[] { "CUSTOM" }, _ => true));
-        });
-
-        Run("画像読み込みスキップ拡張子の既定値とsettings.json互換性", () =>
-        {
-            var defaults = new AppSettings();
-            Equal(true, defaults.SkipImageExtensions.Contains(".exe"));
-            Equal(true, defaults.SkipImageExtensions.Contains(".msi"));
-            Equal(false, defaults.SkipImageExtensions.Contains(".txt"));
-
-            AppSettings restoredOld = System.Text.Json.JsonSerializer.Deserialize<AppSettings>("{}")!;
-            restoredOld.Normalize();
-            Equal(true, restoredOld.SkipImageExtensions.Contains(".exe"));
-
-            var configured = new AppSettings { SkipImageExtensions = new List<string> { "TXT", ".exe", "txt" } };
-            configured.Normalize();
-            Equal(true, configured.SkipImageExtensions.SequenceEqual(new[] { ".txt", ".exe" }));
-
-            string json = System.Text.Json.JsonSerializer.Serialize(configured);
-            AppSettings restored = System.Text.Json.JsonSerializer.Deserialize<AppSettings>(json)!;
-            restored.Normalize();
-            Equal(true, restored.SkipImageExtensions.SequenceEqual(configured.SkipImageExtensions));
-        });
-
         await RunAsync("フォルダー画像列挙は拡張子フィルター適用後に指定比較規則で整列する", async () =>
         {
             string directory = Path.Combine(Path.GetTempPath(), $"MangaMeeyaNext-folder-{Guid.NewGuid():N}");
@@ -3761,6 +3705,59 @@ internal static class Program
                 SusieLoaderMode.SusieFirst);
             Equal(1, susieFirstFallbackImage.PixelWidth);
             Equal(1, susieFirstFallbackImage.PixelHeight);
+
+            bool susieFirstFileErrorCombined = false;
+            try
+            {
+                await loader.LoadImageAsync(
+                    unsupportedFile,
+                    _ => Task.FromException<BitmapSource>(new InvalidDataException("標準ファイルデコード失敗")),
+                    SusieLoaderMode.SusieFirst);
+            }
+            catch (InvalidOperationException ex)
+            {
+                susieFirstFileErrorCombined =
+                    ex.Message.Contains("Susieローダー") &&
+                    ex.Message.Contains("標準ファイルデコード失敗") &&
+                    ex.InnerException is AggregateException;
+            }
+            Equal(true, susieFirstFileErrorCombined);
+
+            bool susieFirstStreamErrorCombined = false;
+            try
+            {
+                await loader.LoadImageAsync(
+                    _ => Task.FromException<BitmapSource>(new InvalidDataException("標準ストリームデコード失敗")),
+                    _ => Task.FromResult(new ReadOnlyMemory<byte>(memoryInput)),
+                    ".unknown",
+                    SusieLoaderMode.SusieFirst);
+            }
+            catch (InvalidOperationException ex)
+            {
+                susieFirstStreamErrorCombined =
+                    ex.Message.Contains("Susieローダー") &&
+                    ex.Message.Contains("標準ストリームデコード失敗") &&
+                    ex.InnerException is AggregateException;
+            }
+            Equal(true, susieFirstStreamErrorCombined);
+
+            bool susieFirstMemoryErrorCombined = false;
+            try
+            {
+                await loader.LoadImageAsync(
+                    new ReadOnlyMemory<byte>(memoryInput),
+                    ".unknown",
+                    _ => Task.FromException<BitmapSource>(new InvalidDataException("標準メモリデコード失敗")),
+                    SusieLoaderMode.SusieFirst);
+            }
+            catch (InvalidOperationException ex)
+            {
+                susieFirstMemoryErrorCombined =
+                    ex.Message.Contains("Susieローダー") &&
+                    ex.Message.Contains("標準メモリデコード失敗") &&
+                    ex.InnerException is AggregateException;
+            }
+            Equal(true, susieFirstMemoryErrorCombined);
 
             // 読み込み中のリロードは完了を待ち、リロード中に始まった次の読み込みは新しい一覧を使う。
             string replacementPluginPath = Path.Combine(

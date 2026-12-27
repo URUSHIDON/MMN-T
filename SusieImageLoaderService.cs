@@ -319,9 +319,19 @@ public sealed class SusieImageLoaderService : IAsyncDisposable
 
             if (mode == SusieLoaderMode.SusieFirst)
             {
+                Exception susieError;
                 try { return await LoadWithSusieAsync(filePath, cancellationToken).ConfigureAwait(false); }
                 catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
-                catch { return await standardDecoder(cancellationToken).ConfigureAwait(false); }
+                catch (Exception ex) { susieError = ex; }
+
+                try { return await standardDecoder(cancellationToken).ConfigureAwait(false); }
+                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
+                catch (Exception standardError)
+                {
+                    throw new InvalidOperationException(
+                        $"Susieローダーと標準ローダーの両方で画像を読み込めませんでした。Susie: {susieError.Message} / 標準: {standardError.Message}",
+                        new AggregateException(susieError, standardError));
+                }
             }
 
             return await standardDecoder(cancellationToken).ConfigureAwait(false);
@@ -407,9 +417,22 @@ public sealed class SusieImageLoaderService : IAsyncDisposable
                 {
                     throw;
                 }
-                catch
+                catch (Exception susieError)
                 {
-                    return await standardDecoder(cancellationToken).ConfigureAwait(false);
+                    try
+                    {
+                        return await standardDecoder(cancellationToken).ConfigureAwait(false);
+                    }
+                    catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+                    {
+                        throw;
+                    }
+                    catch (Exception standardError)
+                    {
+                        throw new InvalidOperationException(
+                            $"Susieローダーと標準ストリームローダーの両方で画像を読み込めませんでした。Susie: {susieError.Message} / 標準: {standardError.Message}",
+                            new AggregateException(susieError, standardError));
+                    }
                 }
             }
 
@@ -469,7 +492,17 @@ public sealed class SusieImageLoaderService : IAsyncDisposable
                     return await LoadWithSusieAsync(imageData, extension, cancellationToken).ConfigureAwait(false);
                 }
                 catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
-                catch { return await standardDecoder(cancellationToken).ConfigureAwait(false); }
+                catch (Exception susieError)
+                {
+                    try { return await standardDecoder(cancellationToken).ConfigureAwait(false); }
+                    catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
+                    catch (Exception standardError)
+                    {
+                        throw new InvalidOperationException(
+                            $"Susieローダーと標準ローダーの両方でメモリ画像を読み込めませんでした。Susie: {susieError.Message} / 標準: {standardError.Message}",
+                            new AggregateException(susieError, standardError));
+                    }
+                }
             }
 
             return await standardDecoder(cancellationToken).ConfigureAwait(false);
