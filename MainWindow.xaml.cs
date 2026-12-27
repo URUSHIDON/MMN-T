@@ -15,12 +15,6 @@ namespace MangaMeeyaNext
 {
     public partial class MainWindow : Window
     {
-        private static readonly HashSet<string> SupportedImageExtensions =
-            new(StringComparer.OrdinalIgnoreCase)
-            {
-                ".jpg", ".jpeg", ".png", ".bmp", ".gif", ".tif", ".tiff"
-            };
-
         // 漫画の見開き表示では、横幅が縦幅を超える画像を単ページとして扱う。
         private readonly ImageLandscapeCache _landscapeImageCache = new();
         private readonly Dictionary<int, int> _previousDisplayStartCache = new();
@@ -131,14 +125,11 @@ namespace MangaMeeyaNext
         {
             if (!e.Data.GetDataPresent(DataFormats.FileDrop) ||
                 e.Data.GetData(DataFormats.FileDrop) is not string[] paths)
-            {
                 return;
-            }
 
-            // ドラッグ＆ドロップのデータはイベント中に確保し、非同期初期化後に処理する。
             if (!await EnsureSusiePluginsInitializedAsync()) return;
 
-            // 複数項目がドロップされた場合は、先頭の対応項目を読み込む。
+            string? skippedPath = null;
             foreach (string path in paths)
             {
                 if (Directory.Exists(path))
@@ -147,34 +138,43 @@ namespace MangaMeeyaNext
                     return;
                 }
 
-                if (File.Exists(path) && ArchiveImageCollection.IsSupportedArchive(path))
+                if (!File.Exists(path)) continue;
+                if (ArchiveImageCollection.IsSupportedArchive(path))
                 {
                     StartArchiveOpen(path);
                     return;
                 }
 
-                if (File.Exists(path) && IsSupportedImageFile(path))
+                if (IsSkippedImageFile(path))
+                {
+                    skippedPath ??= path;
+                    continue;
+                }
+
+                if (IsSupportedImageFile(path))
                 {
                     LoadImagesFromFolder(Path.GetDirectoryName(path)!, path);
                     return;
                 }
             }
+
+            if (skippedPath is not null)
+                ShowFileLoadMessage(skippedPath,
+                    ImageExtensionPolicy.GetSkippedMessage(skippedPath),
+                    $"拡張子 {Path.GetExtension(skippedPath)} は「読み込みをスキップする拡張子」に設定されています。画像デコーダーやSusieプラグインへ渡していません。");
         }
 
         private bool HasSupportedDropItems(IDataObject data)
         {
             if (!data.GetDataPresent(DataFormats.FileDrop) ||
                 data.GetData(DataFormats.FileDrop) is not string[] paths)
-            {
                 return false;
-            }
 
             return paths.Any(path =>
                 Directory.Exists(path) ||
                 (File.Exists(path) &&
                  (IsSupportedImageFile(path) ||
-                  ArchiveImageCollection.IsSupportedArchive(path) ||
-                  _activeSusieLoaderMode != SusieLoaderMode.StandardOnly)));
+                  ArchiveImageCollection.IsSupportedArchive(path))));
         }
 
         private void UpdateSusieLoaderModeMenuItems()
@@ -271,6 +271,32 @@ namespace MangaMeeyaNext
                 MessageBox.Show(
                     this,
                     $"先読み・キャッシュ設定を保存できませんでした。\n\n{ex.Message}",
+                    "設定保存エラー",
+                    MessageBoxButton.OK,
+                    MessageBoxImage.Warning);
+            }
+        }
+
+        private void ImageLoadSettingsMenuItem_Click(object sender, RoutedEventArgs e)
+        {
+            var window = new ImageLoadSettingsWindow(_settings) { Owner = this };
+            if (window.ShowDialog() != true || window.ResultExtensions is not { } result)
+                return;
+
+            List<string> previous = _settings.SkipImageExtensions;
+            _settings.SkipImageExtensions = result;
+            try
+            {
+                _settings.Normalize();
+                _settings.Save();
+                CacheStatusText.Text = $"読み込みスキップ拡張子: {_settings.SkipImageExtensions.Count}件";
+            }
+            catch (Exception ex)
+            {
+                _settings.SkipImageExtensions = previous;
+                MessageBox.Show(
+                    this,
+                    $"画像読み込み設定を保存できませんでした。\n\n{ex.Message}",
                     "設定保存エラー",
                     MessageBoxButton.OK,
                     MessageBoxImage.Warning);
@@ -389,20 +415,28 @@ namespace MangaMeeyaNext
             var dialog = new OpenFileDialog
             {
                 Title = "画像ファイル・書庫を開く",
-                Filter = "対応画像・書庫・Susieプラグイン画像|*.jpg;*.jpeg;*.png;*.bmp;*.gif;*.tif;*.tiff;*.zip;*.rar;*.*|すべてのファイル|*.*",
+                Filter = "対応画像・書庫・Susieプラグイン画像|*.jpg;*.jpeg;*.png;*.bmp;*.gif;*.tif;*.tiff;*.webp;*.zip;*.rar;*.*|すべてのファイル|*.*",
                 CheckFileExists = true,
                 Multiselect = false
             };
 
-            if (dialog.ShowDialog(this) == true)
+            if (dialog.ShowDialog(this) != true) return;
+
+            string path = dialog.FileName;
+            if (ArchiveImageCollection.IsSupportedArchive(path))
+                StartArchiveOpen(path);
+            else if (IsSkippedImageFile(path))
+                ShowFileLoadMessage(path,
+                    ImageExtensionPolicy.GetSkippedMessage(path),
+                    $"拡張子 {Path.GetExtension(path)} は「読み込みをスキップする拡張子」に設定されています。画像デコーダーやSusieプラグインへ渡していません。");
+            else if (IsSupportedImageFile(path))
+                LoadImagesFromFolder(Path.GetDirectoryName(path)!, path);
+            else
             {
-                if (ArchiveImageCollection.IsSupportedArchive(dialog.FileName))
-                    StartArchiveOpen(dialog.FileName);
-                else if (IsSupportedImageFile(dialog.FileName))
-                    LoadImagesFromFolder(Path.GetDirectoryName(dialog.FileName)!, dialog.FileName);
-                else
-                    MessageBox.Show(this, "このファイル形式は有効なSusie画像IFプラグインで対応していません。",
-                        "対応形式ではありません", MessageBoxButton.OK, MessageBoxImage.Information);
+                string extension = Path.GetExtension(path);
+                ShowFileLoadMessage(path,
+                    "このファイルは画像として認識できません。",
+                    $"拡張子 {extension} は既知の画像形式ではなく、有効なSusie画像IFプラグインも対応を宣言していません。拡張子が未知の形式は、実行ファイルや文書を誤って画像処理へ渡さないよう自動では候補に含めません。");
             }
         }
 
@@ -472,12 +506,10 @@ namespace MangaMeeyaNext
                 {
                     opened.Dispose();
                     opened = null;
-                    MessageBox.Show(
-                        this,
-                        "この書庫に対応画像ファイルがありません。",
-                        "書庫を開く",
-                        MessageBoxButton.OK,
-                        MessageBoxImage.Information);
+                    ShowFileLoadMessage(
+                        archivePath,
+                        "この書庫に表示できる画像候補がありません。",
+                        "既知の画像拡張子、または有効なSusie画像IFプラグインが対応を宣言した拡張子が対象です。「読み込みをスキップする拡張子」に登録された項目は候補から除外されます。");
                     return;
                 }
 
@@ -618,6 +650,10 @@ namespace MangaMeeyaNext
             string sourceKey,
             CancellationToken cancellationToken)
         {
+            string displayName = GetImageDisplayName(sourceKey);
+            if (IsSkippedImageFile(displayName))
+                throw new NotSupportedException(ImageExtensionPolicy.GetSkippedMessage(displayName));
+
             if (_archiveImageSources.TryGetValue(sourceKey, out ArchiveImageSource? source))
             {
                 return _imageCache.GetDecodedAsync(
@@ -718,10 +754,54 @@ namespace MangaMeeyaNext
             }
         }
 
+        private bool IsSkippedImageFile(string path) =>
+            ImageExtensionPolicy.IsSkipped(path, _settings.SkipImageExtensions);
+
         private bool IsSupportedImageFile(string path) =>
-            SupportedImageExtensions.Contains(Path.GetExtension(path)) ||
-            (_activeSusieLoaderMode != SusieLoaderMode.StandardOnly &&
-             _susieLoader.SupportsExtension(Path.GetExtension(path)));
+            ImageExtensionPolicy.IsImageCandidate(
+                path,
+                _settings.SkipImageExtensions,
+                extension => _activeSusieLoaderMode != SusieLoaderMode.StandardOnly &&
+                    _susieLoader.SupportsExtension(extension));
+
+        private void ShowFileLoadMessage(string path, string summary, string detail)
+        {
+            if (_closeCleanupStarted) return;
+
+            ++_sourceOpenRequestId;
+            _archiveOpenCts?.Cancel();
+            _folderEnumerationCts?.Cancel();
+            CancelPendingPageSeek();
+            _pendingPageDelta = 0;
+            _displayRequestId++;
+            _displayLoadCts?.Cancel();
+            CancelPrefetch();
+            RetireActiveArchive();
+
+            _imageFiles.Clear();
+            _currentIndex = -1;
+            _displayedImagePaths = Array.Empty<string>();
+            _imageCache.SetPinnedKeys(Array.Empty<string>());
+            CurrentImage.Source = LeftPageImage.Source = RightPageImage.Source = null;
+            CurrentImage.Visibility = LeftPageImage.Visibility = RightPageImage.Visibility = Visibility.Collapsed;
+            LeftPageImage.Visibility = RightPageImage.Visibility = Visibility.Collapsed;
+            LeftPageErrorPanel.Visibility = RightPageErrorPanel.Visibility = Visibility.Collapsed;
+            SpreadImagePanel.Visibility = Visibility.Collapsed;
+
+            ImagePlaceholder.Text = summary;
+            ImageErrorDetailText.Text = detail;
+            ImageErrorDetailsToggle.Visibility = string.IsNullOrWhiteSpace(detail)
+                ? Visibility.Collapsed : Visibility.Visible;
+            ImageErrorCopyButton.Visibility = string.IsNullOrWhiteSpace(detail)
+                ? Visibility.Collapsed : Visibility.Visible;
+            UpdateErrorDetailVisibility();
+            ImagePlaceholderPanel.Visibility = Visibility.Visible;
+            FileStatusText.Text = Path.GetFileName(path);
+            CacheStatusText.Text = "先読み: 待機中";
+            Mouse.OverrideCursor = null;
+            UpdatePageStatus();
+            RefreshToolBar();
+        }
 
         private async void LoadImagesFromFolder(string folderPath, string? selectedFile)
         {
@@ -1111,6 +1191,10 @@ namespace MangaMeeyaNext
             ArchiveImageSource? archiveSource,
             CancellationToken cancellationToken)
         {
+            string extensionSource = archiveSource?.Entry.EntryPath ?? path;
+            if (IsSkippedImageFile(extensionSource))
+                throw new NotSupportedException(ImageExtensionPolicy.GetSkippedMessage(extensionSource));
+
             return _landscapeImageCache.GetAsync(
                 path,
                 token =>

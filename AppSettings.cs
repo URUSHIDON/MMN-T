@@ -1,5 +1,6 @@
 ﻿
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Text.Json;
 using System.Text.Json.Serialization;
@@ -35,6 +36,9 @@ namespace MangaMeeyaNext
         public int PrefetchBackwardPages { get; set; } = 5;
         public bool DoublePrefetchInSpreadMode { get; set; } = true;
         public bool ErrorDetailsExpanded { get; set; } = false;
+
+        // 画像候補として扱う前に除外する拡張子。settings.jsonに保存する。
+        public List<string> SkipImageExtensions { get; set; } = ImageExtensionPolicy.CreateDefaultSkippedExtensions();
 
         private static string SettingsDirectory =>
             Path.Combine(
@@ -75,6 +79,7 @@ namespace MangaMeeyaNext
         {
             Toolbar ??= new ToolbarSettings();
             Toolbar.Normalize();
+            SkipImageExtensions = ImageExtensionPolicy.NormalizeSkippedExtensions(SkipImageExtensions);
             if (!Enum.IsDefined(typeof(SusieLoaderMode), SusieLoaderMode))
                 SusieLoaderMode = SusieLoaderMode.StandardFirst;
             CacheMemoryPercent = double.IsFinite(CacheMemoryPercent)

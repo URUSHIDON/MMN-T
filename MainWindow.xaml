@@ -91,6 +91,8 @@
                 <Separator/>
                 <MenuItem Header="先読み・キャッシュ設定..."
                           Click="PerformanceSettingsMenuItem_Click"/>
+                <MenuItem Header="画像読み込み設定..."
+                          Click="ImageLoadSettingsMenuItem_Click"/>
                 <Separator/>
                 <MenuItem Header="Susie読み込み方式（次回起動時に反映）">
                     <MenuItem x:Name="SusieStandardOnlyMenuItem"

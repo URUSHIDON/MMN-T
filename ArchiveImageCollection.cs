@@ -269,17 +269,8 @@ public sealed class ArchiveImageCollection : IDisposable
         }
     }
 
-    private static bool IsSupportedImage(string entryPath)
-    {
-        string extension = Path.GetExtension(entryPath);
-        return extension.Equals(".jpg", StringComparison.OrdinalIgnoreCase) ||
-               extension.Equals(".jpeg", StringComparison.OrdinalIgnoreCase) ||
-               extension.Equals(".png", StringComparison.OrdinalIgnoreCase) ||
-               extension.Equals(".bmp", StringComparison.OrdinalIgnoreCase) ||
-               extension.Equals(".gif", StringComparison.OrdinalIgnoreCase) ||
-               extension.Equals(".tif", StringComparison.OrdinalIgnoreCase) ||
-               extension.Equals(".tiff", StringComparison.OrdinalIgnoreCase);
-    }
+    private static bool IsSupportedImage(string entryPath) =>
+        ImageExtensionPolicy.IsBuiltInImageExtension(Path.GetExtension(entryPath));
 
     private static string GetDisplayName(string entryPath)
     {
