@@ -23,6 +23,9 @@ public sealed class SusiePluginEntry
     public string PluginName { get; set; } = "";
     public string PluginFormatName { get; set; } = "";
     public bool IsPresent { get; set; } = true;
+    // 親フォルダーを正常に走査できた場合のみ、ファイルの有無を確定する。
+    // 外付けドライブ未接続やアクセス拒否を「ファイルなし」と誤認しない。
+    public bool IsPresenceKnown { get; set; } = true;
     public string ArchitectureLabel => Architecture switch
     {
         SusiePluginArchitecture.X86 => "32bit (x86)",
@@ -30,7 +33,8 @@ public sealed class SusiePluginEntry
         SusiePluginArchitecture.Arm64 => "64bit (ARM64)",
         _ => "未対応"
     };
-    public string StatusLabel => !IsPresent ? "ファイルなし"
+    public string StatusLabel => !IsPresenceKnown ? "フォルダー未確認"
+        : !IsPresent ? "ファイルなし"
         : IsAutoDisabled ? "一時無効（要確認）"
         : !string.IsNullOrWhiteSpace(LastError) ? "エラー"
         : !IsEnabled ? "無効"
@@ -128,6 +132,7 @@ public sealed class PluginCatalogService
         roots.AddRange(settings.RegisteredDirectories);
         var found = new Dictionary<string, (SusiePluginArchitecture Architecture, string Root)>(
             StringComparer.OrdinalIgnoreCase);
+        var scannedRoots = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
         foreach (string root in roots.Distinct(StringComparer.OrdinalIgnoreCase))
         {
@@ -141,6 +146,8 @@ public sealed class PluginCatalogService
                     if (settings.IgnoredPluginPaths.Contains(full, StringComparer.OrdinalIgnoreCase)) continue;
                     found[full] = (GetArchitecture(full), PluginCatalogSettings.NormalizePath(root));
                 }
+                // 列挙が最後まで成功したフォルダーだけ、未検出ファイルを「ファイルなし」と判定できる。
+                scannedRoots.Add(PluginCatalogSettings.NormalizePath(root));
             }
             catch (IOException) { }
             catch (UnauthorizedAccessException) { }
@@ -155,6 +162,7 @@ public sealed class PluginCatalogService
                 plugin.Architecture = item.Value.Architecture;
                 plugin.SourceDirectory = item.Value.Root;
                 plugin.IsPresent = true;
+                plugin.IsPresenceKnown = true;
                 result.Add(plugin);
             }
             else
@@ -162,13 +170,32 @@ public sealed class PluginCatalogService
                 result.Add(new SusiePluginEntry
                 {
                     Path = item.Key, Architecture = item.Value.Architecture,
-                    SourceDirectory = item.Value.Root, IsEnabled = true, IsPresent = true
+                    SourceDirectory = item.Value.Root, IsEnabled = true,
+                    IsPresent = true, IsPresenceKnown = true
                 });
             }
         }
         foreach (var missing in settings.Plugins.Where(p => !found.ContainsKey(p.Path)))
         {
-            missing.IsPresent = false;
+            string sourceDirectory = !string.IsNullOrWhiteSpace(missing.SourceDirectory)
+                ? PluginCatalogSettings.NormalizePath(missing.SourceDirectory)
+                : PluginCatalogSettings.NormalizePath(System.IO.Path.GetDirectoryName(missing.Path));
+
+            if (System.IO.File.Exists(missing.Path))
+            {
+                missing.IsPresent = true;
+                missing.IsPresenceKnown = true;
+            }
+            else if (scannedRoots.Contains(sourceDirectory))
+            {
+                missing.IsPresent = false;
+                missing.IsPresenceKnown = true;
+            }
+            else
+            {
+                // 外付けドライブ未接続・フォルダー消失・アクセス失敗は削除対象にしない。
+                missing.IsPresenceKnown = false;
+            }
             result.Add(missing);
         }
         settings.Plugins = result.OrderBy(p => p.Priority)
@@ -200,6 +227,17 @@ public sealed class PluginCatalogService
             settings.RegisteredDirectories.Add(full);
         string prefix = full.TrimEnd(System.IO.Path.DirectorySeparatorChar) + System.IO.Path.DirectorySeparatorChar;
         settings.IgnoredPluginPaths.RemoveAll(p => p.StartsWith(prefix, StringComparison.OrdinalIgnoreCase));
+    }
+
+    /// <summary>
+    /// 正常に存在確認できた「ファイルなし」項目の登録情報だけを削除する。
+    /// ファイルシステムには一切アクセスせず、プラグイン本体や登録フォルダーを変更しない。
+    /// </summary>
+    public static int RemoveMissingPlugins(PluginCatalogSettings settings)
+    {
+        ArgumentNullException.ThrowIfNull(settings);
+        return settings.Plugins.RemoveAll(plugin =>
+            plugin.IsPresenceKnown && !plugin.IsPresent);
     }
 
     public static void UnregisterPlugin(PluginCatalogSettings settings, SusiePluginEntry plugin)
