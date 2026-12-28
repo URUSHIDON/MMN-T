@@ -194,7 +194,7 @@ internal static class Program
                 plugins.Save(pluginPath);
                 foreach (string path in new[] { keyPath, gesturePath, pluginPath })
                 {
-                    Equal(false, File.Exists(path + ".bak"));
+                    Equal("{ broken backup", File.ReadAllText(path + ".bak"));
                     Equal("{ broken backup", File.ReadAllText(path + ".bak.corrupt"));
                 }
                 key.Save(keyPath);
