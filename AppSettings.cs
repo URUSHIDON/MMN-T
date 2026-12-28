@@ -68,6 +68,9 @@ namespace MangaMeeyaNext
             string path, Func<T> createDefault, Action<T> normalize, out string? warning)
             where T : class
         {
+            ArgumentException.ThrowIfNullOrWhiteSpace(path);
+            ArgumentNullException.ThrowIfNull(createDefault);
+            ArgumentNullException.ThrowIfNull(normalize);
             warning = null;
             string backupPath = path + ".bak";
             Exception? loadError = null;
@@ -130,6 +133,8 @@ namespace MangaMeeyaNext
 
         internal static void SaveToFile(string path, string json)
         {
+            ArgumentException.ThrowIfNullOrWhiteSpace(path);
+            ArgumentNullException.ThrowIfNull(json);
             string fullPath = Path.GetFullPath(path);
             string directory = Path.GetDirectoryName(fullPath)
                 ?? throw new ArgumentException("保存先ディレクトリを取得できません。", nameof(path));
