@@ -385,6 +385,9 @@ public sealed class ImageCacheService : IDisposable
             return Task.FromResult(DecodeBitmap(stream));
     }
 
+    private static bool IsTemporaryStorageAccessFailure(Exception exception) =>
+        exception is IOException or UnauthorizedAccessException or System.Security.SecurityException;
+
     /// <summary>
     /// 呼び出し元が所有するストリームから画像をデコードする。
     /// BitmapCacheOption.OnLoadにより、戻り値はストリームの寿命に依存しない。
@@ -422,38 +425,56 @@ public sealed class ImageCacheService : IDisposable
             temporaryPath = Path.Combine(
                 directory, $"MangaMeeyaNext-decode-{Guid.NewGuid():N}.tmp");
 
-            using var seekableStream = new FileStream(
-                temporaryPath,
-                FileMode.CreateNew,
-                FileAccess.ReadWrite,
-                FileShare.Read | FileShare.Delete,
-                bufferSize: 128 * 1024,
-                options: FileOptions.SequentialScan | FileOptions.DeleteOnClose);
-
-            byte[] buffer = ArrayPool<byte>.Shared.Rent(128 * 1024);
+            FileStream seekableStream;
             try
             {
-                while (true)
-                {
-                    cancellationToken.ThrowIfCancellationRequested();
-                    int read = stream.Read(buffer, 0, buffer.Length);
-                    if (read == 0) break;
-                    seekableStream.Write(buffer, 0, read);
-                    if (traceTemporaryDecode)
-                        copiedBytes += read;
-                }
+                seekableStream = new FileStream(
+                    temporaryPath,
+                    FileMode.CreateNew,
+                    FileAccess.ReadWrite,
+                    FileShare.Read | FileShare.Delete,
+                    bufferSize: 128 * 1024,
+                    options: FileOptions.SequentialScan | FileOptions.DeleteOnClose);
             }
-            finally
+            catch (Exception ex) when (IsTemporaryStorageAccessFailure(ex))
             {
-                ArrayPool<byte>.Shared.Return(buffer);
+                throw new DecodeTemporaryStorageException(ex);
             }
 
-            cancellationToken.ThrowIfCancellationRequested();
-            seekableStream.Position = 0;
-            BitmapSource bitmap = DecodeBitmap(seekableStream);
-            cancellationToken.ThrowIfCancellationRequested();
-            outcome = "success";
-            return bitmap;
+            using (seekableStream)
+            {
+                byte[] buffer = ArrayPool<byte>.Shared.Rent(128 * 1024);
+                try
+                {
+                    while (true)
+                    {
+                        cancellationToken.ThrowIfCancellationRequested();
+                        int read = stream.Read(buffer, 0, buffer.Length);
+                        if (read == 0) break;
+                        try
+                        {
+                            seekableStream.Write(buffer, 0, read);
+                        }
+                        catch (Exception ex) when (IsTemporaryStorageAccessFailure(ex))
+                        {
+                            throw new DecodeTemporaryStorageException(ex);
+                        }
+                        if (traceTemporaryDecode)
+                            copiedBytes += read;
+                    }
+                }
+                finally
+                {
+                    ArrayPool<byte>.Shared.Return(buffer);
+                }
+
+                cancellationToken.ThrowIfCancellationRequested();
+                seekableStream.Position = 0;
+                BitmapSource bitmap = DecodeBitmap(seekableStream);
+                cancellationToken.ThrowIfCancellationRequested();
+                outcome = "success";
+                return bitmap;
+            }
         }
         catch (OperationCanceledException)
         {
