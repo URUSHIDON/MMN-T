@@ -52,30 +52,110 @@ namespace MangaMeeyaNext
         private static string SettingsFile =>
             Path.Combine(SettingsDirectory, "settings.json");
 
+        public static string? LastLoadWarning { get; private set; }
+        private static bool _keepRecoveredBackupUntilNextSuccessfulSave;
+
         public static AppSettings Load()
         {
-            try
+            _keepRecoveredBackupUntilNextSuccessfulSave = false;
+            AppSettings settings = LoadFromFile(
+                SettingsFile, () => new AppSettings(), value => value.Normalize(), out string? warning);
+            LastLoadWarning = warning;
+            return settings;
+        }
+
+        internal static T LoadFromFile<T>(
+            string path, Func<T> createDefault, Action<T> normalize, out string? warning)
+            where T : class
+        {
+            warning = null;
+            string backupPath = path + ".bak";
+            Exception? loadError = null;
+
+            if (File.Exists(path))
             {
-                if (!File.Exists(SettingsFile))
+                try
                 {
-                    return new AppSettings();
+                    T loaded = JsonSerializer.Deserialize<T>(File.ReadAllText(path))
+                        ?? throw new JsonException("設定JSONのルート値がnullです。");
+                    normalize(loaded);
+                    return loaded;
+                }
+                catch (Exception ex)
+                {
+                    loadError = ex;
+                    PreserveCorruptFile(path);
+                }
+            }
+
+            if (File.Exists(backupPath))
+            {
+                T? recovered = null;
+                string? backupJson = null;
+                try
+                {
+                    backupJson = File.ReadAllText(backupPath);
+                    recovered = JsonSerializer.Deserialize<T>(backupJson)
+                        ?? throw new JsonException("バックアップJSONのルート値がnullです。");
+                    normalize(recovered);
+                }
+                catch (Exception ex)
+                {
+                    loadError ??= ex;
+                    PreserveCorruptFile(backupPath);
                 }
 
-                string json = File.ReadAllText(SettingsFile);
-
-                AppSettings settings =
-                    JsonSerializer.Deserialize<AppSettings>(json)
-                    ?? new AppSettings();
-
-                // 古い設定ファイルや不正な項目があっても既定値で補完する
-                settings.Normalize();
-                return settings;
+                if (recovered is not null && backupJson is not null)
+                {
+                    try
+                    {
+                        AtomicFile.WriteAllText(path, backupJson);
+                        warning = $"{Path.GetFileName(path)}をバックアップから復元しました。";
+                    }
+                    catch (Exception ex)
+                    {
+                        // 読み込みに成功したバックアップは、復元先への書き込み失敗で破損扱いしない。
+                        warning = $"{Path.GetFileName(path)}はバックアップから読み込みましたが、ファイルへの復元に失敗しました（{ex.GetType().Name}）。";
+                        if (string.Equals(Path.GetFullPath(path), Path.GetFullPath(SettingsFile), StringComparison.OrdinalIgnoreCase))
+                            _keepRecoveredBackupUntilNextSuccessfulSave = true;
+                    }
+                    return recovered;
+                }
             }
-            catch
+
+            if (loadError is not null)
+                warning = $"{Path.GetFileName(path)}を読み込めなかったため既定値を使用します。元ファイルは可能な範囲で.corruptとして保管しました。";
+            return createDefault();
+        }
+
+        internal static void SaveToFile(string path, string json)
+        {
+            string fullPath = Path.GetFullPath(path);
+            string directory = Path.GetDirectoryName(fullPath)
+                ?? throw new ArgumentException("保存先ディレクトリを取得できません。", nameof(path));
+            Directory.CreateDirectory(directory);
+            if (File.Exists(fullPath) &&
+                !(string.Equals(fullPath, Path.GetFullPath(SettingsFile), StringComparison.OrdinalIgnoreCase) &&
+                  _keepRecoveredBackupUntilNextSuccessfulSave))
             {
-                // 設定ファイルの異常時は標準設定で起動
-                return new AppSettings();
+                File.Copy(fullPath, fullPath + ".bak", overwrite: true);
             }
+
+            AtomicFile.WriteAllText(fullPath, json);
+            if (string.Equals(fullPath, Path.GetFullPath(SettingsFile), StringComparison.OrdinalIgnoreCase))
+                _keepRecoveredBackupUntilNextSuccessfulSave = false;
+        }
+
+        private static void PreserveCorruptFile(string path)
+        {
+            if (!File.Exists(path)) return;
+            string destination = path + ".corrupt";
+            for (int suffix = 1; File.Exists(destination); suffix++)
+                destination = path + $".corrupt.{suffix}";
+            try { File.Copy(path, destination, overwrite: false); }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+            catch (System.Security.SecurityException) { }
         }
 
         public void Normalize()
@@ -120,7 +200,7 @@ namespace MangaMeeyaNext
                     WriteIndented = true
                 });
 
-            AtomicFile.WriteAllText(SettingsFile, json);
+            SaveToFile(SettingsFile, json);
         }
     }
 }
