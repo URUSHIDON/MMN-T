@@ -111,6 +111,16 @@ namespace MangaMeeyaNext
             UpdateToolBarVisibility();
             RefreshToolBar();
             UpdatePageStatus();
+
+            if (!string.IsNullOrWhiteSpace(AppSettings.LastLoadWarning))
+            {
+                MessageBox.Show(
+                    this,
+                    AppSettings.LastLoadWarning + "\n\n破損した元ファイルは、可能な範囲で .corrupt として保管しています。",
+                    "設定ファイルの読み込み",
+                    MessageBoxButton.OK,
+                    MessageBoxImage.Warning);
+            }
         }
 
         private void Window_DragOver(object sender, DragEventArgs e)

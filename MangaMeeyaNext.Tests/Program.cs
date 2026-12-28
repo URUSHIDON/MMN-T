@@ -35,6 +35,81 @@ internal static class Program
             Equal(expected, ImageLoadErrorMessage.GetSummary(new InvalidDataException(expected)));
         });
 
+        Run("設定ファイル読み込みは破損時に有効なバックアップを復元する", () =>
+        {
+            string directory = Path.Combine(Path.GetTempPath(), "MangaMeeyaNext-settings-recovery-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(directory);
+            string path = Path.Combine(directory, "settings.json");
+            try
+            {
+                File.WriteAllText(path, "{ invalid json");
+                File.WriteAllText(path + ".bak", "{\"Value\":\"recovered\"}");
+                SettingsFileTestData loaded = AppSettings.LoadFromFile(
+                    path, () => new SettingsFileTestData(), value => { }, out string? warning);
+                Equal("recovered", loaded.Value);
+                Equal("{\"Value\":\"recovered\"}", File.ReadAllText(path));
+                Equal(true, File.Exists(path + ".corrupt"));
+                Equal(true, warning!.Contains("バックアップから復元", StringComparison.Ordinal));
+            }
+            finally { Directory.Delete(directory, recursive: true); }
+        });
+
+        Run("設定ファイル読み込みは本体とバックアップが破損しても両方を保管する", () =>
+        {
+            string directory = Path.Combine(Path.GetTempPath(), "MangaMeeyaNext-settings-damaged-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(directory);
+            string path = Path.Combine(directory, "settings.json");
+            try
+            {
+                const string primary = "{ broken primary";
+                const string backup = "{ broken backup";
+                File.WriteAllText(path, primary);
+                File.WriteAllText(path + ".bak", backup);
+                SettingsFileTestData loaded = AppSettings.LoadFromFile(
+                    path, () => new SettingsFileTestData { Value = "default" }, value => { }, out string? warning);
+                Equal("default", loaded.Value);
+                Equal(primary, File.ReadAllText(path + ".corrupt"));
+                Equal(backup, File.ReadAllText(path + ".bak.corrupt"));
+                Equal(true, warning!.Contains("既定値を使用", StringComparison.Ordinal));
+            }
+            finally { Directory.Delete(directory, recursive: true); }
+        });
+
+        Run("設定ファイル保存は更新前の内容をbakへ保持する", () =>
+        {
+            string directory = Path.Combine(Path.GetTempPath(), "MangaMeeyaNext-settings-save-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(directory);
+            string path = Path.Combine(directory, "settings.json");
+            try
+            {
+                File.WriteAllText(path, "{\"Value\":1}");
+                AppSettings.SaveToFile(path, "{\"Value\":2}");
+                Equal("{\"Value\":1}", File.ReadAllText(path + ".bak"));
+                Equal("{\"Value\":2}", File.ReadAllText(path));
+                Equal(0, Directory.GetFiles(directory, "*.tmp", SearchOption.TopDirectoryOnly).Length);
+            }
+            finally { Directory.Delete(directory, recursive: true); }
+        });
+
+        Run("設定ファイル保存はバックアップ作成失敗時に既存ファイルを保持する", () =>
+        {
+            string directory = Path.Combine(Path.GetTempPath(), "MangaMeeyaNext-settings-backup-failure-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(directory);
+            string path = Path.Combine(directory, "settings.json");
+            try
+            {
+                const string original = "{\"Value\":1}";
+                File.WriteAllText(path, original);
+                Directory.CreateDirectory(path + ".bak");
+                bool failed = false;
+                try { AppSettings.SaveToFile(path, "{\"Value\":2}"); }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { failed = true; }
+                Equal(true, failed);
+                Equal(original, File.ReadAllText(path));
+            }
+            finally { Directory.Delete(directory, recursive: true); }
+        });
+
         Run("単ページと見開きの切替で非表示画像ソースを解放", () =>
         {
             Exception? failure = null;
@@ -4198,6 +4273,11 @@ internal static class Program
             _failed++;
             Console.WriteLine($"[失敗] {name}: {ex.Message}");
         }
+    }
+
+    public sealed class SettingsFileTestData
+    {
+        public string Value { get; set; } = "";
     }
 
     private static void Equal<T>(T expected, T actual)
