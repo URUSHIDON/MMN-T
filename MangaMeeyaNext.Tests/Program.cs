@@ -17,6 +17,24 @@ internal static class Program
     [STAThread]
     private static async Task Main()
     {
+        Run("一時保存先エラーは複合例外内でも主原因として案内する", () =>
+        {
+            var storageError = new DecodeTemporaryStorageException(
+                new DirectoryNotFoundException("D:\\private\\missing"));
+            var combined = new InvalidOperationException(
+                "複数ローダーが失敗", new AggregateException(
+                    new NotSupportedException("Susieプラグインなし"), storageError));
+            string summary = ImageLoadErrorMessage.GetSummary(combined);
+            Equal(true, summary.Contains("一時保存先フォルダー", StringComparison.Ordinal));
+            Equal(false, summary.Contains("D:\\private", StringComparison.Ordinal));
+            Equal(true, combined.ToString().Contains("DirectoryNotFoundException", StringComparison.Ordinal));
+        });
+        Run("一時保存先と無関係な画像エラーは元の概要を維持する", () =>
+        {
+            const string expected = "画像形式が不正です。";
+            Equal(expected, ImageLoadErrorMessage.GetSummary(new InvalidDataException(expected)));
+        });
+
         Run("単ページと見開きの切替で非表示画像ソースを解放", () =>
         {
             Exception? failure = null;

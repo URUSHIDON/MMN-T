@@ -1036,8 +1036,10 @@ namespace MangaMeeyaNext
 
                     Exception? leftError = _rightToLeft ? secondError : firstError;
                     Exception? rightError = _rightToLeft ? firstError : secondError;
-                    LeftPageErrorText.Text = leftError?.Message ?? "";
-                    RightPageErrorText.Text = rightError?.Message ?? "";
+                    LeftPageErrorText.Text = leftError is null
+                        ? "" : ImageLoadErrorMessage.GetSummary(leftError);
+                    RightPageErrorText.Text = rightError is null
+                        ? "" : ImageLoadErrorMessage.GetSummary(rightError);
                     LeftPageErrorDetailText.Text = leftError?.ToString() ?? "";
                     RightPageErrorDetailText.Text = rightError?.ToString() ?? "";
                     LeftPageErrorDetailsToggle.Visibility = leftError is null
@@ -1086,7 +1088,7 @@ namespace MangaMeeyaNext
                 _displayedImagePaths = Array.Empty<string>();
                 _imageCache.SetPinnedPaths(Array.Empty<string>());
                 ImagePlaceholder.Text =
-                    $"画像を読み込めません\n{GetImageDisplayName(displayPaths[0])}\n{ex.Message}";
+                    $"画像を読み込めません\n{GetImageDisplayName(displayPaths[0])}\n{ImageLoadErrorMessage.GetSummary(ex)}";
                 ImageErrorDetailText.Text = ex.ToString();
                 ImageErrorDetailsToggle.Visibility = Visibility.Visible;
                 ImageErrorCopyButton.Visibility = Visibility.Visible;
