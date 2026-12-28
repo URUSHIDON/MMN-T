@@ -35,6 +35,39 @@ internal static class Program
             Equal(expected, ImageLoadErrorMessage.GetSummary(new InvalidDataException(expected)));
         });
 
+        Run("ファイルアクセス例外はパスを表示せず確認事項を案内する", () =>
+        {
+            var error = new UnauthorizedAccessException("アクセス拒否: 'C:\\private\\secret\\folder'");
+            string summary = UserFacingErrorMessage.GetSummary(error, "フォルダーの読み込み");
+            Equal(true, summary.Contains("アクセス権限", StringComparison.Ordinal));
+            Equal(false, summary.Contains("C:\\private", StringComparison.Ordinal));
+        });
+        Run("ファイル不在は移動・削除の確認を案内する", () =>
+        {
+            var error = new FileNotFoundException("missing", "D:\\private\\book.zip");
+            string summary = UserFacingErrorMessage.GetSummary(error, "書庫の読み込み");
+            Equal(true, summary.Contains("見つかりません", StringComparison.Ordinal));
+            Equal(false, summary.Contains("D:\\private", StringComparison.Ordinal));
+        });
+        Run("複数ローダー失敗の概要には内部例外メッセージを連結しない", () =>
+        {
+            var error = new InvalidOperationException(
+                "raw path C:\\private\\secret",
+                new AggregateException(new IOException("D:\\private\\file")));
+            string summary = UserFacingErrorMessage.GetSummary(error, "画像の読み込み");
+            Equal(true, summary.Contains("複数の処理", StringComparison.Ordinal));
+            Equal(false, summary.Contains("C:\\private", StringComparison.Ordinal));
+            Equal(false, summary.Contains("D:\\private", StringComparison.Ordinal));
+        });
+        Run("形式固有のエラー概要は維持しパスだけを伏せる", () =>
+        {
+            string summary = UserFacingErrorMessage.GetSummary(
+                new NotSupportedException("拡張子 .webp に対応するプラグインがありません。対象: 'C:\\private\\a.webp'"),
+                "画像の読み込み");
+            Equal(true, summary.Contains(".webp", StringComparison.Ordinal));
+            Equal(false, summary.Contains("C:\\private", StringComparison.Ordinal));
+        });
+
         Run("設定ファイル読み込みは破損時に有効なバックアップを復元する", () =>
         {
             string directory = Path.Combine(Path.GetTempPath(), "MangaMeeyaNext-settings-recovery-" + Guid.NewGuid().ToString("N"));

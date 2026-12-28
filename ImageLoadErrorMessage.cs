@@ -17,24 +17,6 @@ public sealed class DecodeTemporaryStorageException : System.IO.IOException
 /// </summary>
 public static class ImageLoadErrorMessage
 {
-    public static string GetSummary(Exception exception)
-    {
-        ArgumentNullException.ThrowIfNull(exception);
-
-        return ContainsTemporaryStorageFailure(exception)
-            ? "画像の一時保存先フォルダーを利用できません。画像読み込み設定で保存先フォルダーと書き込み権限、ドライブの状態を確認してください。"
-            : exception.Message;
-    }
-
-    private static bool ContainsTemporaryStorageFailure(Exception exception)
-    {
-        if (exception is DecodeTemporaryStorageException)
-            return true;
-
-        if (exception is AggregateException aggregate)
-            return aggregate.InnerExceptions.Any(ContainsTemporaryStorageFailure);
-
-        return exception.InnerException is not null &&
-            ContainsTemporaryStorageFailure(exception.InnerException);
-    }
+    public static string GetSummary(Exception exception) =>
+        UserFacingErrorMessage.GetSummary(exception, "画像の読み込み");
 }
