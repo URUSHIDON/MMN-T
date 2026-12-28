@@ -3,7 +3,7 @@ namespace MangaMeeyaNext;
 /// <summary>
 /// 書庫画像をデコードするための一時保存先へアクセスできなかったことを示す。
 /// </summary>
-public sealed class DecodeTemporaryStorageException : IOException
+public sealed class DecodeTemporaryStorageException : System.IO.IOException
 {
     public DecodeTemporaryStorageException(Exception innerException)
         : base("画像の一時保存先フォルダーを利用できません。", innerException)
