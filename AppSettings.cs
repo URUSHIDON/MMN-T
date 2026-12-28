@@ -53,7 +53,7 @@ namespace MangaMeeyaNext
             Path.Combine(SettingsDirectory, "settings.json");
 
         public static string? LastLoadWarning { get; private set; }
-        private static bool _keepRecoveredBackupUntilNextSuccessfulSave;
+        private static bool _preserveExistingBackupUntilNextSuccessfulSave;
 
         public static AppSettings Load()
         {
@@ -127,7 +127,10 @@ namespace MangaMeeyaNext
             }
 
             if (loadError is not null)
+            {
+                _preserveExistingBackupUntilNextSuccessfulSave = true;
                 warning = $"{Path.GetFileName(path)}を読み込めなかったため既定値を使用します。元ファイルは可能な範囲で.corruptとして保管しました。";
+            }
             return createDefault();
         }
 
