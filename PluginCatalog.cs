@@ -53,38 +53,21 @@ public sealed class PluginCatalogSettings
         Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "MangaMeeyaNext");
     private static string FilePath => System.IO.Path.Combine(DirectoryPath, "plugins.json");
 
-    public static PluginCatalogSettings Load()
+    public static PluginCatalogSettings Load() => Load(FilePath);
+
+    internal static PluginCatalogSettings Load(string filePath)
     {
-        try
-        {
-            if (!File.Exists(FilePath)) return new PluginCatalogSettings();
-            var value = JsonSerializer.Deserialize<PluginCatalogSettings>(File.ReadAllText(FilePath))
-                ?? new PluginCatalogSettings();
-            value.RegisteredDirectories ??= new();
-            value.IgnoredPluginPaths ??= new();
-            value.Plugins ??= new();
-            value.Normalize();
-            return value;
-        }
-        catch { return new PluginCatalogSettings(); }
+        PluginCatalogSettings value = AppSettings.LoadFromFile(
+            filePath, () => new PluginCatalogSettings(), settings => settings.Normalize(), out string? warning);
+        AppSettings.RegisterLoadWarning(warning);
+        return value;
     }
 
     public void Save() => Save(FilePath);
 
-    internal void Save(string filePath)
-    {
-        string fullPath = System.IO.Path.GetFullPath(filePath);
-        string backupPath = fullPath + ".bak";
-        if (File.Exists(fullPath))
-        {
-            // 既存のバックアップを更新してから本体を原子的に置換する。
-            // バックアップ作成に失敗した場合は本体を変更しない。
-            File.Copy(fullPath, backupPath, overwrite: true);
-        }
-
-        AtomicFile.WriteAllText(fullPath, JsonSerializer.Serialize(this,
+    internal void Save(string filePath) =>
+        AppSettings.SaveToFile(filePath, JsonSerializer.Serialize(this,
             new JsonSerializerOptions { WriteIndented = true }));
-    }
 
     public void Normalize()
     {

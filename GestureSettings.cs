@@ -156,27 +156,23 @@ namespace MangaMeeyaNext
                 if (!IsValidGesture(binding.Gesture)) binding.Gesture = string.Empty;
         }
 
-        public static GestureSettings Load()
+        public static GestureSettings Load() => Load(ConfigFile);
+
+        internal static GestureSettings Load(string path)
         {
-            try
-            {
-                if (!File.Exists(ConfigFile)) return new GestureSettings();
-                var loaded = JsonSerializer.Deserialize<GestureSettings>(File.ReadAllText(ConfigFile))
-                    ?? new GestureSettings();
-                loaded.Normalize();
-                return loaded;
-            }
-            catch
-            {
-                return new GestureSettings();
-            }
+            GestureSettings loaded = AppSettings.LoadFromFile(
+                path, () => new GestureSettings(), value => value.Normalize(), out string? warning);
+            AppSettings.RegisterLoadWarning(warning);
+            return loaded;
         }
 
-        public void Save()
+        public void Save() => Save(ConfigFile);
+
+        internal void Save(string path)
         {
             Normalize();
-            Directory.CreateDirectory(ConfigDirectory);
-            AtomicFile.WriteAllText(ConfigFile, JsonSerializer.Serialize(this, new JsonSerializerOptions { WriteIndented = true }));
+            AppSettings.SaveToFile(path, JsonSerializer.Serialize(this,
+                new JsonSerializerOptions { WriteIndented = true }));
         }
     }
 }

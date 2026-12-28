@@ -53,15 +53,30 @@ namespace MangaMeeyaNext
             Path.Combine(SettingsDirectory, "settings.json");
 
         public static string? LastLoadWarning { get; private set; }
-        private static bool _preserveExistingBackupUntilNextSuccessfulSave;
+        private static readonly HashSet<string> _preserveBackupUntilNextSuccessfulSave =
+            new(StringComparer.OrdinalIgnoreCase);
 
         public static AppSettings Load()
         {
-            _preserveExistingBackupUntilNextSuccessfulSave = false;
+            BeginConfigurationLoad();
             AppSettings settings = LoadFromFile(
                 SettingsFile, () => new AppSettings(), value => value.Normalize(), out string? warning);
-            LastLoadWarning = warning;
+            RegisterLoadWarning(warning);
             return settings;
+        }
+
+        internal static void BeginConfigurationLoad()
+        {
+            LastLoadWarning = null;
+            _preserveBackupUntilNextSuccessfulSave.Clear();
+        }
+
+        internal static void RegisterLoadWarning(string? warning)
+        {
+            if (string.IsNullOrWhiteSpace(warning)) return;
+            LastLoadWarning = string.IsNullOrWhiteSpace(LastLoadWarning)
+                ? warning
+                : LastLoadWarning + Environment.NewLine + warning;
         }
 
         internal static T LoadFromFile<T>(
@@ -72,8 +87,7 @@ namespace MangaMeeyaNext
             ArgumentNullException.ThrowIfNull(createDefault);
             ArgumentNullException.ThrowIfNull(normalize);
             warning = null;
-            bool isAppSettingsFile = string.Equals(
-                Path.GetFullPath(path), Path.GetFullPath(SettingsFile), StringComparison.OrdinalIgnoreCase);
+            string fullPath = Path.GetFullPath(path);
             string backupPath = path + ".bak";
             Exception? loadError = null;
 
@@ -121,8 +135,7 @@ namespace MangaMeeyaNext
                     {
                         // 読み込みに成功したバックアップは、復元先への書き込み失敗で破損扱いしない。
                         warning = $"{Path.GetFileName(path)}はバックアップから読み込みましたが、ファイルへの復元に失敗しました（{ex.GetType().Name}）。";
-                        if (isAppSettingsFile)
-                            _preserveExistingBackupUntilNextSuccessfulSave = true;
+                        _preserveBackupUntilNextSuccessfulSave.Add(fullPath);
                     }
                     return recovered;
                 }
@@ -130,8 +143,7 @@ namespace MangaMeeyaNext
 
             if (loadError is not null)
             {
-                if (isAppSettingsFile)
-                    _preserveExistingBackupUntilNextSuccessfulSave = true;
+                _preserveBackupUntilNextSuccessfulSave.Add(fullPath);
                 warning = $"{Path.GetFileName(path)}を読み込めなかったため既定値を使用します。元ファイルは可能な範囲で.corruptとして保管しました。";
             }
             return createDefault();
@@ -145,16 +157,11 @@ namespace MangaMeeyaNext
             string directory = Path.GetDirectoryName(fullPath)
                 ?? throw new ArgumentException("保存先ディレクトリを取得できません。", nameof(path));
             Directory.CreateDirectory(directory);
-            if (File.Exists(fullPath) &&
-                !(string.Equals(fullPath, Path.GetFullPath(SettingsFile), StringComparison.OrdinalIgnoreCase) &&
-                  _preserveExistingBackupUntilNextSuccessfulSave))
-            {
+            if (File.Exists(fullPath) && !_preserveBackupUntilNextSuccessfulSave.Contains(fullPath))
                 File.Copy(fullPath, fullPath + ".bak", overwrite: true);
-            }
 
             AtomicFile.WriteAllText(fullPath, json);
-            if (string.Equals(fullPath, Path.GetFullPath(SettingsFile), StringComparison.OrdinalIgnoreCase))
-                _preserveExistingBackupUntilNextSuccessfulSave = false;
+            _preserveBackupUntilNextSuccessfulSave.Remove(fullPath);
         }
 
         private static void PreserveCorruptFile(string path)
