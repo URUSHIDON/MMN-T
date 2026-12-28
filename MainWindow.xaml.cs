@@ -1144,9 +1144,10 @@ namespace MangaMeeyaNext
 
         private void ShowPageNavigationError(Exception exception)
         {
+            string summary = UserFacingErrorMessage.GetSummary(exception, "ページ移動");
             MessageBox.Show(
                 this,
-                $"ページ位置を判定できませんでした。\n\n{UserFacingErrorMessage.GetSummary(exception, "ページ移動")}",
+                $"ページ位置を判定できませんでした。\n\n{summary}",
                 "ページ移動エラー",
                 MessageBoxButton.OK,
                 MessageBoxImage.Warning);
