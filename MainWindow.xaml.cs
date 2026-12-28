@@ -775,9 +775,17 @@ namespace MangaMeeyaNext
                     _currentIndex = target;
                     ShowCurrentImage();
                 }
-                catch (OperationCanceledException)
+                catch (OperationCanceledException) when (
+                    requestCts.IsCancellationRequested ||
+                    navigationRequest != _navigationRequestId ||
+                    sourceRequest != _sourceOpenRequestId ||
+                    _closeCleanupStarted)
                 {
                     // 後続のページ操作・ソース切替で古くなったサムネイル選択を破棄する。
+                }
+                catch (Exception ex)
+                {
+                    ShowPageNavigationError(ex);
                 }
                 finally
                 {
@@ -1096,7 +1104,8 @@ namespace MangaMeeyaNext
                 UpdateImageScale();
                 SchedulePrefetch();
             }
-            catch (OperationCanceledException)
+            catch (OperationCanceledException) when (
+                requestCts.IsCancellationRequested || requestId != _displayRequestId)
             {
                 // 連続ページ送りやフォルダ切替で古い要求を安全に破棄する。
             }
@@ -1131,6 +1140,16 @@ namespace MangaMeeyaNext
                 UpdatePageStatus();
                 RefreshToolBar();
             }
+        }
+
+        private void ShowPageNavigationError(Exception exception)
+        {
+            MessageBox.Show(
+                this,
+                $"ページ位置を判定できませんでした。\n\n{UserFacingErrorMessage.GetSummary(exception, "ページ移動")}",
+                "ページ移動エラー",
+                MessageBoxButton.OK,
+                MessageBoxImage.Warning);
         }
 
         private void CancelPrefetch()
@@ -1188,7 +1207,7 @@ namespace MangaMeeyaNext
                     {
                         await GetImageAsync(path, cts.Token);
                     }
-                    catch (OperationCanceledException)
+                    catch (OperationCanceledException) when (cts.IsCancellationRequested)
                     {
                         throw;
                     }
@@ -1199,7 +1218,7 @@ namespace MangaMeeyaNext
                     completed++;
                 }
             }
-            catch (OperationCanceledException)
+            catch (OperationCanceledException) when (cts.IsCancellationRequested)
             {
                 // 表示位置が変わった場合は古い先読みキューを中断する。
             }
@@ -1482,7 +1501,10 @@ namespace MangaMeeyaNext
                                 0, currentIndex - 1, navigationCts.Token);
                         }
                     }
-                    catch (OperationCanceledException)
+                    catch (OperationCanceledException) when (
+                        navigationCts.IsCancellationRequested ||
+                        sourceRequest != _sourceOpenRequestId ||
+                        _closeCleanupStarted)
                     {
                         // 逆方向への入力・ソース切替で古くなった待機だけを解除する。
                         // 後続ページ操作が残っていれば、最新のソースと位置でループを続ける。
@@ -1492,6 +1514,12 @@ namespace MangaMeeyaNext
                             break;
                         }
                         continue;
+                    }
+                    catch (Exception ex)
+                    {
+                        _pendingPageDelta = 0;
+                        ShowPageNavigationError(ex);
+                        break;
                     }
                     finally
                     {
@@ -1586,9 +1614,17 @@ namespace MangaMeeyaNext
                 _currentIndex = FindLastDisplayStartIndex();
                 ShowCurrentImage();
             }
-            catch (OperationCanceledException)
+            catch (OperationCanceledException) when (
+                requestCts.IsCancellationRequested ||
+                navigationRequest != _navigationRequestId ||
+                sourceRequest != _sourceOpenRequestId ||
+                _closeCleanupStarted)
             {
                 // 新しいナビゲーションまたはソース切替で不要になった全ページ判定を停止する。
+            }
+            catch (Exception ex)
+            {
+                ShowPageNavigationError(ex);
             }
             finally
             {
@@ -1666,9 +1702,19 @@ namespace MangaMeeyaNext
                     ShowCurrentImage();
                 }
             }
-            catch (OperationCanceledException)
+            catch (OperationCanceledException) when (
+                requestCts.IsCancellationRequested ||
+                requestId != _pageSeekRequestId ||
+                navigationRequest != _navigationRequestId ||
+                sourceRequest != _sourceOpenRequestId ||
+                _closeCleanupStarted)
             {
                 // スライダーの再操作・ソース世代切替で古くなった判定要求は正常に破棄する。
+            }
+            catch (Exception ex)
+            {
+                ShowPageNavigationError(ex);
+                UpdatePageStatus();
             }
             finally
             {
@@ -1705,9 +1751,17 @@ namespace MangaMeeyaNext
                     _currentIndex = target;
                     ShowCurrentImage();
                 }
-                catch (OperationCanceledException)
+                catch (OperationCanceledException) when (
+                    requestCts.IsCancellationRequested ||
+                    navigationRequest != _navigationRequestId ||
+                    sourceRequest != _sourceOpenRequestId ||
+                    _closeCleanupStarted)
                 {
                     // 後続のページ操作・ソース切替で古くなったページ指定を破棄する。
+                }
+                catch (Exception ex)
+                {
+                    ShowPageNavigationError(ex);
                 }
                 finally
                 {
@@ -2004,9 +2058,17 @@ namespace MangaMeeyaNext
                     _currentIndex = target;
                     ShowCurrentImage();
                 }
-                catch (OperationCanceledException)
+                catch (OperationCanceledException) when (
+                    requestCts.IsCancellationRequested ||
+                    navigationRequest != _navigationRequestId ||
+                    sourceRequest != _sourceOpenRequestId ||
+                    _closeCleanupStarted)
                 {
                     // 後続のページ操作・ソース切替で古くなった表示設定の再配置を破棄する。
+                }
+                catch (Exception ex)
+                {
+                    ShowPageNavigationError(ex);
                 }
                 finally
                 {

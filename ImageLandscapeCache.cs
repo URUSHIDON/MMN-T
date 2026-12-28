@@ -108,8 +108,9 @@ public sealed class ImageLandscapeCache
                         return dimensions is { } size && size.Width > size.Height;
                     }
                     catch (OperationCanceledException)
-                        when (pendingRead.Cancellation.IsCancellationRequested)
                     {
+                        // 要求自身のキャンセルだけでなく、読み取り元が独立して通知したキャンセルも
+                        // 「通常ページ」と誤判定せず、呼び出し元へ失敗として伝える。
                         throw;
                     }
                     catch

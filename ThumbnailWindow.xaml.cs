@@ -93,7 +93,7 @@ public partial class ThumbnailWindow : Window
                 _loadSlots.Release();
             }
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
             // 一覧ページの切替・ウィンドウ終了時は古い要求を破棄する。
         }

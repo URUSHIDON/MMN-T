@@ -578,6 +578,26 @@ internal static class Program
             Equal(2, openCount);
         });
 
+        await RunAsync("横長画像判定元が独立して投げたキャンセル例外を通常ページ扱いにしない", async () =>
+        {
+            var cache = new ImageLandscapeCache();
+            const string message = "読み取り元内部の予期しないキャンセル";
+            bool propagated = false;
+            try
+            {
+                await cache.GetAsync("unexpected-cancellation", _ =>
+                    throw new OperationCanceledException(message)).WaitAsync(TimeSpan.FromSeconds(5));
+            }
+            catch (OperationCanceledException ex) when (ex.Message == message)
+            {
+                propagated = true;
+            }
+
+            Equal(true, propagated);
+            Equal(false, cache.TryGet("unexpected-cancellation", out _));
+            await cache.ClearAndWaitForPendingReadsAsync().WaitAsync(TimeSpan.FromSeconds(5));
+        });
+
         await RunAsync("書庫切替時は横長画像読み取りの待機者後始末まで完了を待つ", async () =>
         {
             var cache = new ImageLandscapeCache();
