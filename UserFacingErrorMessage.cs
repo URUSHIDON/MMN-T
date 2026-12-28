@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Linq;
 using System.Text.RegularExpressions;
 
 namespace MangaMeeyaNext;
@@ -53,7 +54,7 @@ public static class UserFacingErrorMessage
         if (exception is DecodeTemporaryStorageException)
             return true;
         if (exception is AggregateException aggregate)
-            return aggregate.InnerExceptions.Exists(ContainsTemporaryStorageFailure);
+            return aggregate.InnerExceptions.Any(ContainsTemporaryStorageFailure);
         return exception.InnerException is not null &&
             ContainsTemporaryStorageFailure(exception.InnerException);
     }
