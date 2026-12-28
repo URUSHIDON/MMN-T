@@ -37,6 +37,9 @@ namespace MangaMeeyaNext
         public bool DoublePrefetchInSpreadMode { get; set; } = true;
         public bool ErrorDetailsExpanded { get; set; } = false;
 
+        // 非Seek可能な書庫画像ストリームを退避する一時フォルダー。空欄はOSのTEMP。
+        public string DecodeTemporaryDirectory { get; set; } = "";
+
         // 画像候補として扱う前に除外する拡張子。settings.jsonに保存する。
         public List<string> SkipImageExtensions { get; set; } = ImageExtensionPolicy.CreateDefaultSkippedExtensions();
 
@@ -80,6 +83,7 @@ namespace MangaMeeyaNext
             Toolbar ??= new ToolbarSettings();
             Toolbar.Normalize();
             SkipImageExtensions = ImageExtensionPolicy.NormalizeSkippedExtensions(SkipImageExtensions);
+            DecodeTemporaryDirectory = NormalizeDecodeTemporaryDirectory(DecodeTemporaryDirectory);
             if (!Enum.IsDefined(typeof(SusieLoaderMode), SusieLoaderMode))
                 SusieLoaderMode = SusieLoaderMode.StandardFirst;
             CacheMemoryPercent = double.IsFinite(CacheMemoryPercent)
@@ -87,6 +91,22 @@ namespace MangaMeeyaNext
             CacheLimitMegabytes = Math.Clamp(CacheLimitMegabytes, 128, 65536);
             PrefetchForwardPages = Math.Clamp(PrefetchForwardPages, 0, 100);
             PrefetchBackwardPages = Math.Clamp(PrefetchBackwardPages, 0, 100);
+        }
+
+        private static string NormalizeDecodeTemporaryDirectory(string? directory)
+        {
+            if (string.IsNullOrWhiteSpace(directory))
+                return "";
+
+            try
+            {
+                return Path.GetFullPath(Environment.ExpandEnvironmentVariables(directory.Trim()));
+            }
+            catch
+            {
+                // 手動編集された不正パスは既定のOS TEMPへ戻す。UI経由では保存前に検証する。
+                return "";
+            }
         }
 
         public void Save()

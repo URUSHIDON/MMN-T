@@ -245,7 +245,8 @@ namespace MangaMeeyaNext
                 _settings.CacheLimitMegabytes,
                 _settings.PrefetchForwardPages,
                 _settings.PrefetchBackwardPages,
-                _settings.DoublePrefetchInSpreadMode);
+                _settings.DoublePrefetchInSpreadMode,
+                _settings.DecodeTemporaryDirectory);
 
             _settings.UseFixedCacheLimit = result.UseFixedCacheLimit;
             _settings.CacheMemoryPercent = result.CacheMemoryPercent;
@@ -253,6 +254,7 @@ namespace MangaMeeyaNext
             _settings.PrefetchForwardPages = result.PrefetchForwardPages;
             _settings.PrefetchBackwardPages = result.PrefetchBackwardPages;
             _settings.DoublePrefetchInSpreadMode = result.DoublePrefetchInSpreadMode;
+            _settings.DecodeTemporaryDirectory = result.DecodeTemporaryDirectory;
             _settings.Normalize();
 
             try
@@ -270,6 +272,7 @@ namespace MangaMeeyaNext
                 _settings.PrefetchForwardPages = previous.PrefetchForwardPages;
                 _settings.PrefetchBackwardPages = previous.PrefetchBackwardPages;
                 _settings.DoublePrefetchInSpreadMode = previous.DoublePrefetchInSpreadMode;
+                _settings.DecodeTemporaryDirectory = previous.DecodeTemporaryDirectory;
                 MessageBox.Show(
                     this,
                     $"先読み・キャッシュ設定を保存できませんでした。\n\n{ex.Message}",
@@ -658,6 +661,7 @@ namespace MangaMeeyaNext
             CancellationToken cancellationToken)
         {
             string displayName = GetImageDisplayName(sourceKey);
+            string decodeTemporaryDirectory = _settings.DecodeTemporaryDirectory;
             if (IsSkippedImageFile(displayName))
                 throw new NotSupportedException(ImageExtensionPolicy.GetSkippedMessage(displayName));
 
@@ -671,7 +675,8 @@ namespace MangaMeeyaNext
                             using Stream imageStream = source.Collection.OpenImageDecodeStream(
                                 source.Entry, standardToken);
                             return Task.FromResult(
-                                ImageCacheService.DecodeStream(imageStream, standardToken));
+                                ImageCacheService.DecodeStream(
+                                    imageStream, standardToken, decodeTemporaryDirectory));
                         },
                         async susieToken =>
                         {
