@@ -150,20 +150,14 @@ namespace MangaMeeyaNext
             }
         }
 
-        public static KeyConfigSettings Load()
+        public static KeyConfigSettings Load() => Load(ConfigFile);
+
+        internal static KeyConfigSettings Load(string path)
         {
-            try
-            {
-                if (!File.Exists(ConfigFile)) return new KeyConfigSettings();
-                var loaded = JsonSerializer.Deserialize<KeyConfigSettings>(File.ReadAllText(ConfigFile))
-                    ?? new KeyConfigSettings();
-                loaded.Normalize();
-                return loaded;
-            }
-            catch
-            {
-                return new KeyConfigSettings();
-            }
+            KeyConfigSettings loaded = AppSettings.LoadFromFile(
+                path, () => new KeyConfigSettings(), value => value.Normalize(), out string? warning);
+            AppSettings.RegisterLoadWarning(warning);
+            return loaded;
         }
 
         public void Normalize()
@@ -199,10 +193,10 @@ namespace MangaMeeyaNext
             if (!allowed.Contains(XButton2Action)) XButton2Action = "None";
         }
 
-        public void Save()
-        {
-            Directory.CreateDirectory(ConfigDirectory);
-            AtomicFile.WriteAllText(ConfigFile, JsonSerializer.Serialize(this, new JsonSerializerOptions { WriteIndented = true }));
-        }
+        public void Save() => Save(ConfigFile);
+
+        internal void Save(string path) =>
+            AppSettings.SaveToFile(path, JsonSerializer.Serialize(this,
+                new JsonSerializerOptions { WriteIndented = true }));
     }
 }

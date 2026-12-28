@@ -110,6 +110,111 @@ internal static class Program
             finally { Directory.Delete(directory, recursive: true); }
         });
 
+        Run("キー・ジェスチャー・Susie設定は有効なバックアップから復元して警告を集約する", () =>
+        {
+            string directory = Path.Combine(Path.GetTempPath(), "MangaMeeyaNext-config-recovery-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(directory);
+            string keyPath = Path.Combine(directory, "keyconfig.json");
+            string gesturePath = Path.Combine(directory, "gestures.json");
+            string pluginPath = Path.Combine(directory, "plugins.json");
+            try
+            {
+                AppSettings.BeginConfigurationLoad();
+                File.WriteAllText(keyPath, "{ broken");
+                const string keyBackup = "{\"WheelUpAction\":\"ZoomIn\"}";
+                File.WriteAllText(keyPath + ".bak", keyBackup);
+                KeyConfigSettings key = KeyConfigSettings.Load(keyPath);
+                Equal("ZoomIn", key.WheelUpAction);
+                Equal(keyBackup, File.ReadAllText(keyPath));
+                Equal(true, File.Exists(keyPath + ".corrupt"));
+
+                File.WriteAllText(gesturePath, "{ broken");
+                const string gestureBackup = "{\"MinimumDistance\":55}";
+                File.WriteAllText(gesturePath + ".bak", gestureBackup);
+                GestureSettings gesture = GestureSettings.Load(gesturePath);
+                Equal(55.0, gesture.MinimumDistance);
+                Equal(gestureBackup, File.ReadAllText(gesturePath));
+                Equal(true, File.Exists(gesturePath + ".corrupt"));
+
+                File.WriteAllText(pluginPath, "{ broken");
+                var pluginBackupSettings = new PluginCatalogSettings
+                {
+                    RegisteredDirectories = new List<string> { @"C:\Plugins" }
+                };
+                string pluginBackup = System.Text.Json.JsonSerializer.Serialize(pluginBackupSettings);
+                File.WriteAllText(pluginPath + ".bak", pluginBackup);
+                PluginCatalogSettings plugins = PluginCatalogSettings.Load(pluginPath);
+                Equal(@"C:\Plugins", plugins.RegisteredDirectories.Single());
+                Equal(pluginBackup, File.ReadAllText(pluginPath));
+                Equal(true, File.Exists(pluginPath + ".corrupt"));
+
+                Equal(true, AppSettings.LastLoadWarning!.Contains("keyconfig.json", StringComparison.Ordinal));
+                Equal(true, AppSettings.LastLoadWarning.Contains("gestures.json", StringComparison.Ordinal));
+                Equal(true, AppSettings.LastLoadWarning.Contains("plugins.json", StringComparison.Ordinal));
+            }
+            finally { Directory.Delete(directory, recursive: true); }
+        });
+
+        Run("3種類の追加設定は本体とバックアップの両方が破損しても退避し既定値で起動する", () =>
+        {
+            string directory = Path.Combine(Path.GetTempPath(), "MangaMeeyaNext-config-damaged-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(directory);
+            string keyPath = Path.Combine(directory, "keyconfig.json");
+            string gesturePath = Path.Combine(directory, "gestures.json");
+            string pluginPath = Path.Combine(directory, "plugins.json");
+            try
+            {
+                AppSettings.BeginConfigurationLoad();
+                foreach (string path in new[] { keyPath, gesturePath, pluginPath })
+                {
+                    File.WriteAllText(path, "{ broken primary");
+                    File.WriteAllText(path + ".bak", "{ broken backup");
+                }
+
+                KeyConfigSettings key = KeyConfigSettings.Load(keyPath);
+                GestureSettings gesture = GestureSettings.Load(gesturePath);
+                PluginCatalogSettings plugins = PluginCatalogSettings.Load(pluginPath);
+                Equal("PreviousPage", key.WheelUpAction);
+                Equal(35.0, gesture.MinimumDistance);
+                Equal(0, plugins.Plugins.Count);
+
+                foreach (string path in new[] { keyPath, gesturePath, pluginPath })
+                {
+                    Equal(true, File.Exists(path + ".corrupt"));
+                    Equal(true, File.Exists(path + ".bak.corrupt"));
+                }
+                Equal(true, AppSettings.LastLoadWarning!.Contains("keyconfig.json", StringComparison.Ordinal));
+                Equal(true, AppSettings.LastLoadWarning.Contains("gestures.json", StringComparison.Ordinal));
+                Equal(true, AppSettings.LastLoadWarning.Contains("plugins.json", StringComparison.Ordinal));
+            }
+            finally { Directory.Delete(directory, recursive: true); }
+        });
+
+        Run("キー・ジェスチャー・Susie設定の保存も共通のバックアップ保護を使う", () =>
+        {
+            string directory = Path.Combine(Path.GetTempPath(), "MangaMeeyaNext-config-save-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(directory);
+            string keyPath = Path.Combine(directory, "keyconfig.json");
+            string gesturePath = Path.Combine(directory, "gestures.json");
+            string pluginPath = Path.Combine(directory, "plugins.json");
+            try
+            {
+                File.WriteAllText(keyPath, "{\"WheelUpAction\":\"PreviousPage\"}");
+                File.WriteAllText(gesturePath, "{\"MinimumDistance\":35}");
+                File.WriteAllText(pluginPath, "{\"SchemaVersion\":1}");
+                new KeyConfigSettings { WheelUpAction = "ZoomIn" }.Save(keyPath);
+                new GestureSettings { MinimumDistance = 60 }.Save(gesturePath);
+                new PluginCatalogSettings { SchemaVersion = 2 }.Save(pluginPath);
+                Equal(true, File.Exists(keyPath + ".bak"));
+                Equal(true, File.Exists(gesturePath + ".bak"));
+                Equal(true, File.Exists(pluginPath + ".bak"));
+                Equal(true, File.ReadAllText(keyPath + ".bak").Contains("PreviousPage", StringComparison.Ordinal));
+                Equal(true, File.ReadAllText(gesturePath + ".bak").Contains("35", StringComparison.Ordinal));
+                Equal(true, File.ReadAllText(pluginPath + ".bak").Contains("SchemaVersion", StringComparison.Ordinal));
+            }
+            finally { Directory.Delete(directory, recursive: true); }
+        });
+
         Run("単ページと見開きの切替で非表示画像ソースを解放", () =>
         {
             Exception? failure = null;
