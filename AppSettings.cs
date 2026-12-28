@@ -57,7 +57,7 @@ namespace MangaMeeyaNext
 
         public static AppSettings Load()
         {
-            _keepRecoveredBackupUntilNextSuccessfulSave = false;
+            _preserveExistingBackupUntilNextSuccessfulSave = false;
             AppSettings settings = LoadFromFile(
                 SettingsFile, () => new AppSettings(), value => value.Normalize(), out string? warning);
             LastLoadWarning = warning;
@@ -72,6 +72,8 @@ namespace MangaMeeyaNext
             ArgumentNullException.ThrowIfNull(createDefault);
             ArgumentNullException.ThrowIfNull(normalize);
             warning = null;
+            bool isAppSettingsFile = string.Equals(
+                Path.GetFullPath(path), Path.GetFullPath(SettingsFile), StringComparison.OrdinalIgnoreCase);
             string backupPath = path + ".bak";
             Exception? loadError = null;
 
@@ -119,8 +121,8 @@ namespace MangaMeeyaNext
                     {
                         // 読み込みに成功したバックアップは、復元先への書き込み失敗で破損扱いしない。
                         warning = $"{Path.GetFileName(path)}はバックアップから読み込みましたが、ファイルへの復元に失敗しました（{ex.GetType().Name}）。";
-                        if (string.Equals(Path.GetFullPath(path), Path.GetFullPath(SettingsFile), StringComparison.OrdinalIgnoreCase))
-                            _keepRecoveredBackupUntilNextSuccessfulSave = true;
+                        if (isAppSettingsFile)
+                            _preserveExistingBackupUntilNextSuccessfulSave = true;
                     }
                     return recovered;
                 }
@@ -128,7 +130,8 @@ namespace MangaMeeyaNext
 
             if (loadError is not null)
             {
-                _preserveExistingBackupUntilNextSuccessfulSave = true;
+                if (isAppSettingsFile)
+                    _preserveExistingBackupUntilNextSuccessfulSave = true;
                 warning = $"{Path.GetFileName(path)}を読み込めなかったため既定値を使用します。元ファイルは可能な範囲で.corruptとして保管しました。";
             }
             return createDefault();
@@ -144,14 +147,14 @@ namespace MangaMeeyaNext
             Directory.CreateDirectory(directory);
             if (File.Exists(fullPath) &&
                 !(string.Equals(fullPath, Path.GetFullPath(SettingsFile), StringComparison.OrdinalIgnoreCase) &&
-                  _keepRecoveredBackupUntilNextSuccessfulSave))
+                  _preserveExistingBackupUntilNextSuccessfulSave))
             {
                 File.Copy(fullPath, fullPath + ".bak", overwrite: true);
             }
 
             AtomicFile.WriteAllText(fullPath, json);
             if (string.Equals(fullPath, Path.GetFullPath(SettingsFile), StringComparison.OrdinalIgnoreCase))
-                _keepRecoveredBackupUntilNextSuccessfulSave = false;
+                _preserveExistingBackupUntilNextSuccessfulSave = false;
         }
 
         private static void PreserveCorruptFile(string path)
