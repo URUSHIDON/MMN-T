@@ -186,6 +186,22 @@ internal static class Program
                 Equal(true, AppSettings.LastLoadWarning!.Contains("keyconfig.json", StringComparison.Ordinal));
                 Equal(true, AppSettings.LastLoadWarning.Contains("gestures.json", StringComparison.Ordinal));
                 Equal(true, AppSettings.LastLoadWarning.Contains("plugins.json", StringComparison.Ordinal));
+
+                // 既定値を初回保存する際に破損したバックアップを上書きせず、
+                // その次の保存から新しい正常バックアップを作成する。
+                key.Save(keyPath);
+                gesture.Save(gesturePath);
+                plugins.Save(pluginPath);
+                foreach (string path in new[] { keyPath, gesturePath, pluginPath })
+                {
+                    Equal(false, File.Exists(path + ".bak"));
+                    Equal("{ broken backup", File.ReadAllText(path + ".bak.corrupt"));
+                }
+                key.Save(keyPath);
+                gesture.Save(gesturePath);
+                plugins.Save(pluginPath);
+                foreach (string path in new[] { keyPath, gesturePath, pluginPath })
+                    Equal(true, File.Exists(path + ".bak"));
             }
             finally { Directory.Delete(directory, recursive: true); }
         });
