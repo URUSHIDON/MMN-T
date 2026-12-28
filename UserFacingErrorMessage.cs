@@ -36,6 +36,8 @@ public static class UserFacingErrorMessage
                 $"{operation}対象のフォルダーが見つかりません。フォルダーの場所とドライブの接続状態を確認してください。",
             OutOfMemoryException =>
                 $"{operation}に必要なメモリが不足しています。画像サイズや他のアプリのメモリ使用状況を確認してください。",
+            ArgumentException =>
+                $"{operation}に指定したパスや値を確認してください。入力内容に誤りがないか確認してください。",
             InvalidDataException =>
                 GetSafeDomainMessage(exception.Message, $"{operation}対象のデータが破損しているか、形式に対応していません。"),
             NotSupportedException =>
