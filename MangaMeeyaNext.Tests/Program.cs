@@ -3025,7 +3025,7 @@ internal static class Program
                 {
                     _ = ImageCacheService.DecodeStream(source, temporaryDirectory: blocker);
                 }
-                catch (IOException)
+                catch (DecodeTemporaryStorageException)
                 {
                     failed = true;
                 }

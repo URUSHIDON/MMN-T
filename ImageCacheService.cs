@@ -385,13 +385,13 @@ public sealed class ImageCacheService : IDisposable
             return Task.FromResult(DecodeBitmap(stream));
     }
 
+    private static bool IsTemporaryStorageAccessFailure(Exception exception) =>
+        exception is IOException or UnauthorizedAccessException or System.Security.SecurityException;
+
     /// <summary>
     /// 呼び出し元が所有するストリームから画像をデコードする。
     /// BitmapCacheOption.OnLoadにより、戻り値はストリームの寿命に依存しない。
     /// </summary>
-    private static bool IsTemporaryStorageAccessFailure(Exception exception) =>
-        exception is IOException or UnauthorizedAccessException or System.Security.SecurityException;
-
     public static BitmapSource DecodeStream(
         Stream stream,
         CancellationToken cancellationToken = default,
