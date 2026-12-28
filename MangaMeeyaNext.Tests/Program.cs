@@ -1831,17 +1831,17 @@ internal static class Program
                 settings.Plugins.Add(new SusiePluginEntry
                 {
                     Path = presentPath, SourceDirectory = plugins,
-                    IsPresent = true, IsPresenceKnown = true
+                    IsPresent = true, IsPresenceKnown = true, Priority = 4
                 });
                 settings.Plugins.Add(new SusiePluginEntry
                 {
                     Path = staleButExistingPath, SourceDirectory = plugins,
-                    IsPresent = false, IsPresenceKnown = true
+                    IsPresent = false, IsPresenceKnown = true, Priority = 13
                 });
                 settings.Plugins.Add(new SusiePluginEntry
                 {
                     Path = missingPath, SourceDirectory = plugins,
-                    IsPresent = false, IsPresenceKnown = true
+                    IsPresent = false, IsPresenceKnown = true, Priority = 20
                 });
 
                 int removed = PluginCatalogService.RemoveMissingPlugins(settings);
@@ -1850,6 +1850,8 @@ internal static class Program
                 Equal(2, settings.Plugins.Count);
                 Equal(true, settings.Plugins.Any(p => p.Path == presentPath));
                 Equal(true, settings.Plugins.Any(p => p.Path == staleButExistingPath));
+                Equal(0, settings.Plugins.Single(p => p.Path == presentPath).Priority);
+                Equal(1, settings.Plugins.Single(p => p.Path == staleButExistingPath).Priority);
                 Equal(true, File.Exists(presentPath));
                 Equal(true, File.Exists(staleButExistingPath));
                 Equal(true, Directory.Exists(plugins));

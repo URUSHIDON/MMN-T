@@ -249,7 +249,19 @@ public sealed class PluginCatalogService
     public static int RemoveMissingPlugins(PluginCatalogSettings settings)
     {
         ArgumentNullException.ThrowIfNull(settings);
-        return settings.Plugins.RemoveAll(IsConfirmedMissing);
+        int removed = settings.Plugins.RemoveAll(IsConfirmedMissing);
+        if (removed > 0)
+        {
+            // 削除後も既存の優先順を保ち、残った項目を0始まりの連番へ詰め直す。
+            var ordered = settings.Plugins
+                .OrderBy(plugin => plugin.Priority)
+                .ThenBy(plugin => plugin.FileName, StringComparer.OrdinalIgnoreCase)
+                .ToList();
+            for (int i = 0; i < ordered.Count; i++)
+                ordered[i].Priority = i;
+            settings.Plugins = ordered;
+        }
+        return removed;
     }
 
     private static bool IsConfirmedMissing(SusiePluginEntry plugin)
