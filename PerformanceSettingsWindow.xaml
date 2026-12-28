@@ -31,7 +31,10 @@
             <ComboBoxItem Content="固定容量（MB）"/>
         </ComboBox>
 
-        <StackPanel Grid.Row="2">
+        <ScrollViewer Grid.Row="2"
+                      VerticalScrollBarVisibility="Auto"
+                      HorizontalScrollBarVisibility="Disabled">
+            <StackPanel>
             <Grid Margin="0,0,0,10">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="*"/>
@@ -105,7 +108,8 @@
                        Foreground="Gray"
                        FontSize="11"
                        Margin="0,10,0,0"/>
-        </StackPanel>
+            </StackPanel>
+        </ScrollViewer>
 
         <StackPanel Grid.Row="3"
                     Orientation="Horizontal"
