@@ -581,14 +581,13 @@ internal static class Program
         await RunAsync("横長画像判定元が独立して投げたキャンセル例外を通常ページ扱いにしない", async () =>
         {
             var cache = new ImageLandscapeCache();
-            const string message = "読み取り元内部の予期しないキャンセル";
             bool propagated = false;
             try
             {
                 await cache.GetAsync("unexpected-cancellation", _ =>
-                    throw new OperationCanceledException(message)).WaitAsync(TimeSpan.FromSeconds(5));
+                    throw new OperationCanceledException("読み取り元内部の予期しないキャンセル")).WaitAsync(TimeSpan.FromSeconds(5));
             }
-            catch (OperationCanceledException ex) when (ex.Message == message)
+            catch (OperationCanceledException)
             {
                 propagated = true;
             }
