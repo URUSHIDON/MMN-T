@@ -88,7 +88,19 @@ namespace MangaMeeyaNext
             _pluginCatalogSettings = PluginCatalogSettings.Load();
             _pluginCatalog = new PluginCatalogService();
             _pluginCatalog.Refresh(_pluginCatalogSettings);
-            _pluginCatalogSettings.Save();
+            try
+            {
+                _pluginCatalogSettings.Save();
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(
+                    this,
+                    UserFacingErrorMessage.GetSummary(ex, "プラグイン設定の保存"),
+                    "プラグイン設定保存エラー",
+                    MessageBoxButton.OK,
+                    MessageBoxImage.Warning);
+            }
             _susieLoader = new SusieImageLoaderService(
                 ResolveSusieBridgePath, _pluginCatalogSettings.Plugins);
             _susieLoader.PluginAutoDisabled += OnSusiePluginAutoDisabled;
@@ -224,7 +236,7 @@ namespace MangaMeeyaNext
                 UpdateSusieLoaderModeMenuItems();
                 MessageBox.Show(
                     this,
-                    $"Susie読み込み方式を保存できませんでした。\n\n{ex.Message}",
+                    $"Susie読み込み方式を保存できませんでした。\n\n{UserFacingErrorMessage.GetSummary(ex, "Susie読み込み方式の保存")}",
                     "設定保存エラー",
                     MessageBoxButton.OK,
                     MessageBoxImage.Warning);
@@ -285,7 +297,7 @@ namespace MangaMeeyaNext
                 _settings.DecodeTemporaryDirectory = previous.DecodeTemporaryDirectory;
                 MessageBox.Show(
                     this,
-                    $"先読み・キャッシュ設定を保存できませんでした。\n\n{ex.Message}",
+                    $"先読み・キャッシュ設定を保存できませんでした。\n\n{UserFacingErrorMessage.GetSummary(ex, "先読み・キャッシュ設定の保存")}",
                     "設定保存エラー",
                     MessageBoxButton.OK,
                     MessageBoxImage.Warning);
@@ -315,7 +327,7 @@ namespace MangaMeeyaNext
                 _settings.SkipImageExtensions = previous;
                 MessageBox.Show(
                     this,
-                    $"画像読み込み設定を保存できませんでした。\n\n{ex.Message}",
+                    $"画像読み込み設定を保存できませんでした。\n\n{UserFacingErrorMessage.GetSummary(ex, "画像読み込み設定の保存")}",
                     "設定保存エラー",
                     MessageBoxButton.OK,
                     MessageBoxImage.Warning);
@@ -378,7 +390,7 @@ namespace MangaMeeyaNext
                 }
                 catch (Exception ex)
                 {
-                    CacheStatusText.Text = $"Susieプラグインの一時無効化状態を保存できませんでした: {ex.Message}";
+                    CacheStatusText.Text = $"Susieプラグインの一時無効化状態を保存できませんでした: {UserFacingErrorMessage.GetSummary(ex, "Susieプラグイン状態の保存")}";
                 }
             }));
         }
@@ -393,7 +405,7 @@ namespace MangaMeeyaNext
             }
             catch (Exception ex)
             {
-                CacheStatusText.Text = $"Susieプラグイン初期化エラー: {ex.Message}";
+                CacheStatusText.Text = $"Susieプラグイン初期化エラー: {UserFacingErrorMessage.GetSummary(ex, "Susieプラグインの初期化")}";
             }
         }
 
@@ -574,7 +586,7 @@ namespace MangaMeeyaNext
                 {
                     MessageBox.Show(
                         this,
-                        $"書庫を読み込めませんでした。\\n\\n{ex.Message}",
+                        $"書庫を読み込めませんでした。\n\n{UserFacingErrorMessage.GetSummary(ex, "書庫の読み込み")}",
                         "書庫読み込みエラー",
                         MessageBoxButton.OK,
                         MessageBoxImage.Warning);
@@ -917,7 +929,7 @@ namespace MangaMeeyaNext
                 {
                     MessageBox.Show(
                         this,
-                        $"フォルダを読み込めませんでした。\n\n{ex.Message}",
+                        $"フォルダを読み込めませんでした。\n\n{UserFacingErrorMessage.GetSummary(ex, "フォルダーの読み込み")}",
                         "読み込みエラー",
                         MessageBoxButton.OK,
                         MessageBoxImage.Warning);
@@ -2271,7 +2283,7 @@ namespace MangaMeeyaNext
             try { Clipboard.SetText(details); }
             catch (Exception ex)
             {
-                MessageBox.Show(this, $"エラー詳細をクリップボードへコピーできませんでした。\n\n{ex.Message}",
+                MessageBox.Show(this, $"エラー詳細をクリップボードへコピーできませんでした。\n\n{UserFacingErrorMessage.GetSummary(ex, "エラー詳細のコピー")}",
                     "コピーエラー", MessageBoxButton.OK, MessageBoxImage.Warning);
             }
         }
@@ -2300,7 +2312,7 @@ namespace MangaMeeyaNext
             {
                 MessageBox.Show(
                     this,
-                    $"エラー詳細の表示設定を保存できませんでした。\n\n{ex.Message}",
+                    $"エラー詳細の表示設定を保存できませんでした。\n\n{UserFacingErrorMessage.GetSummary(ex, "エラー詳細表示設定の保存")}",
                     "設定保存エラー",
                     MessageBoxButton.OK,
                     MessageBoxImage.Warning);
@@ -2385,7 +2397,7 @@ namespace MangaMeeyaNext
             catch (Exception ex)
             {
                 MessageBox.Show(
-                    $"書庫を終了できませんでした。\n\n{ex.Message}",
+                    $"書庫を終了できませんでした。\n\n{UserFacingErrorMessage.GetSummary(ex, "書庫の終了処理")}",
                     "終了処理エラー",
                     MessageBoxButton.OK,
                     MessageBoxImage.Warning);
@@ -2410,7 +2422,7 @@ namespace MangaMeeyaNext
             catch (Exception ex)
             {
                 MessageBox.Show(
-                    $"Susieブリッジを終了できませんでした。\\n\\n{ex.Message}",
+                    $"Susieブリッジを終了できませんでした。\n\n{UserFacingErrorMessage.GetSummary(ex, "Susieローダーの終了処理")}",
                     "終了処理エラー",
                     MessageBoxButton.OK,
                     MessageBoxImage.Warning);
@@ -2425,7 +2437,7 @@ namespace MangaMeeyaNext
             catch (Exception ex)
             {
                 MessageBox.Show(
-                    $"Susieプラグイン設定を保存できませんでした。\\n\\n{ex.Message}",
+                    $"Susieプラグイン設定を保存できませんでした。\n\n{UserFacingErrorMessage.GetSummary(ex, "Susieプラグイン設定の保存")}",
                     "プラグイン設定保存エラー",
                     MessageBoxButton.OK,
                     MessageBoxImage.Warning);
@@ -2448,7 +2460,7 @@ namespace MangaMeeyaNext
             catch (Exception ex)
             {
                 MessageBox.Show(
-                    $"設定を保存できませんでした。\n\n{ex.Message}",
+                    $"設定を保存できませんでした。\n\n{UserFacingErrorMessage.GetSummary(ex, "設定の保存")}",
                     "設定保存エラー",
                     MessageBoxButton.OK,
                     MessageBoxImage.Warning);

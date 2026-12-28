@@ -69,7 +69,7 @@ public partial class PluginManagerWindow : Window
         }
         catch (Exception ex)
         {
-            MessageBox.Show(this, ex.Message, "フォルダ登録エラー",
+            MessageBox.Show(this, UserFacingErrorMessage.GetSummary(ex, "プラグインフォルダーの登録"), "フォルダ登録エラー",
                 MessageBoxButton.OK, MessageBoxImage.Error);
         }
     }
@@ -85,7 +85,7 @@ public partial class PluginManagerWindow : Window
         }
         catch (Exception ex)
         {
-            MessageBox.Show(this, ex.Message, "プラグイン再読み込みエラー",
+            MessageBox.Show(this, UserFacingErrorMessage.GetSummary(ex, "Susieプラグインの再読み込み"), "プラグイン再読み込みエラー",
                 MessageBoxButton.OK, MessageBoxImage.Warning);
         }
     }
