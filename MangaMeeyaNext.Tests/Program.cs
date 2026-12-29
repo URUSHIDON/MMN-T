@@ -3183,6 +3183,20 @@ internal static class Program
             }
         });
 
+        // 外部のCC0テストデータをCIで取得した場合に、WinRAR実生成の圧縮RARを検証する。
+        string? realRarFixtureDirectory = Environment.GetEnvironmentVariable("MMN_REAL_RAR_FIXTURE_DIR");
+        if (!string.IsNullOrWhiteSpace(realRarFixtureDirectory))
+        {
+            await RunAsync("WinRAR実生成RAR3の圧縮画像を列挙・ランダム読み込み", () =>
+                VerifyRealRarFixtureAsync(realRarFixtureDirectory, "rar3.rar"));
+            await RunAsync("WinRAR実生成RAR3 solidの画像を列挙・ランダム読み込み", () =>
+                VerifyRealRarFixtureAsync(realRarFixtureDirectory, "rar3-solid.rar"));
+            await RunAsync("WinRAR実生成RAR5の圧縮画像を列挙・ランダム読み込み", () =>
+                VerifyRealRarFixtureAsync(realRarFixtureDirectory, "rar5.rar"));
+            await RunAsync("WinRAR実生成RAR5 solidの画像を列挙・ランダム読み込み", () =>
+                VerifyRealRarFixtureAsync(realRarFixtureDirectory, "rar5-solid.rar"));
+        }
+
         await RunAsync("ZIP書庫の画像エントリを安全に読み出す", async () =>
         {
             string path = Path.Combine(Path.GetTempPath(), $"mangameeya-archive-read-{Guid.NewGuid():N}.zip");
@@ -4608,6 +4622,35 @@ internal static class Program
             try { Directory.Delete(tempDirectory, recursive: true); }
             catch (IOException) { }
             catch (UnauthorizedAccessException) { }
+        }
+    }
+
+    private static async Task VerifyRealRarFixtureAsync(string fixtureDirectory, string fixtureName)
+    {
+        string path = Path.Combine(fixtureDirectory, fixtureName);
+        if (!File.Exists(path))
+            throw new FileNotFoundException("CIで取得した実RARテストデータがありません。", path);
+
+        using var collection = ArchiveImageCollection.Open(path);
+        Equal(2, collection.Images.Count);
+        Equal(true, collection.Images.Any(entry => entry.EntryPath == "testfile.jpg"));
+        Equal(true, collection.Images.Any(entry => entry.EntryPath == "testfile.png"));
+
+        // Solid書庫は順方向・逆方向・同一エントリ再要求を行い、Readerの再開位置を検証する。
+        IEnumerable<ArchiveImageEntry> requestOrder = collection.Images
+            .Concat(collection.Images.Reverse())
+            .Concat(collection.Images.Take(1));
+        foreach (ArchiveImageEntry entry in requestOrder)
+        {
+            using MemoryStream image = await collection.OpenImageAsync(entry);
+            Equal(true, image.Length > 0);
+            Equal(entry.UncompressedSize, image.Length);
+
+            using Stream headerStream = collection.OpenImageStream(entry);
+            ImageDimensions? dimensions = ImageHeaderReader.TryReadDimensions(headerStream);
+            Equal(true, dimensions.HasValue);
+            Equal(true, dimensions!.Value.Width > 0);
+            Equal(true, dimensions.Value.Height > 0);
         }
     }
 

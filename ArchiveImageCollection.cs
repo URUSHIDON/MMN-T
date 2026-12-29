@@ -16,10 +16,16 @@ public sealed class ArchiveImageCollection : IDisposable
 
     private readonly IArchive _archive;
     private readonly IArchiveEntry[] _imageEntries;
+    private readonly int[] _imageEntryPositions;
     // ページ判定用のヘッダー読み取りは、画像本体の展開と別Archive/別ゲートで行う。
     // UIスレッド上の寸法判定が、大きな書庫画像のバックグラウンド展開待ちにならないようにする。
     private readonly IArchive _headerArchive;
     private readonly IArchiveEntry[] _headerImageEntries;
+    private readonly int[] _headerImageEntryPositions;
+    // Solid RARは辞書を前のエントリから引き継ぐため、Readerを順方向に再利用する。
+    // 画像本体とヘッダー判定は独立したReader状態を持ち、各ゲートで直列化する。
+    private readonly SolidArchiveEntryReader? _solidArchiveReader;
+    private readonly SolidArchiveEntryReader? _solidHeaderArchiveReader;
     private readonly SemaphoreSlim _archiveGate = new(1, 1);
     private readonly SemaphoreSlim _headerArchiveGate = new(1, 1);
     // 読み取り受付停止と新規ストリーム生成を直列化し、退役後の遅延要求を拒否する。
@@ -39,16 +45,25 @@ public sealed class ArchiveImageCollection : IDisposable
         _archive = archive;
         _headerArchive = headerArchive;
         _maximumImageBytes = maximumImageBytes;
-        _imageEntries = archive.Entries
+        IArchiveEntry[] archiveEntries = archive.Entries.ToArray();
+        IArchiveEntry[] headerArchiveEntries = headerArchive.Entries.ToArray();
+        _imageEntries = archiveEntries
             .Where(entry => !entry.IsDirectory &&
                 !string.IsNullOrWhiteSpace(entry.Key) &&
                 (isSupportedImage?.Invoke(entry.Key) ?? IsSupportedImage(entry.Key)))
             .ToArray();
-        _headerImageEntries = headerArchive.Entries
+        _headerImageEntries = headerArchiveEntries
             .Where(entry => !entry.IsDirectory &&
                 !string.IsNullOrWhiteSpace(entry.Key) &&
                 (isSupportedImage?.Invoke(entry.Key) ?? IsSupportedImage(entry.Key)))
             .ToArray();
+        _imageEntryPositions = GetArchiveEntryPositions(archiveEntries, _imageEntries);
+        _headerImageEntryPositions = GetArchiveEntryPositions(headerArchiveEntries, _headerImageEntries);
+
+        if (archive.IsSolid)
+            _solidArchiveReader = new SolidArchiveEntryReader(ArchivePath, archive.ReaderOptions);
+        if (headerArchive.IsSolid)
+            _solidHeaderArchiveReader = new SolidArchiveEntryReader(ArchivePath, headerArchive.ReaderOptions);
 
         if (_imageEntries.Length != _headerImageEntries.Length ||
             !_imageEntries.Select(entry => entry.Key)
@@ -82,14 +97,45 @@ public sealed class ArchiveImageCollection : IDisposable
         }
     }
 
-    private Stream OpenEntryStream(IArchiveEntry entry)
+    private Stream OpenEntryStream(
+        IArchive archive,
+        IArchiveEntry entry,
+        int archiveEntryPosition,
+        SolidArchiveEntryReader? solidReader,
+        SemaphoreSlim gate,
+        long maximumBytes = long.MaxValue)
     {
         lock (_readLifecycleSync)
         {
             if (!_acceptingReads || Volatile.Read(ref _disposeState) != 0)
                 throw new ObjectDisposedException(nameof(ArchiveImageCollection));
-            return entry.OpenEntryStream();
         }
+
+        // Solid Readerは前のエントリを展開しながら進むため、ライフサイクルロック外で処理する。
+        // 既にゲートを取得済みなので、Disposeはこの読み取りの終了までArchive/Readerを破棄しない。
+        if (archive.IsSolid)
+        {
+            if (solidReader is null)
+                throw new InvalidOperationException("Solid書庫用の順次読み込みReaderが初期化されていません。");
+            return solidReader.OpenEntryStream(
+                archiveEntryPosition, entry.Key!, gate, maximumBytes);
+        }
+
+        return new ArchiveEntryLeaseStream(entry.OpenEntryStream(), gate, maximumBytes);
+    }
+
+    private static int[] GetArchiveEntryPositions(
+        IArchiveEntry[] allEntries, IArchiveEntry[] selectedEntries)
+    {
+        var positions = new int[selectedEntries.Length];
+        for (int i = 0; i < selectedEntries.Length; i++)
+        {
+            positions[i] = Array.FindIndex(
+                allEntries, entry => ReferenceEquals(entry, selectedEntries[i]));
+            if (positions[i] < 0)
+                throw new InvalidDataException("書庫エントリの位置を特定できません。");
+        }
+        return positions;
     }
 
     public static bool IsSupportedArchive(string path)
@@ -153,8 +199,9 @@ public sealed class ArchiveImageCollection : IDisposable
         {
             cancellationToken.ThrowIfCancellationRequested();
             ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposeState) != 0, this);
-            Stream inner = OpenEntryStream(entry);
-            return new ArchiveEntryLeaseStream(inner, _headerArchiveGate);
+            return OpenEntryStream(
+                _headerArchive, entry, _headerImageEntryPositions[image.Index],
+                _solidHeaderArchiveReader, _headerArchiveGate);
         }
         catch
         {
@@ -184,8 +231,9 @@ public sealed class ArchiveImageCollection : IDisposable
         {
             cancellationToken.ThrowIfCancellationRequested();
             ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposeState) != 0, this);
-            Stream inner = OpenEntryStream(entry);
-            return new ArchiveEntryLeaseStream(inner, _archiveGate, _maximumImageBytes);
+            return OpenEntryStream(
+                _archive, entry, _imageEntryPositions[image.Index],
+                _solidArchiveReader, _archiveGate, _maximumImageBytes);
         }
         catch
         {
@@ -226,10 +274,14 @@ public sealed class ArchiveImageCollection : IDisposable
 
         ThrowIfReadsStopped();
         await _archiveGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        bool streamOwnsGate = false;
         try
         {
             ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposeState) != 0, this);
-            await using Stream input = OpenEntryStream(entry);
+            await using Stream input = OpenEntryStream(
+                _archive, entry, _imageEntryPositions[image.Index],
+                _solidArchiveReader, _archiveGate, _maximumImageBytes);
+            streamOwnsGate = true;
             var output = new MemoryStream((int)Math.Min(entry.Size, 16L * 1024 * 1024));
             byte[] buffer = ArrayPool<byte>.Shared.Rent(CopyBufferSize);
             try
@@ -265,7 +317,9 @@ public sealed class ArchiveImageCollection : IDisposable
         }
         finally
         {
-            _archiveGate.Release();
+            // ストリーム生成前の失敗時だけここで解放する。生成後はLeaseStreamが解放する。
+            if (!streamOwnsGate)
+                _archiveGate.Release();
         }
     }
 
@@ -302,11 +356,25 @@ public sealed class ArchiveImageCollection : IDisposable
                 {
                     try
                     {
-                        _archive.Dispose();
+                        _solidArchiveReader?.Dispose();
                     }
                     finally
                     {
-                        _headerArchive.Dispose();
+                        try
+                        {
+                            _solidHeaderArchiveReader?.Dispose();
+                        }
+                        finally
+                        {
+                            try
+                            {
+                                _archive.Dispose();
+                            }
+                            finally
+                            {
+                                _headerArchive.Dispose();
+                            }
+                        }
                     }
                 }
                 finally
@@ -336,6 +404,77 @@ public sealed record ArchiveImageEntry(
     bool IsComplete);
 
 
+/// <summary>
+/// Solid RARの辞書を維持する順次Reader。
+/// 前方要求は現在位置から進み、後方・同一位置への再要求はReaderを先頭から作り直す。
+/// 呼び出し側のゲートにより同時アクセスされないことを前提とする。
+/// </summary>
+internal sealed class SolidArchiveEntryReader : IDisposable
+{
+    private readonly string _archivePath;
+    private readonly ReaderOptions _readerOptions;
+    private IReader? _reader;
+    private int _currentEntryPosition = -1;
+
+    public SolidArchiveEntryReader(string archivePath, ReaderOptions readerOptions)
+    {
+        _archivePath = archivePath;
+        _readerOptions = readerOptions;
+    }
+
+    public Stream OpenEntryStream(
+        int targetEntryPosition,
+        string targetEntryKey,
+        SemaphoreSlim gate,
+        long maximumBytes)
+    {
+        if (targetEntryPosition < 0)
+            throw new ArgumentOutOfRangeException(nameof(targetEntryPosition));
+
+        try
+        {
+            if (_reader is null || targetEntryPosition <= _currentEntryPosition)
+                ResetReader();
+
+            while (_currentEntryPosition < targetEntryPosition)
+            {
+                if (!_reader!.MoveToNextEntry())
+                    throw new InvalidDataException("Solid書庫の対象エントリまで読み進められません。");
+                _currentEntryPosition++;
+            }
+
+            if (!StringComparer.Ordinal.Equals(_reader!.Entry.Key, targetEntryKey))
+                throw new InvalidDataException("Solid書庫Readerと画像カタログのエントリ順が一致しません。");
+
+            return new ArchiveEntryLeaseStream(
+                _reader.OpenEntryStream(), gate, maximumBytes, InvalidateReader);
+        }
+        catch
+        {
+            InvalidateReader();
+            throw;
+        }
+    }
+
+    private void ResetReader()
+    {
+        InvalidateReader();
+        _reader = ReaderFactory.OpenReader(_archivePath, _readerOptions);
+        _currentEntryPosition = -1;
+    }
+
+    private void InvalidateReader()
+    {
+        IReader? reader = _reader;
+        _reader = null;
+        _currentEntryPosition = -1;
+        try { reader?.Dispose(); }
+        catch { /* 元の読み込み例外を保持し、次回要求では新しいReaderを開く。 */ }
+    }
+
+    public void Dispose() => InvalidateReader();
+}
+
 /// <summary>書庫の読み取りゲートをストリームの寿命中保持するラッパー。</summary>
 internal sealed class ArchiveEntryLeaseStream : Stream
 {
@@ -343,9 +482,12 @@ internal sealed class ArchiveEntryLeaseStream : Stream
     private readonly long _maximumBytes;
     private long _bytesRead;
     private SemaphoreSlim? _gate;
+    private readonly Action? _onFailure;
+    private bool _failed;
 
     public ArchiveEntryLeaseStream(
-        Stream inner, SemaphoreSlim gate, long maximumBytes = long.MaxValue)
+        Stream inner, SemaphoreSlim gate, long maximumBytes = long.MaxValue,
+        Action? onFailure = null)
     {
         ArgumentNullException.ThrowIfNull(inner);
         ArgumentNullException.ThrowIfNull(gate);
@@ -353,6 +495,7 @@ internal sealed class ArchiveEntryLeaseStream : Stream
         _inner = inner;
         _gate = gate;
         _maximumBytes = maximumBytes;
+        _onFailure = onFailure;
     }
 
     public override bool CanRead => _inner.CanRead;
@@ -389,19 +532,37 @@ internal sealed class ArchiveEntryLeaseStream : Stream
         return read;
     }
 
-    public override int Read(byte[] buffer, int offset, int count) =>
-        ValidateRead(_inner.Read(buffer, offset, count));
+    public override int Read(byte[] buffer, int offset, int count)
+    {
+        try { return ValidateRead(_inner.Read(buffer, offset, count)); }
+        catch { _failed = true; throw; }
+    }
 
-    public override int Read(Span<byte> buffer) =>
-        ValidateRead(_inner.Read(buffer));
+    public override int Read(Span<byte> buffer)
+    {
+        try { return ValidateRead(_inner.Read(buffer)); }
+        catch { _failed = true; throw; }
+    }
 
     public override async ValueTask<int> ReadAsync(
-        Memory<byte> buffer, CancellationToken cancellationToken = default) =>
-        ValidateRead(await _inner.ReadAsync(buffer, cancellationToken).ConfigureAwait(false));
+        Memory<byte> buffer, CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            return ValidateRead(await _inner.ReadAsync(buffer, cancellationToken).ConfigureAwait(false));
+        }
+        catch { _failed = true; throw; }
+    }
 
     public override async Task<int> ReadAsync(
-        byte[] buffer, int offset, int count, CancellationToken cancellationToken) =>
-        ValidateRead(await _inner.ReadAsync(buffer, offset, count, cancellationToken).ConfigureAwait(false));
+        byte[] buffer, int offset, int count, CancellationToken cancellationToken)
+    {
+        try
+        {
+            return ValidateRead(await _inner.ReadAsync(buffer, offset, count, cancellationToken).ConfigureAwait(false));
+        }
+        catch { _failed = true; throw; }
+    }
 
     public override long Seek(long offset, SeekOrigin origin) => _inner.Seek(offset, origin);
     public override void SetLength(long value) => throw new NotSupportedException();
@@ -412,7 +573,12 @@ internal sealed class ArchiveEntryLeaseStream : Stream
         if (disposing)
         {
             try { _inner.Dispose(); }
-            finally { Interlocked.Exchange(ref _gate, null)?.Release(); }
+            catch { _failed = true; throw; }
+            finally
+            {
+                if (_failed) _onFailure?.Invoke();
+                Interlocked.Exchange(ref _gate, null)?.Release();
+            }
         }
         base.Dispose(disposing);
     }
@@ -420,7 +586,12 @@ internal sealed class ArchiveEntryLeaseStream : Stream
     public override async ValueTask DisposeAsync()
     {
         try { await _inner.DisposeAsync().ConfigureAwait(false); }
-        finally { Interlocked.Exchange(ref _gate, null)?.Release(); }
+        catch { _failed = true; throw; }
+        finally
+        {
+            if (_failed) _onFailure?.Invoke();
+            Interlocked.Exchange(ref _gate, null)?.Release();
+        }
         GC.SuppressFinalize(this);
     }
 }

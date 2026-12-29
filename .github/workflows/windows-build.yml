@@ -99,6 +99,31 @@ jobs:
       - name: ソースを取得
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
+      - name: CC0の実RARテストデータを固定コミットから取得
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          repository: ssokolow/rar-test-files
+          ref: 16b785c2b1b504e99fc307676e5369a26d3ce060
+          path: artifacts/rar-test-files
+          sparse-checkout: |
+            /build/testfile.rar3.cbr
+            /build/testfile.rar3.solid.cbr
+            /build/testfile.rar5.cbr
+            /build/testfile.rar5.solid.cbr
+          sparse-checkout-cone-mode: false
+
+      - name: 実RARテストデータを配置
+        shell: pwsh
+        run: |
+          $source = "artifacts/rar-test-files/build"
+          $target = Join-Path $PWD "artifacts/real-rar"
+          New-Item -ItemType Directory -Force $target | Out-Null
+          Copy-Item "$source/testfile.rar3.cbr" "$target/rar3.rar"
+          Copy-Item "$source/testfile.rar3.solid.cbr" "$target/rar3-solid.rar"
+          Copy-Item "$source/testfile.rar5.cbr" "$target/rar5.rar"
+          Copy-Item "$source/testfile.rar5.solid.cbr" "$target/rar5-solid.rar"
+          "MMN_REAL_RAR_FIXTURE_DIR=$target" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+
       - name: PowerShell構文・UI Automationメニュー契約テスト
         shell: pwsh
         run: |
