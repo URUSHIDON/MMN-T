@@ -454,6 +454,7 @@ $resolvedAppPath = (Resolve-Path -LiteralPath $AppPath).Path
 $workDirectory = Join-Path $env:TEMP ('MangaMeeyaNext-UiSmoke-' + [guid]::NewGuid().ToString('N'))
 $archivePath = Join-Path $workDirectory 'ui-smoke.zip'
 $process = $null
+$script:UiSmokeProcessId = 0
 $testFailed = $false
 $originalFixedMoveCounts = $null
 $fixedMoveCountsChanged = $false
