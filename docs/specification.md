@@ -1749,3 +1749,10 @@ RLE/JPEG/PNG等の圧縮DIB、BI_ALPHABITFIELDS、未知のヘッダーや不正
 - ifpngのビルド成果物はCIテスト専用であり、製品出力やアプリの依存ファイルには含めない。第三者プラグイン一般の互換性を保証するものではない。
 
 - SusieのGetPluginInfo(2)が返す拡張子表記は `png` だけでなく `*.png` 形式も受け入れ、拡張子比較時にワイルドカードと先頭ドットを正規化する。
+
+## 実RAR書庫から実在Susieプラグインへの統合検証
+
+- CIでは固定コミットの実RAR3/RAR5（通常・solid）4種類を開き、各書庫の実PNGエントリを抽出する。
+- 抽出したPNGバイト列を、固定コミットからソースビルドした実在ifpngのx86/x64 BridgeへSusieメモリ入力として渡し、GetPictureInfo/GetPicture/DIB変換を通してBitmapSourceまで検証する。
+- 書庫エントリのヘッダー寸法とSusieデコード後のBitmapSource寸法が一致し、BitmapSourceがFreeze済みであることを確認する。
+- これにより、実RAR書庫の展開経路と実Susieプラグインのメモリ入力経路を同じテストで接続する。各層の個別テストに加える統合回帰検証であり、全RAR派生形式や全Susieプラグインの互換性を保証するものではない。
