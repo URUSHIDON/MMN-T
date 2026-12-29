@@ -66,6 +66,10 @@ $content = Get-Content -LiteralPath $path -Raw -Encoding UTF8
 Set-Content -LiteralPath $path -Value $content -Encoding UTF8
 ```
 
+## ファイル選択ダイアログの検出
+
+Windows標準のファイル選択ダイアログは、アプリと同じプロセスIDを持つ `#32770` ウィンドウとしてUI AutomationのRootElement配下に現れますが、RootElement直下の子ウィンドウ一覧には含まれない場合があります。スモークテストではRootElement配下を検索し、プロセスID・ウィンドウ種別・タイトル（「画像ファイル・書庫を開く」）を組み合わせて検出します。
+
 ## 判定と制約
 
 - `[成功]` がすべて表示され、プロセスが正常終了すればスモークテスト成功です。
