@@ -33,25 +33,83 @@ function Find-ByAutomationId {
 }
 
 function Find-MenuItemByAutomationId {
-    param([System.Windows.Automation.AutomationElement]$Parent, [string]$AutomationId)
-    $typeCondition = New-Object System.Windows.Automation.PropertyCondition(
-        [System.Windows.Automation.AutomationElement]::ControlTypeProperty,
-        [System.Windows.Automation.ControlType]::MenuItem)
-    # UIAプロバイダーによっては AndCondition による複合検索が一致しないことがある。
-    # MenuItemを列挙し、AutomationIdとControlTypeを個別に比較して識別する。
-    $items = $Parent.FindAll([System.Windows.Automation.TreeScope]::Descendants, $typeCondition)
-    $diagnostics = @()
-    for ($i = 0; $i -lt $items.Count; $i++) {
-        $candidate = $items.Item($i)
-        $actualId = [string]$candidate.Current.AutomationId
-        $actualType = $candidate.Current.ControlType
-        $diagnostics += ('Id="{0}" Name="{1}"' -f $actualId, $candidate.Current.Name)
-        if ($actualType -eq [System.Windows.Automation.ControlType]::MenuItem -and
-            [string]::Equals($actualId, $AutomationId, [System.StringComparison]::Ordinal)) {
-            return $candidate
+    param(
+        [System.Windows.Automation.AutomationElement]$Parent,
+        [string]$AutomationId,
+        [int]$TimeoutSeconds = 8
+    )
+
+    # MenuItemのControlTypeで先に絞ると、WPF UIAツリーの再構築中に候補が
+    # 0件になることがある。AutomationId単独で検索し、取得後に型を検証する。
+    $idCondition = New-Object System.Windows.Automation.PropertyCondition(
+        [System.Windows.Automation.AutomationElement]::AutomationIdProperty,
+        $AutomationId)
+    $searchRoot = $Parent
+    try {
+        if ($Parent.Current.ControlType -eq [System.Windows.Automation.ControlType]::Window) {
+            $menuRootCondition = New-Object System.Windows.Automation.PropertyCondition(
+                [System.Windows.Automation.AutomationElement]::AutomationIdProperty,
+                'MainMenu')
+            $menuRoot = $Parent.FindFirst(
+                [System.Windows.Automation.TreeScope]::Descendants,
+                $menuRootCondition)
+            if ($null -ne $menuRoot) { $searchRoot = $menuRoot }
         }
     }
-    throw "AutomationId '$AutomationId' のメニュー項目が見つかりません。検出項目: $($diagnostics -join ' | ')"
+    catch {
+        # 親要素の状態が一時的に変化した場合も、下の再試行で再取得する。
+    }
+
+    $timer = [System.Diagnostics.Stopwatch]::StartNew()
+    $lastLookupError = $null
+    while ($timer.Elapsed.TotalSeconds -lt $TimeoutSeconds) {
+        try {
+            $candidate = $searchRoot.FindFirst(
+                [System.Windows.Automation.TreeScope]::Descendants,
+                $idCondition)
+            if ($null -ne $candidate) {
+                $actualType = $candidate.Current.ControlType
+                if ($actualType -ne [System.Windows.Automation.ControlType]::MenuItem) {
+                    throw "AutomationId '$AutomationId' はMenuItemではありません: $actualType"
+                }
+                return $candidate
+            }
+        }
+        catch {
+            $lastLookupError = $_.Exception.Message
+        }
+        Start-Sleep -Milliseconds 100
+    }
+
+    # 失敗時だけ広い条件でツリーを採取する。通常検索ではControlType条件を使わない。
+    $diagnostics = @()
+    $candidateCount = 0
+    try {
+        $allElements = $searchRoot.FindAll(
+            [System.Windows.Automation.TreeScope]::Descendants,
+            [System.Windows.Automation.Condition]::TrueCondition)
+        $candidateCount = $allElements.Count
+        for ($i = 0; $i -lt $allElements.Count; $i++) {
+            $element = $allElements.Item($i)
+            $actualId = [string]$element.Current.AutomationId
+            $actualType = $element.Current.ControlType
+            if (-not [string]::IsNullOrWhiteSpace($actualId) -or
+                $actualType -eq [System.Windows.Automation.ControlType]::MenuItem) {
+                $diagnostics += ('Type="{0}" Id="{1}" Name="{2}"' -f
+                    $actualType.ProgrammaticName, $actualId, $element.Current.Name)
+            }
+            if ($diagnostics.Count -ge 80) { break }
+        }
+    }
+    catch {
+        $diagnostics += "診断ツリー取得エラー: $($_.Exception.Message)"
+    }
+
+    $lastErrorText = if ($null -eq $lastLookupError) { 'なし' } else { $lastLookupError }
+    throw ("AutomationId '{0}' のMenuItemを{1}秒以内に取得できませんでした。" +
+        "検索範囲={2}, UIA要素数={3}, 最終検索エラー={4}, 検出項目: {5}" -f
+        $AutomationId, $TimeoutSeconds, $searchRoot.Current.ControlType.ProgrammaticName,
+        $candidateCount, $lastErrorText, ($diagnostics -join ' | '))
 }
 
 function Get-ProcessWindows {
@@ -89,7 +147,20 @@ function Expand-MenuItem {
     param([System.Windows.Automation.AutomationElement]$MainWindow, [string]$AutomationId)
     $item = Find-MenuItemByAutomationId -Parent $MainWindow -AutomationId $AutomationId
     $pattern = $item.GetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern)
-    if ($pattern.Current.ExpandCollapseState -ne [System.Windows.Automation.ExpandCollapseState]::Expanded) { $pattern.Expand() }
+    if ($pattern.Current.ExpandCollapseState -ne [System.Windows.Automation.ExpandCollapseState]::Expanded) {
+        $pattern.Expand()
+        Wait-For -TimeoutSeconds 8 -Description "メニュー展開: $AutomationId" -Condition {
+            try {
+                $current = Find-MenuItemByAutomationId -Parent $MainWindow -AutomationId $AutomationId
+                $currentPattern = $current.GetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern)
+                if ($currentPattern.Current.ExpandCollapseState -eq [System.Windows.Automation.ExpandCollapseState]::Expanded) {
+                    return $true
+                }
+            }
+            catch { }
+            return $null
+        } | Out-Null
+    }
 }
 
 function Invoke-MenuItem {
@@ -361,11 +432,49 @@ $process = $null
 $testFailed = $false
 $originalFixedMoveCounts = $null
 $fixedMoveCountsChanged = $false
+$settingsFilePath = Join-Path (Join-Path $env:APPDATA 'MangaMeeyaNext') 'settings.json'
+$settingsFileExisted = Test-Path -LiteralPath $settingsFilePath -PathType Leaf
+$originalSettingsBytes = $null
+$settingsSnapshotCaptured = $false
 
 try {
     New-Item -ItemType Directory -Path $workDirectory -Force | Out-Null
     New-TestArchive -Path $archivePath -Count $PageCount
     Write-Host "[成功] $PageCount ページのテスト書庫を生成"
+
+    $runningInstances = @(Get-Process -Name 'MangaMeeyaNext' -ErrorAction SilentlyContinue)
+    if ($runningInstances.Count -gt 0) {
+        throw 'テスト開始前にMangaMeeya Nextを終了してください。設定ファイルの一時変更と既存プロセスの競合を防ぐため、実行中インスタンスがある場合は中止します。'
+    }
+
+    if ($settingsFileExisted) {
+        $originalSettingsBytes = [System.IO.File]::ReadAllBytes($settingsFilePath)
+        $settingsJson = [System.Text.Encoding]::UTF8.GetString($originalSettingsBytes)
+        try { $settingsObject = $settingsJson | ConvertFrom-Json -ErrorAction Stop }
+        catch { throw "既存settings.jsonを解析できないため、テストを中止します: $($_.Exception.Message)" }
+        if ($null -eq $settingsObject -or $settingsObject -is [System.Array]) {
+            throw '既存settings.jsonのルートがJSONオブジェクトではないため、テストを中止します。'
+        }
+    }
+    else {
+        $settingsObject = [pscustomobject]@{}
+    }
+    $menuVisibleProperty = $settingsObject.PSObject.Properties['MenuBarVisible']
+    if ($null -eq $menuVisibleProperty) {
+        $settingsObject | Add-Member -NotePropertyName MenuBarVisible -NotePropertyValue $true
+    }
+    else {
+        $settingsObject.MenuBarVisible = $true
+    }
+    $settingsDirectory = Split-Path -Parent $settingsFilePath
+    New-Item -ItemType Directory -Path $settingsDirectory -Force | Out-Null
+    $settingsJson = ConvertTo-Json -InputObject $settingsObject -Depth 100
+    [System.IO.File]::WriteAllText(
+        $settingsFilePath,
+        $settingsJson,
+        (New-Object System.Text.UTF8Encoding($false)))
+    $settingsSnapshotCaptured = $true
+    Write-Host '[成功] テスト中のメニューバー表示を保証（終了後に設定ファイルを原状復帰）'
 
     $process = Start-Process -FilePath $resolvedAppPath -WorkingDirectory (Split-Path -Parent $resolvedAppPath) -PassThru
     $mainWindow = Wait-For -TimeoutSeconds 30 -Description 'アプリのメインウィンドウ' -Condition {
@@ -504,6 +613,21 @@ finally {
         }
         catch { }
         $process.Dispose()
+    }
+
+    if ($settingsSnapshotCaptured) {
+        try {
+            if ($settingsFileExisted) {
+                [System.IO.File]::WriteAllBytes($settingsFilePath, $originalSettingsBytes)
+            }
+            elseif (Test-Path -LiteralPath $settingsFilePath) {
+                Remove-Item -LiteralPath $settingsFilePath -Force
+            }
+            Write-Host '[復元] テスト開始前のsettings.jsonを完全復元'
+        }
+        catch {
+            Write-Warning "settings.jsonを自動復元できませんでした。バックアップからの復元が必要です: $($_.Exception.Message)"
+        }
     }
 
     if (-not $KeepArtifacts -and -not $testFailed -and (Test-Path -LiteralPath $workDirectory)) {
