@@ -1,7 +1,7 @@
 <Window x:Class="MangaMeeyaNext.PerformanceSettingsWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="先読み・キャッシュ設定"
+        Title="ページ移動・先読み・キャッシュ設定"
         Width="480"
         Height="520"
         MinWidth="440"
@@ -91,6 +91,12 @@
             <CheckBox x:Name="DoublePrefetchCheckBox"
                       Content="見開き表示時に先読み枚数を2倍にする"
                       Margin="0,2,0,0"/>
+            <Separator Margin="0,12,0,10"/>
+            <TextBlock Text="固定移動枚数" FontWeight="SemiBold" Margin="0,0,0,8"/>
+            <TextBlock Text="各段階の進む／戻るコマンドで移動する表示単位数（1～1000）" TextWrapping="Wrap" Foreground="Gray" FontSize="11" Margin="0,0,0,8"/>
+            <Grid Margin="0,0,0,6"><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="130"/></Grid.ColumnDefinitions><TextBlock Text="固定移動・小" VerticalAlignment="Center"/><TextBox x:Name="FixedMoveSmallTextBox" Grid.Column="1" Height="28" VerticalContentAlignment="Center"/></Grid>
+            <Grid Margin="0,0,0,6"><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="130"/></Grid.ColumnDefinitions><TextBlock Text="固定移動・中" VerticalAlignment="Center"/><TextBox x:Name="FixedMoveMediumTextBox" Grid.Column="1" Height="28" VerticalContentAlignment="Center"/></Grid>
+            <Grid Margin="0,0,0,10"><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="130"/></Grid.ColumnDefinitions><TextBlock Text="固定移動・大" VerticalAlignment="Center"/><TextBox x:Name="FixedMoveLargeTextBox" Grid.Column="1" Height="28" VerticalContentAlignment="Center"/></Grid>
             <Separator Margin="0,12,0,10"/>
             <TextBlock Text="書庫画像の一時ファイル保存先"
                        FontWeight="SemiBold"
