@@ -328,7 +328,13 @@ function Get-CurrentPageStatusText {
     param([int]$ProcessId)
 
     # UIA要素は画面遷移後に古くなる場合があるため、呼び出しごとにRootElementから再取得する。
-    $window = Find-ProcessWindowByName -ProcessId $ProcessId -Name 'MangaMeeya Next'
+    $window = $null
+    foreach ($candidateWindow in (Get-ProcessWindows -ProcessId $ProcessId)) {
+        if ($candidateWindow.Current.Name -eq 'MangaMeeya Next') {
+            $window = $candidateWindow
+            break
+        }
+    }
     if ($null -eq $window) { return $null }
     $status = Find-ByAutomationId -Parent $window -AutomationId 'PageStatusText'
     if ($null -eq $status) { return $null }
