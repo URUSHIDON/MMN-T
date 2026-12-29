@@ -34,6 +34,9 @@ namespace MangaMeeyaNext
         public int CacheLimitMegabytes { get; set; } = 512;
         public int PrefetchForwardPages { get; set; } = 10;
         public int PrefetchBackwardPages { get; set; } = 5;
+        public int FixedMoveSmallPages { get; set; } = 1;
+        public int FixedMoveMediumPages { get; set; } = 5;
+        public int FixedMoveLargePages { get; set; } = 10;
         public bool DoublePrefetchInSpreadMode { get; set; } = true;
         public bool ErrorDetailsExpanded { get; set; } = false;
 
@@ -189,6 +192,9 @@ namespace MangaMeeyaNext
             CacheLimitMegabytes = Math.Clamp(CacheLimitMegabytes, 128, 65536);
             PrefetchForwardPages = Math.Clamp(PrefetchForwardPages, 0, 100);
             PrefetchBackwardPages = Math.Clamp(PrefetchBackwardPages, 0, 100);
+            FixedMoveSmallPages = Math.Clamp(FixedMoveSmallPages, 1, 1000);
+            FixedMoveMediumPages = Math.Clamp(FixedMoveMediumPages, 1, 1000);
+            FixedMoveLargePages = Math.Clamp(FixedMoveLargePages, 1, 1000);
         }
 
         private static string NormalizeDecodeTemporaryDirectory(string? directory)
