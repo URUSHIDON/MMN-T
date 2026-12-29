@@ -1788,7 +1788,7 @@ internal static class Program
             Equal(true, CommandCatalog.PointerCommands.All(x => x.CanAssignToPointer && x.IsImplemented));
             Equal(true, CommandCatalog.ToolbarCommands.All(x => x.CanShowInToolbar && x.IsImplemented));
             Equal(true, CommandCatalog.All.All(x => CommandCatalog.Find(x.CommandId) == x));
-            Equal(20, CommandCatalog.All.Count);
+            Equal(26, CommandCatalog.All.Count);
             Equal(true, CommandCatalog.All.Where(x => x.CommandId.StartsWith("Toggle", StringComparison.Ordinal))
                 .All(x => x.IsImplemented && x.CanAssignToKeyboard && x.CanAssignToPointer && x.CanShowInToolbar));
             Equal(true, CommandCatalog.Find("GoToPage") is { IsImplemented: true, CanAssignToKeyboard: true, CanAssignToPointer: true, CanShowInToolbar: true });
@@ -2036,11 +2036,11 @@ internal static class Program
             Equal(false, ToolbarCommandAvailability.IsEnabled("UnknownCommand", -1, 0));
         });
 
-        Run("ツールバーは実装済み20コマンドを候補として保持できる", () =>
+        Run("ツールバーは実装済み26コマンドを候補として保持できる", () =>
         {
             var settings = new ToolbarSettings();
             settings.Normalize();
-            Equal(20, settings.Buttons.Count);
+            Equal(26, settings.Buttons.Count);
             Equal(true, settings.Buttons.All(x => CommandCatalog.Find(x.CommandId)?.CanShowInToolbar == true));
             Equal(true, settings.Buttons.Where(x => x.CommandId is "FirstPage" or "LastPage" or "FitHeight" or "OriginalSize")
                 .All(x => !x.IsVisible));
