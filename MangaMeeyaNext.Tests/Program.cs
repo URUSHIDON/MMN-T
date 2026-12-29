@@ -584,6 +584,142 @@ internal static class Program
             }
         });
 
+        await RunAsync("ページ移動調停は同方向の連続入力を合算して一つずつ処理する", async () =>
+        {
+            var coordinator = new PageNavigationCoordinator();
+            var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var directions = new List<int>();
+            int calls = 0;
+            async Task<PageNavigationStepResult> Step(int direction, CancellationToken token)
+            {
+                directions.Add(direction);
+                if (Interlocked.Increment(ref calls) == 1)
+                {
+                    started.TrySetResult();
+                    await release.Task.WaitAsync(token);
+                }
+                return PageNavigationStepResult.Moved;
+            }
+            Task first = coordinator.EnqueueAsync(2, Step, ex => throw ex, () => true);
+            await started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            Task second = coordinator.EnqueueAsync(1, Step, ex => throw ex, () => true);
+            Equal(3, coordinator.PendingDelta);
+            release.TrySetResult();
+            await Task.WhenAll(first, second).WaitAsync(TimeSpan.FromSeconds(5));
+            Equal(3, calls);
+            Equal("1,1,1", string.Join(",", directions));
+            Equal(0, coordinator.PendingDelta);
+        });
+
+        await RunAsync("ページ移動調停は方向反転時に古い待機をキャンセルして反対方向へ進む", async () =>
+        {
+            var coordinator = new PageNavigationCoordinator();
+            var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var cancelled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var directions = new List<int>();
+            int calls = 0;
+            async Task<PageNavigationStepResult> Step(int direction, CancellationToken token)
+            {
+                directions.Add(direction);
+                if (Interlocked.Increment(ref calls) == 1)
+                {
+                    started.TrySetResult();
+                    try { await Task.Delay(Timeout.Infinite, token); }
+                    catch (OperationCanceledException) { cancelled.TrySetResult(); throw; }
+                }
+                return PageNavigationStepResult.Moved;
+            }
+            Task first = coordinator.EnqueueAsync(2, Step, ex => throw ex, () => true);
+            await started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            Task second = coordinator.EnqueueAsync(-3, Step, ex => throw ex, () => true);
+            await Task.WhenAll(first, second).WaitAsync(TimeSpan.FromSeconds(5));
+            Equal(true, cancelled.Task.IsCompleted);
+            Equal("1,-1", string.Join(",", directions));
+            Equal(0, coordinator.PendingDelta);
+        });
+
+        await RunAsync("ソース切替によるページ移動キャンセル後は新しい要求だけを処理する", async () =>
+        {
+            var coordinator = new PageNavigationCoordinator();
+            var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var observedSources = new List<string>();
+            string source = "A";
+            int calls = 0;
+            async Task<PageNavigationStepResult> Step(int direction, CancellationToken token)
+            {
+                if (Interlocked.Increment(ref calls) == 1)
+                {
+                    started.TrySetResult();
+                    await Task.Delay(Timeout.Infinite, token);
+                }
+                observedSources.Add(source);
+                return PageNavigationStepResult.Moved;
+            }
+            Task oldRequest = coordinator.EnqueueAsync(1, Step, ex => throw ex, () => true);
+            await started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            source = "B";
+            coordinator.Cancel();
+            Task newRequest = coordinator.EnqueueAsync(1, Step, ex => throw ex, () => true);
+            await Task.WhenAll(oldRequest, newRequest).WaitAsync(TimeSpan.FromSeconds(5));
+            Equal(1, observedSources.Count);
+            Equal("B", observedSources[0]);
+            Equal(0, coordinator.PendingDelta);
+        });
+
+        await RunAsync("ページ移動調停は処理例外を通知して保留要求を破棄する", async () =>
+        {
+            var coordinator = new PageNavigationCoordinator();
+            Exception? reported = null;
+            Task run = coordinator.EnqueueAsync(
+                4,
+                (_, _) => throw new InvalidOperationException("navigation failed"),
+                ex => reported = ex,
+                () => true);
+            await run.WaitAsync(TimeSpan.FromSeconds(5));
+            Equal(true, reported is InvalidOperationException);
+            Equal(0, coordinator.PendingDelta);
+        });
+
+        await RunAsync("ページ移動調停は古い結果の再試行で保留枚数を消費しない", async () =>
+        {
+            var coordinator = new PageNavigationCoordinator();
+            var directions = new List<int>();
+            int calls = 0;
+            Task<PageNavigationStepResult> Step(int direction, CancellationToken token)
+            {
+                directions.Add(direction);
+                return Task.FromResult(
+                    Interlocked.Increment(ref calls) == 1
+                        ? PageNavigationStepResult.Retry
+                        : PageNavigationStepResult.Moved);
+            }
+
+            await coordinator.EnqueueAsync(2, Step, ex => throw ex, () => true)
+                .WaitAsync(TimeSpan.FromSeconds(5));
+            Equal(3, calls);
+            Equal("1,1,1", string.Join(",", directions));
+            Equal(0, coordinator.PendingDelta);
+        });
+
+        await RunAsync("ページ移動調停は表示境界で残りの要求を停止する", async () =>
+        {
+            var coordinator = new PageNavigationCoordinator();
+            int calls = 0;
+            await coordinator.EnqueueAsync(
+                5,
+                (_, _) =>
+                {
+                    calls++;
+                    return Task.FromResult(PageNavigationStepResult.Stop);
+                },
+                ex => throw ex,
+                () => true).WaitAsync(TimeSpan.FromSeconds(5));
+
+            Equal(1, calls);
+            Equal(0, coordinator.PendingDelta);
+        });
+
         await RunAsync("横長画像ヘッダー判定は共有され、待機キャンセルとソース切替を分離する", async () =>
         {
             var cache = new ImageLandscapeCache();
