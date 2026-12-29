@@ -44,7 +44,8 @@ try{
  OpenFile $w $p.Id $bad
  RunCase $w 'K-08 malformed ZIP' '書庫の読み込み' 'InvalidDataException' $bad
  $toggle=FindId $w 'ImageErrorDetailsToggle';if($toggle.Current.Name -eq '詳細を隠す'){$toggle.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()}
- & icacls.exe $denied /deny "$($sid):(R)"|Out-Null;if($LASTEXITCODE -ne 0){throw 'ACL deny failed'};$acl=$true
+ $acl=$true
+ & icacls.exe $denied /deny "$($sid):(R)"|Out-Null;if($LASTEXITCODE -ne 0){throw 'ACL deny failed'}
  OpenFile $w $p.Id $denied
  RunCase $w 'K-09 access denied' 'アクセス権限' 'UnauthorizedAccessException' $denied
  Write-Host '[成功] K-08 / K-09 UI自動テスト完了'
