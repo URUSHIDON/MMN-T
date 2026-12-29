@@ -62,6 +62,21 @@ function Get-ProcessWindows {
     return ,$windowMatches
 }
 
+function Find-ProcessWindowByName {
+    param([int]$ProcessId, [string]$Name)
+    $typeCondition = New-Object System.Windows.Automation.PropertyCondition(
+        [System.Windows.Automation.AutomationElement]::ControlTypeProperty,
+        [System.Windows.Automation.ControlType]::Window)
+    $processCondition = New-Object System.Windows.Automation.PropertyCondition(
+        [System.Windows.Automation.AutomationElement]::ProcessIdProperty, $ProcessId)
+    $nameCondition = New-Object System.Windows.Automation.PropertyCondition(
+        [System.Windows.Automation.AutomationElement]::NameProperty, $Name)
+    $processAndName = New-Object System.Windows.Automation.AndCondition($processCondition, $nameCondition)
+    $condition = New-Object System.Windows.Automation.AndCondition($typeCondition, $processAndName)
+    return [System.Windows.Automation.AutomationElement]::RootElement.FindFirst(
+        [System.Windows.Automation.TreeScope]::Descendants, $condition)
+}
+
 function Expand-MenuItem {
     param([System.Windows.Automation.AutomationElement]$MainWindow, [string]$Name)
     $item = Find-MenuItemByName -Parent $MainWindow -Name $Name
@@ -146,10 +161,7 @@ function Open-TestArchive {
     Invoke-MenuItem -MainWindow $MainWindow -Name 'ファイルを開く...'
 
     $dialog = Wait-For -TimeoutSeconds 15 -Description 'ファイル選択ダイアログ' -Condition {
-        foreach ($window in (Get-ProcessWindows -ProcessId $ProcessId)) {
-            if ($window.Current.Name -ne 'MangaMeeya Next') { return $window }
-        }
-        return $null
+        return Find-ProcessWindowByName -ProcessId $ProcessId -Name '画像ファイル・書庫を開く'
     }
 
     $editCondition = New-Object System.Windows.Automation.PropertyCondition(
