@@ -48,32 +48,23 @@ function Normalize-MenuName {
     $normalized = $normalized.Replace('_', '').Replace([string][char]38, '')
     return $normalized.Trim()
 }
-function Find-MenuItemByName {
-    param(
-        [System.Windows.Automation.AutomationElement]$Parent,
-        [string]$Name
-    )
+function Find-MenuItemByAutomationId {
+    param([System.Windows.Automation.AutomationElement]$Parent, [string]$AutomationId)
+    $idCondition = New-Object System.Windows.Automation.PropertyCondition(
+        [System.Windows.Automation.AutomationElement]::AutomationIdProperty, $AutomationId)
     $typeCondition = New-Object System.Windows.Automation.PropertyCondition(
         [System.Windows.Automation.AutomationElement]::ControlTypeProperty,
         [System.Windows.Automation.ControlType]::MenuItem)
+    $condition = New-Object System.Windows.Automation.AndCondition($idCondition, $typeCondition)
+    $item = $Parent.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $condition)
+    if ($null -ne $item) { return $item }
     $items = $Parent.FindAll([System.Windows.Automation.TreeScope]::Descendants, $typeCondition)
-    $availableNames = @()
+    $diagnostics = @()
     for ($i = 0; $i -lt $items.Count; $i++) {
-        $item = $items.Item($i)
-        $actualName = [string]$item.Current.Name
-        if (-not [string]::IsNullOrWhiteSpace($actualName)) {
-            $availableNames += $actualName
-        }
-        # アクセラレーター表記 (&T) / (T) と "_" / "&" を共通ルールで正規化する。
-        $normalizedActualName = Normalize-MenuName -Value $actualName
-        $normalizedExpectedName = Normalize-MenuName -Value $Name
-        if ([string]::Equals($normalizedActualName, $normalizedExpectedName,
-                [System.StringComparison]::OrdinalIgnoreCase)) {
-            return $item
-        }
+        $candidate = $items.Item($i)
+        $diagnostics += ('Id="{0}" Name="{1}"' -f $candidate.Current.AutomationId, $candidate.Current.Name)
     }
-    $names = ($availableNames | Select-Object -Unique) -join ' | '
-    throw "メニュー項目が見つかりません: $Name。UIA取得名: $names"
+    throw "AutomationId '$AutomationId' のメニュー項目が見つかりません。検出項目: $($diagnostics -join ' | ')"
 }
 
 function Get-ProcessWindows {
@@ -108,41 +99,32 @@ function Find-ProcessWindowByName {
 }
 
 function Expand-MenuItem {
-    param([System.Windows.Automation.AutomationElement]$MainWindow, [string]$Name)
-    $item = Find-MenuItemByName -Parent $MainWindow -Name $Name
-    if ($null -eq $item) { throw "メニュー項目が見つかりません: $Name" }
+    param([System.Windows.Automation.AutomationElement]$MainWindow, [string]$AutomationId)
+    $item = Find-MenuItemByAutomationId -Parent $MainWindow -AutomationId $AutomationId
     $pattern = $item.GetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern)
-    if ($pattern.Current.ExpandCollapseState -ne [System.Windows.Automation.ExpandCollapseState]::Expanded) {
-        $pattern.Expand()
-    }
+    if ($pattern.Current.ExpandCollapseState -ne [System.Windows.Automation.ExpandCollapseState]::Expanded) { $pattern.Expand() }
 }
 
 function Invoke-MenuItem {
-    param([System.Windows.Automation.AutomationElement]$MainWindow, [string]$Name)
-    $item = Find-MenuItemByName -Parent $MainWindow -Name $Name
-    if ($null -eq $item) { throw "メニュー項目が見つかりません: $Name" }
+    param([System.Windows.Automation.AutomationElement]$MainWindow, [string]$AutomationId)
+    $item = Find-MenuItemByAutomationId -Parent $MainWindow -AutomationId $AutomationId
     $item.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
 }
 
 function Invoke-NestedMenuItem {
     param(
         [System.Windows.Automation.AutomationElement]$MainWindow,
-        [string]$TopLevelName,
-        [string]$ParentName,
-        [string]$ChildName
+        [string]$TopLevelAutomationId,
+        [string]$ParentAutomationId,
+        [string]$ChildAutomationId
     )
-    $topLevel = Find-MenuItemByName -Parent $MainWindow -Name $TopLevelName
-    if ($null -eq $topLevel) { throw "メニュー項目が見つかりません: $TopLevelName" }
+    $topLevel = Find-MenuItemByAutomationId -Parent $MainWindow -AutomationId $TopLevelAutomationId
     $topPattern = $topLevel.GetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern)
     if ($topPattern.Current.ExpandCollapseState -ne [System.Windows.Automation.ExpandCollapseState]::Expanded) { $topPattern.Expand() }
-
-    $parent = Find-MenuItemByName -Parent $topLevel -Name $ParentName
-    if ($null -eq $parent) { throw "サブメニュー項目が見つかりません: $ParentName" }
+    $parent = Find-MenuItemByAutomationId -Parent $topLevel -AutomationId $ParentAutomationId
     $parentPattern = $parent.GetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern)
     if ($parentPattern.Current.ExpandCollapseState -ne [System.Windows.Automation.ExpandCollapseState]::Expanded) { $parentPattern.Expand() }
-
-    $child = Find-MenuItemByName -Parent $parent -Name $ChildName
-    if ($null -eq $child) { throw "サブメニュー操作が見つかりません: $ParentName / $ChildName" }
+    $child = Find-MenuItemByAutomationId -Parent $parent -AutomationId $ChildAutomationId
     $child.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
 }
 
@@ -151,8 +133,8 @@ function Read-FixedMoveCounts {
         [System.Windows.Automation.AutomationElement]$MainWindow,
         [int]$ProcessId
     )
-    Expand-MenuItem -MainWindow $MainWindow -Name "ツール"
-    Invoke-MenuItem -MainWindow $MainWindow -Name "ページ移動・先読み・キャッシュ設定..."
+    Expand-MenuItem -MainWindow $MainWindow -AutomationId 'ToolsMenuItem'
+    Invoke-MenuItem -MainWindow $MainWindow -AutomationId 'PerformanceSettingsMenuItem'
     $dialog = Wait-For -TimeoutSeconds 15 -Description "ページ移動設定ダイアログ" -Condition {
         return Find-ProcessWindowByName -ProcessId $ProcessId -Name "ページ移動・先読み・キャッシュ設定"
     }
@@ -194,8 +176,8 @@ function Set-FixedMoveCounts {
         [int]$Medium,
         [int]$Large
     )
-    Expand-MenuItem -MainWindow $MainWindow -Name "ツール"
-    Invoke-MenuItem -MainWindow $MainWindow -Name "ページ移動・先読み・キャッシュ設定..."
+    Expand-MenuItem -MainWindow $MainWindow -AutomationId 'ToolsMenuItem'
+    Invoke-MenuItem -MainWindow $MainWindow -AutomationId 'PerformanceSettingsMenuItem'
     $dialog = Wait-For -TimeoutSeconds 15 -Description "ページ移動設定ダイアログ" -Condition {
         return Find-ProcessWindowByName -ProcessId $ProcessId -Name "ページ移動・先読み・キャッシュ設定"
     }
@@ -250,13 +232,10 @@ function Get-PageStartNumber {
 }
 
 function Ensure-MenuItemChecked {
-    param([System.Windows.Automation.AutomationElement]$MainWindow, [string]$Name)
-    $item = Find-MenuItemByName -Parent $MainWindow -Name $Name
-    if ($null -eq $item) { throw "メニュー項目が見つかりません: $Name" }
+    param([System.Windows.Automation.AutomationElement]$MainWindow, [string]$AutomationId)
+    $item = Find-MenuItemByAutomationId -Parent $MainWindow -AutomationId $AutomationId
     $pattern = $item.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern)
-    if ($pattern.Current.ToggleState -ne [System.Windows.Automation.ToggleState]::On) {
-        $pattern.Toggle()
-    }
+    if ($pattern.Current.ToggleState -ne [System.Windows.Automation.ToggleState]::On) { $pattern.Toggle() }
 }
 
 function New-TestBitmapBytes {
@@ -312,8 +291,8 @@ function Open-TestArchive {
         [int]$ProcessId,
         [string]$ArchivePath
     )
-    Expand-MenuItem -MainWindow $MainWindow -Name 'ファイル'
-    Invoke-MenuItem -MainWindow $MainWindow -Name 'ファイルを開く...'
+    Expand-MenuItem -MainWindow $MainWindow -AutomationId 'FileMenuItem'
+    Invoke-MenuItem -MainWindow $MainWindow -AutomationId 'OpenFileMenuItem'
 
     $dialog = Wait-For -TimeoutSeconds 15 -Description 'ファイル選択ダイアログ' -Condition {
         return Find-ProcessWindowByName -ProcessId $ProcessId -Name '画像ファイル・書庫を開く'
@@ -430,9 +409,9 @@ try {
     }
     Write-Host "[成功] 固定移動設定の保存・再読込: 小=2 / 中=4 / 大=6"
 
-    Expand-MenuItem -MainWindow $mainWindow -Name '表示'
-    Expand-MenuItem -MainWindow $mainWindow -Name 'ページ表示'
-    Ensure-MenuItemChecked -MainWindow $mainWindow -Name '見開き'
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'ViewMenuItem'
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'PageDisplayMenuItem'
+    Ensure-MenuItemChecked -MainWindow $mainWindow -AutomationId 'SpreadPageMenuItem'
     Start-Sleep -Milliseconds 300
 
     $slider = Find-ByAutomationId -Parent $mainWindow -AutomationId 'PageSeekSlider'
@@ -462,9 +441,9 @@ try {
     }
 
     $fixedMoveLevels = @(
-        [pscustomobject]@{ Name = "固定移動・小"; Pages = $fixedMoveCounts.Small },
-        [pscustomobject]@{ Name = "固定移動・中"; Pages = $fixedMoveCounts.Medium },
-        [pscustomobject]@{ Name = "固定移動・大"; Pages = $fixedMoveCounts.Large }
+        [pscustomobject]@{ Name = "固定移動・小"; ParentId = "FixedMoveSmallMenuItem"; ForwardId = "FixedMoveSmallForwardMenuItem"; BackwardId = "FixedMoveSmallBackwardMenuItem"; Pages = $fixedMoveCounts.Small },
+        [pscustomobject]@{ Name = "固定移動・中"; ParentId = "FixedMoveMediumMenuItem"; ForwardId = "FixedMoveMediumForwardMenuItem"; BackwardId = "FixedMoveMediumBackwardMenuItem"; Pages = $fixedMoveCounts.Medium },
+        [pscustomobject]@{ Name = "固定移動・大"; ParentId = "FixedMoveLargeMenuItem"; ForwardId = "FixedMoveLargeForwardMenuItem"; BackwardId = "FixedMoveLargeBackwardMenuItem"; Pages = $fixedMoveCounts.Large }
     )
     foreach ($level in $fixedMoveLevels) {
         $beforePage = Get-PageStartNumber -StatusText $pageStatus.Current.Name
@@ -474,7 +453,7 @@ try {
             continue
         }
 
-        Invoke-NestedMenuItem -MainWindow $mainWindow -TopLevelName "移動" -ParentName $level.Name -ChildName "進む"
+        Invoke-NestedMenuItem -MainWindow $mainWindow -TopLevelAutomationId 'NavigationMenuItem' -ParentAutomationId $level.ParentId -ChildAutomationId $level.ForwardId
         $expectedForwardPage = $beforePage + $pageDelta
         $forwardStatus = Wait-For -TimeoutSeconds 30 -Description "$($level.Name) の進む動作" -Condition {
             $name = $pageStatus.Current.Name
@@ -483,7 +462,7 @@ try {
             return $null
         }
 
-        Invoke-NestedMenuItem -MainWindow $mainWindow -TopLevelName "移動" -ParentName $level.Name -ChildName "戻る"
+        Invoke-NestedMenuItem -MainWindow $mainWindow -TopLevelAutomationId 'NavigationMenuItem' -ParentAutomationId $level.ParentId -ChildAutomationId $level.BackwardId
         $returnedStatus = Wait-For -TimeoutSeconds 30 -Description "$($level.Name) の戻る動作" -Condition {
             $name = $pageStatus.Current.Name
             $match = [regex]::Match($name, "^ページ:\s*(\d+)")

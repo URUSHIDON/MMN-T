@@ -100,6 +100,13 @@
 - 自動化のために製品コードへ不要なテスト専用複雑性を持ち込まない。テスト容易性と本番コードの単純さ・保守性を両立させる。
 - 自動化率そのものを目的化せず、再現性・検出力・実行安定性・保守性を重視する。自動テストが通ったことだけで、検証していない品質特性まで保証したと表現しない。
 
+### WPF UI Automation の識別契約
+
+- WPF の `MenuItem` を UI Automation から操作する場合、表示文字列やアクセスキー表記ではなく、一意の `AutomationProperties.AutomationId` を使用する。
+- 表示文言はユーザー向けの仕様であり、テスト識別子として流用しない。メニュー追加・名称変更・階層変更時は、安定IDとUI Automationテストへの影響を同じ変更で確認する。
+- CIでは Windows PowerShell Parser API による `tools/windows-ui-tests/*.ps1` の構文検証と、XAML内MenuItemのAutomationId設定・一意性、スモークテスト参照IDの整合性を検証する。
+- 静的契約テストは実際のWPF UI Automationツリーを保証しない。展開・Invoke・Toggle等の実操作はHyper-V VM上のUI Automation E2Eテストで確認する。
+
 ## 6. ドキュメント更新ルール
 
 実装・修正PRでは、該当する文書を同じPRで更新する。
