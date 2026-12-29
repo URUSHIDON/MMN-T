@@ -1,4 +1,4 @@
-[CmdletBinding()]
+﻿[CmdletBinding()]
 param(
     [string]$AppPath = (Join-Path $PSScriptRoot '..\..\bin\Release\net10.0-windows\MangaMeeyaNext.exe'),
     [ValidateRange(200, 10000)]
@@ -32,6 +32,20 @@ function Find-ByAutomationId {
     return $Parent.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $condition)
 }
 
+function Find-MenuItemByName {
+    param(
+        [System.Windows.Automation.AutomationElement]$Parent,
+        [string]$Name
+    )
+    $typeCondition = New-Object System.Windows.Automation.PropertyCondition(
+        [System.Windows.Automation.AutomationElement]::ControlTypeProperty,
+        [System.Windows.Automation.ControlType]::MenuItem)
+    $nameCondition = New-Object System.Windows.Automation.PropertyCondition(
+        [System.Windows.Automation.AutomationElement]::NameProperty, $Name)
+    $condition = New-Object System.Windows.Automation.AndCondition($typeCondition, $nameCondition)
+    return $Parent.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $condition)
+}
+
 function Get-ProcessWindows {
     param([int]$ProcessId)
     $windows = [System.Windows.Automation.AutomationElement]::RootElement.FindAll(
@@ -49,9 +63,9 @@ function Get-ProcessWindows {
 }
 
 function Expand-MenuItem {
-    param([System.Windows.Automation.AutomationElement]$MainWindow, [string]$AutomationId)
-    $item = Find-ByAutomationId -Parent $MainWindow -AutomationId $AutomationId
-    if ($null -eq $item) { throw "メニュー項目が見つかりません: $AutomationId" }
+    param([System.Windows.Automation.AutomationElement]$MainWindow, [string]$Name)
+    $item = Find-MenuItemByName -Parent $MainWindow -Name $Name
+    if ($null -eq $item) { throw "メニュー項目が見つかりません: $Name" }
     $pattern = $item.GetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern)
     if ($pattern.Current.ExpandCollapseState -ne [System.Windows.Automation.ExpandCollapseState]::Expanded) {
         $pattern.Expand()
@@ -59,16 +73,16 @@ function Expand-MenuItem {
 }
 
 function Invoke-MenuItem {
-    param([System.Windows.Automation.AutomationElement]$MainWindow, [string]$AutomationId)
-    $item = Find-ByAutomationId -Parent $MainWindow -AutomationId $AutomationId
-    if ($null -eq $item) { throw "メニュー項目が見つかりません: $AutomationId" }
+    param([System.Windows.Automation.AutomationElement]$MainWindow, [string]$Name)
+    $item = Find-MenuItemByName -Parent $MainWindow -Name $Name
+    if ($null -eq $item) { throw "メニュー項目が見つかりません: $Name" }
     $item.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
 }
 
 function Ensure-MenuItemChecked {
-    param([System.Windows.Automation.AutomationElement]$MainWindow, [string]$AutomationId)
-    $item = Find-ByAutomationId -Parent $MainWindow -AutomationId $AutomationId
-    if ($null -eq $item) { throw "メニュー項目が見つかりません: $AutomationId" }
+    param([System.Windows.Automation.AutomationElement]$MainWindow, [string]$Name)
+    $item = Find-MenuItemByName -Parent $MainWindow -Name $Name
+    if ($null -eq $item) { throw "メニュー項目が見つかりません: $Name" }
     $pattern = $item.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern)
     if ($pattern.Current.ToggleState -ne [System.Windows.Automation.ToggleState]::On) {
         $pattern.Toggle()
@@ -128,8 +142,8 @@ function Open-TestArchive {
         [int]$ProcessId,
         [string]$ArchivePath
     )
-    Expand-MenuItem -MainWindow $MainWindow -AutomationId 'FileMenuItem'
-    Invoke-MenuItem -MainWindow $MainWindow -AutomationId 'OpenFileMenuItem'
+    Expand-MenuItem -MainWindow $MainWindow -Name 'ファイル'
+    Invoke-MenuItem -MainWindow $MainWindow -Name 'ファイルを開く...'
 
     $dialog = Wait-For -TimeoutSeconds 15 -Description 'ファイル選択ダイアログ' -Condition {
         foreach ($window in (Get-ProcessWindows -ProcessId $ProcessId)) {
@@ -238,9 +252,9 @@ try {
     }
     Write-Host "[成功] 書庫読み込み: $loadedStatus"
 
-    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'ViewMenuItem'
-    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'PageDisplayMenuItem'
-    Ensure-MenuItemChecked -MainWindow $mainWindow -AutomationId 'SpreadPageMenuItem'
+    Expand-MenuItem -MainWindow $mainWindow -Name '表示'
+    Expand-MenuItem -MainWindow $mainWindow -Name 'ページ表示'
+    Ensure-MenuItemChecked -MainWindow $mainWindow -Name '見開き'
     Start-Sleep -Milliseconds 300
 
     $slider = Find-ByAutomationId -Parent $mainWindow -AutomationId 'PageSeekSlider'
