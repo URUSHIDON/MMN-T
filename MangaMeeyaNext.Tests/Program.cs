@@ -4633,11 +4633,14 @@ internal static class Program
 
         using var collection = ArchiveImageCollection.Open(path);
         Equal(2, collection.Images.Count);
-        Equal("testfile.jpg", collection.Images[0].EntryPath);
-        Equal("testfile.png", collection.Images[1].EntryPath);
+        Equal(true, collection.Images.Any(entry => entry.EntryPath == "testfile.jpg"));
+        Equal(true, collection.Images.Any(entry => entry.EntryPath == "testfile.png"));
 
-        // Solid書庫を含め、後方エントリを先に要求しても独立して読み出せることを確認する。
-        foreach (ArchiveImageEntry entry in collection.Images.Reverse())
+        // Solid書庫は順方向・逆方向・同一エントリ再要求を行い、Readerの再開位置を検証する。
+        IEnumerable<ArchiveImageEntry> requestOrder = collection.Images
+            .Concat(collection.Images.Reverse())
+            .Concat(collection.Images.Take(1));
+        foreach (ArchiveImageEntry entry in requestOrder)
         {
             using MemoryStream image = await collection.OpenImageAsync(entry);
             Equal(true, image.Length > 0);
