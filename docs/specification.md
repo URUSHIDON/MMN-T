@@ -1747,3 +1747,5 @@ RLE/JPEG/PNG等の圧縮DIB、BI_ALPHABITFIELDS、未知のヘッダーや不正
 - x86/x64のネイティブテストIFも同じ2引数ABIを実装し、ファイル名だけでなくヘッダーバッファが渡されることを検証する。
 - CIではMITライセンスの実在PNG Susieプラグイン `uyjulian/ifpng` v2.0.6（ソースコミット `cd713c37597d6179f89beacb38d28bda3558abdd`）をソースからx86/x64ビルドし、GetPluginInfo、IsSupported、GetPictureInfo、GetPicture、ファイル入力・メモリ入力、DIB変換を検証する。
 - ifpngのビルド成果物はCIテスト専用であり、製品出力やアプリの依存ファイルには含めない。第三者プラグイン一般の互換性を保証するものではない。
+
+- SusieのGetPluginInfo(2)が返す拡張子表記は `png` だけでなく `*.png` 形式も受け入れ、拡張子比較時にワイルドカードと先頭ドットを正規化する。

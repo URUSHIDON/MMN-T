@@ -4135,6 +4135,8 @@ internal static class Program
                 startupTimeout: TimeSpan.FromSeconds(15),
                 requestTimeout: TimeSpan.FromSeconds(15));
             await loader.InitializeAsync();
+            Equal(true, loader.SupportsExtension(".png"));
+            Equal(true, loader.SupportsExtension("png"));
 
             BitmapSource serviceFileBitmap = await loader.LoadImageAsync(
                 pngPath,

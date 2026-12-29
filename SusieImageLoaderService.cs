@@ -132,8 +132,14 @@ public sealed class SusieImageLoaderService : IAsyncDisposable
             ParseExtensions(plugin.DefaultExtension).Contains(requested, StringComparer.OrdinalIgnoreCase));
     }
 
-    private static string NormalizeExtension(string? extension) =>
-        (extension ?? "").Trim().TrimStart('.');
+    private static string NormalizeExtension(string? extension)
+    {
+        string normalized = (extension ?? "").Trim();
+        // Susie GetPluginInfo(2)では "*.png" のようなワイルドカード付きで返すプラグインがある。
+        if (normalized.StartsWith("*.", StringComparison.Ordinal))
+            normalized = normalized[1..];
+        return normalized.Trim().TrimStart('.');
+    }
 
     private static IEnumerable<string> ParseExtensions(string? value) =>
         (value ?? "").Split(new[] { ';', ',', '|', ' ', '\t', '\r', '\n' },
