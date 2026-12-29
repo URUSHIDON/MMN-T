@@ -17,6 +17,43 @@ internal static class Program
     [STAThread]
     private static async Task Main()
     {
+        Run("固定移動・小中大は既定値・範囲正規化・JSON互換性を維持する", () =>
+        {
+            var defaults = new AppSettings();
+            Equal(1, defaults.FixedMoveSmallPages);
+            Equal(5, defaults.FixedMoveMediumPages);
+            Equal(10, defaults.FixedMoveLargePages);
+            defaults.FixedMoveSmallPages = 0;
+            defaults.FixedMoveMediumPages = 5000;
+            defaults.FixedMoveLargePages = -10;
+            defaults.Normalize();
+            Equal(1, defaults.FixedMoveSmallPages);
+            Equal(1000, defaults.FixedMoveMediumPages);
+            Equal(1, defaults.FixedMoveLargePages);
+            AppSettings legacy = System.Text.Json.JsonSerializer.Deserialize<AppSettings>("{}")!;
+            legacy.Normalize();
+            Equal(1, legacy.FixedMoveSmallPages);
+            Equal(5, legacy.FixedMoveMediumPages);
+            Equal(10, legacy.FixedMoveLargePages);
+            string json = System.Text.Json.JsonSerializer.Serialize(defaults);
+            AppSettings restored = System.Text.Json.JsonSerializer.Deserialize<AppSettings>(json)!;
+            restored.Normalize();
+            Equal(defaults.FixedMoveSmallPages, restored.FixedMoveSmallPages);
+            Equal(defaults.FixedMoveMediumPages, restored.FixedMoveMediumPages);
+            Equal(defaults.FixedMoveLargePages, restored.FixedMoveLargePages);
+        });
+
+        Run("固定移動・小中大はキー・マウス・ツールバー共通コマンドへ登録される", () =>
+        {
+            string[] ids = { "FixedMoveSmallBackward", "FixedMoveSmallForward", "FixedMoveMediumBackward", "FixedMoveMediumForward", "FixedMoveLargeBackward", "FixedMoveLargeForward" };
+            foreach (string id in ids)
+            {
+                Equal(true, CommandCatalog.IsImplemented(id));
+                Equal(true, CommandCatalog.KeyboardCommands.Any(x => x.CommandId == id));
+                Equal(true, CommandCatalog.PointerCommands.Any(x => x.CommandId == id));
+                Equal(true, CommandCatalog.ToolbarCommands.Any(x => x.CommandId == id));
+            }
+        });
         Run("一時保存先エラーは複合例外内でも主原因として案内する", () =>
         {
             var storageError = new DecodeTemporaryStorageException(
