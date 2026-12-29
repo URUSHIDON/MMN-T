@@ -306,7 +306,7 @@ namespace MangaMeeyaNext
                 _settings.FixedMoveLargePages = previous.FixedMoveLargePages;
                 MessageBox.Show(
                     this,
-                    $"先読み・キャッシュ設定を保存できませんでした。\n\n{UserFacingErrorMessage.GetSummary(ex, "先読み・キャッシュ設定の保存")}",
+                    $"ページ移動・先読み・キャッシュ設定を保存できませんでした。\n\n{UserFacingErrorMessage.GetSummary(ex, "ページ移動・先読み・キャッシュ設定の保存")}",
                     "設定保存エラー",
                     MessageBoxButton.OK,
                     MessageBoxImage.Warning);
