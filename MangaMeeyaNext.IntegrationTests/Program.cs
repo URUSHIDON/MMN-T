@@ -1,6 +1,8 @@
 using System;
 using System.IO;
+using System.Threading;
 using System.Threading.Tasks;
+using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using MangaMeeyaNext;
 
@@ -11,6 +13,13 @@ internal static class Program
     {
         try
         {
+            string diagnosticsPath = Path.Combine(
+                Path.GetTempPath(), $"MangaMeeyaNext-decode-temp-{Environment.ProcessId}.tsv");
+            if (File.Exists(diagnosticsPath))
+                File.Delete(diagnosticsPath);
+            Environment.SetEnvironmentVariable("MMN_DECODE_TEMP_TRACE", "1");
+            await VerifyTemporaryDecodeDiagnosticsAsync(diagnosticsPath);
+
             string fixtureDirectory = RequireEnvironmentPath("MMN_REAL_RAR_FIXTURE_DIR");
             await RunArchitectureAsync(
                 SusiePluginArchitecture.X86,
@@ -30,6 +39,152 @@ internal static class Program
         {
             Console.Error.WriteLine($"統合テスト失敗: {exception}");
             return 1;
+        }
+    }
+
+    private static async Task VerifyTemporaryDecodeDiagnosticsAsync(string diagnosticsPath)
+    {
+        string privateDirectoryName = $"MMN-private-diagnostic-path-{Guid.NewGuid():N}";
+        string privateDirectory = Path.Combine(Path.GetTempPath(), privateDirectoryName);
+        Directory.CreateDirectory(privateDirectory);
+        byte[] validPng = CreateTinyPngBytes();
+        byte[] invalidImage = { 0x13, 0x37, 0x42, 0x99 };
+        try
+        {
+            using (var source = new NonSeekableReadStream(new MemoryStream(validPng)))
+            {
+                BitmapSource image = ImageCacheService.DecodeStream(
+                    source, temporaryDirectory: privateDirectory);
+                if (image.PixelWidth != 2 || image.PixelHeight != 2 || !image.IsFrozen)
+                    throw new InvalidDataException("診断テスト用PNGのデコード結果が不正です。");
+            }
+
+            bool decodeFailed = false;
+            try
+            {
+                using var source = new NonSeekableReadStream(new MemoryStream(invalidImage));
+                _ = ImageCacheService.DecodeStream(source, temporaryDirectory: privateDirectory);
+            }
+            catch (Exception)
+            {
+                decodeFailed = true;
+            }
+            if (!decodeFailed)
+                throw new InvalidOperationException("不正画像が失敗として記録されませんでした。");
+
+            using (var cancellation = new CancellationTokenSource())
+            using (var source = new NonSeekableReadStream(
+                new MemoryStream(validPng), () => cancellation.Cancel()))
+            {
+                bool cancelled = false;
+                try
+                {
+                    _ = ImageCacheService.DecodeStream(
+                        source, cancellation.Token, privateDirectory);
+                }
+                catch (OperationCanceledException)
+                {
+                    cancelled = true;
+                }
+                if (!cancelled)
+                    throw new InvalidOperationException("デコード中のキャンセルが発生しませんでした。");
+            }
+
+            string[] lines = await File.ReadAllLinesAsync(diagnosticsPath);
+            if (lines.Length != 4)
+                throw new InvalidDataException($"診断TSVの行数が不正です: {lines.Length}");
+            string expectedHeader =
+                "utc\toutcome\tattempt_bytes\ttotal_copied_bytes\tattempts\tsuccesses\tcancellations\tfailures\telapsed_ms";
+            if (!string.Equals(lines[0], expectedHeader, StringComparison.Ordinal))
+                throw new InvalidDataException("診断TSVのヘッダーが不正です。");
+
+            string[][] rows = lines.Skip(1).Select(line => line.Split('\t')).ToArray();
+            if (rows.Any(row => row.Length != 9))
+                throw new InvalidDataException("診断TSVの列数が不正です。");
+            if (rows[0][1] != "success" || rows[1][1] != "failed" || rows[2][1] != "cancelled")
+                throw new InvalidDataException("診断TSVの成功・失敗・キャンセル分類が不正です。");
+
+            long successBytes = long.Parse(rows[0][2], System.Globalization.CultureInfo.InvariantCulture);
+            long failureBytes = long.Parse(rows[1][2], System.Globalization.CultureInfo.InvariantCulture);
+            long cancelledBytes = long.Parse(rows[2][2], System.Globalization.CultureInfo.InvariantCulture);
+            if (successBytes != validPng.Length ||
+                failureBytes != invalidImage.Length ||
+                cancelledBytes != validPng.Length)
+                throw new InvalidDataException("診断TSVの試行ごとの退避バイト数が不正です。");
+
+            long cumulative = successBytes + failureBytes + cancelledBytes;
+            if (long.Parse(rows[2][3], System.Globalization.CultureInfo.InvariantCulture) != cumulative ||
+                rows[2][4] != "3" || rows[2][5] != "1" ||
+                rows[2][6] != "1" || rows[2][7] != "1")
+                throw new InvalidDataException("診断TSVの累積バイト数または件数が不正です。");
+
+            string log = string.Join(Environment.NewLine, lines);
+            if (log.Contains(privateDirectoryName, StringComparison.Ordinal) ||
+                log.Contains("image.png", StringComparison.Ordinal) ||
+                log.Contains("archive.rar", StringComparison.Ordinal))
+                throw new InvalidDataException("診断TSVに個別パスまたはファイル名が含まれています。");
+            if (Directory.GetFiles(privateDirectory, "MangaMeeyaNext-decode-*.tmp").Length != 0)
+                throw new IOException("診断テスト後に一時デコードファイルが残っています。");
+
+            Console.WriteLine("成功: 一時デコード診断TSVの分類・集計・匿名性");
+        }
+        finally
+        {
+            if (Directory.Exists(privateDirectory))
+                Directory.Delete(privateDirectory, recursive: true);
+        }
+    }
+
+    private static byte[] CreateTinyPngBytes()
+    {
+        var source = BitmapSource.Create(
+            2, 2, 96, 96, PixelFormats.Bgra32, null, new byte[16], 8);
+        var encoder = new PngBitmapEncoder();
+        encoder.Frames.Add(BitmapFrame.Create(source));
+        using var stream = new MemoryStream();
+        encoder.Save(stream);
+        return stream.ToArray();
+    }
+
+    private sealed class NonSeekableReadStream : Stream
+    {
+        private readonly Stream _inner;
+        private Action? _afterRead;
+
+        public NonSeekableReadStream(Stream inner, Action? afterRead = null)
+        {
+            _inner = inner;
+            _afterRead = afterRead;
+        }
+
+        public override bool CanRead => _inner.CanRead;
+        public override bool CanSeek => false;
+        public override bool CanWrite => false;
+        public override long Length => throw new NotSupportedException();
+        public override long Position
+        {
+            get => throw new NotSupportedException();
+            set => throw new NotSupportedException();
+        }
+
+        public override int Read(byte[] buffer, int offset, int count)
+        {
+            int read = _inner.Read(buffer, offset, count);
+            if (read > 0)
+                Interlocked.Exchange(ref _afterRead, null)?.Invoke();
+            return read;
+        }
+
+        public override void Flush() { }
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing)
+                _inner.Dispose();
+            base.Dispose(disposing);
         }
     }
 
