@@ -156,6 +156,63 @@ function Read-FixedMoveCounts {
     }
 }
 
+function Set-FixedMoveCounts {
+    param(
+        [System.Windows.Automation.AutomationElement]$MainWindow,
+        [int]$ProcessId,
+        [int]$Small,
+        [int]$Medium,
+        [int]$Large
+    )
+    Expand-MenuItem -MainWindow $MainWindow -Name "ツール"
+    Invoke-MenuItem -MainWindow $MainWindow -Name "ページ移動・先読み・キャッシュ設定..."
+    $dialog = Wait-For -TimeoutSeconds 15 -Description "ページ移動設定ダイアログ" -Condition {
+        return Find-ProcessWindowByName -ProcessId $ProcessId -Name "ページ移動・先読み・キャッシュ設定"
+    }
+
+    $saved = $false
+    try {
+        foreach ($entry in @(@{ Id = "FixedMoveSmallPages"; Value = $Small }, @{ Id = "FixedMoveMediumPages"; Value = $Medium }, @{ Id = "FixedMoveLargePages"; Value = $Large })) {
+            $field = Find-ByAutomationId -Parent $dialog -AutomationId $entry.Id
+            if ($null -eq $field) { throw "固定移動設定欄が見つかりません: $($entry.Id)" }
+            $field.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue([string]$entry.Value)
+        }
+
+        $buttonCondition = New-Object System.Windows.Automation.PropertyCondition(
+            [System.Windows.Automation.AutomationElement]::ControlTypeProperty,
+            [System.Windows.Automation.ControlType]::Button)
+        $buttons = $dialog.FindAll([System.Windows.Automation.TreeScope]::Descendants, $buttonCondition)
+        $okButton = $null
+        for ($i = 0; $i -lt $buttons.Count; $i++) {
+            $button = $buttons.Item($i)
+            if ($button.Current.Name -eq "OK") { $okButton = $button; break }
+        }
+        if ($null -eq $okButton) { throw "設定画面のOKボタンが見つかりません。" }
+        $okButton.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+        $saved = $true
+
+        Wait-For -TimeoutSeconds 15 -Description "ページ移動設定の保存完了" -Condition {
+            if ($null -eq (Find-ProcessWindowByName -ProcessId $ProcessId -Name "ページ移動・先読み・キャッシュ設定")) { return $true }
+            return $null
+        } | Out-Null
+    }
+    finally {
+        if (-not $saved) {
+            $buttonCondition = New-Object System.Windows.Automation.PropertyCondition(
+                [System.Windows.Automation.AutomationElement]::ControlTypeProperty,
+                [System.Windows.Automation.ControlType]::Button)
+            $buttons = $dialog.FindAll([System.Windows.Automation.TreeScope]::Descendants, $buttonCondition)
+            for ($i = 0; $i -lt $buttons.Count; $i++) {
+                $button = $buttons.Item($i)
+                if ($button.Current.Name -eq "キャンセル") {
+                    $button.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+                    break
+                }
+            }
+        }
+    }
+}
+
 function Get-PageStartNumber {
     param([string]$StatusText)
     $match = [regex]::Match($StatusText, "^ページ:\s*(\d+)")
@@ -307,6 +364,8 @@ $workDirectory = Join-Path $env:TEMP ('MangaMeeyaNext-UiSmoke-' + [guid]::NewGui
 $archivePath = Join-Path $workDirectory 'ui-smoke.zip'
 $process = $null
 $testFailed = $false
+$originalFixedMoveCounts = $null
+$fixedMoveCountsChanged = $false
 
 try {
     New-Item -ItemType Directory -Path $workDirectory -Force | Out-Null
@@ -333,8 +392,14 @@ try {
     }
     Write-Host "[成功] 書庫読み込み: $loadedStatus"
 
+    $originalFixedMoveCounts = Read-FixedMoveCounts -MainWindow $mainWindow -ProcessId $process.Id
+    $fixedMoveCountsChanged = $true
+    Set-FixedMoveCounts -MainWindow $mainWindow -ProcessId $process.Id -Small 2 -Medium 4 -Large 6
     $fixedMoveCounts = Read-FixedMoveCounts -MainWindow $mainWindow -ProcessId $process.Id
-    Write-Host "[成功] 固定移動設定を読み取り: 小=$($fixedMoveCounts.Small) / 中=$($fixedMoveCounts.Medium) / 大=$($fixedMoveCounts.Large)"
+    if ($fixedMoveCounts.Small -ne 2 -or $fixedMoveCounts.Medium -ne 4 -or $fixedMoveCounts.Large -ne 6) {
+        throw "固定移動設定の保存・再読込結果が一致しません。"
+    }
+    Write-Host "[成功] 固定移動設定の保存・再読込: 小=2 / 中=4 / 大=6"
 
     Expand-MenuItem -MainWindow $mainWindow -Name '表示'
     Expand-MenuItem -MainWindow $mainWindow -Name 'ページ表示'
@@ -399,6 +464,16 @@ try {
         Write-Host "[成功] $($level.Name) の進む／戻る（$($level.Pages)表示単位）: $forwardStatus → $returnedStatus"
     }
 
+    Set-FixedMoveCounts -MainWindow $mainWindow -ProcessId $process.Id -Small $originalFixedMoveCounts.Small -Medium $originalFixedMoveCounts.Medium -Large $originalFixedMoveCounts.Large
+    $fixedMoveCountsChanged = $false
+    $restoredFixedMoveCounts = Read-FixedMoveCounts -MainWindow $mainWindow -ProcessId $process.Id
+    if ($restoredFixedMoveCounts.Small -ne $originalFixedMoveCounts.Small -or
+        $restoredFixedMoveCounts.Medium -ne $originalFixedMoveCounts.Medium -or
+        $restoredFixedMoveCounts.Large -ne $originalFixedMoveCounts.Large) {
+        throw "元の固定移動設定を復元できませんでした。"
+    }
+    Write-Host "[成功] 元の固定移動設定を復元"
+
     Assert-NoErrorDialog -ProcessId $process.Id -Stage "固定移動"
     Write-Host "[成功] 固定移動・小中大の進む／戻る"
 
@@ -415,6 +490,16 @@ catch {
     throw
 }
 finally {
+    if ($fixedMoveCountsChanged -and $null -ne $originalFixedMoveCounts -and $null -ne $process) {
+        try {
+            if (-not $process.HasExited) {
+                Set-FixedMoveCounts -MainWindow $mainWindow -ProcessId $process.Id -Small $originalFixedMoveCounts.Small -Medium $originalFixedMoveCounts.Medium -Large $originalFixedMoveCounts.Large
+                $fixedMoveCountsChanged = $false
+                Write-Host "[復元] 元の固定移動設定へ戻しました"
+            }
+        }
+        catch { Write-Warning "元の固定移動設定を自動復元できませんでした。設定画面から元の値へ戻してください: $($_.Exception.Message)" }
+    }
     if ($null -ne $process) {
         try {
             if (-not $process.HasExited) {
