@@ -189,12 +189,11 @@ function Set-FixedMoveCounts {
         }
         if ($null -eq $okButton) { throw "設定画面のOKボタンが見つかりません。" }
         $okButton.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
-        $saved = $true
-
         Wait-For -TimeoutSeconds 15 -Description "ページ移動設定の保存完了" -Condition {
             if ($null -eq (Find-ProcessWindowByName -ProcessId $ProcessId -Name "ページ移動・先読み・キャッシュ設定")) { return $true }
             return $null
         } | Out-Null
+        $saved = $true
     }
     finally {
         if (-not $saved) {
