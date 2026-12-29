@@ -4154,6 +4154,23 @@ internal static class Program
             Equal(1, serviceMemoryBitmap.PixelWidth);
             Equal(1, serviceMemoryBitmap.PixelHeight);
             Equal(true, serviceMemoryBitmap.IsFrozen);
+
+            string? realRarFixtureDirectory = Environment.GetEnvironmentVariable("MMN_REAL_RAR_FIXTURE_DIR");
+            if (string.IsNullOrWhiteSpace(realRarFixtureDirectory))
+                throw new InvalidOperationException("実RARテストデータのディレクトリが設定されていません。");
+
+            foreach (string fixtureName in new[]
+            {
+                "rar3.rar",
+                "rar3-solid.rar",
+                "rar5.rar",
+                "rar5-solid.rar"
+            })
+            {
+                await RunAsync(
+                    $"実RAR {fixtureName} と実在ifpng {architecture} の書庫画像デコード",
+                    () => VerifyRealRarSusieIfPngAsync(loader, realRarFixtureDirectory, fixtureName));
+            }
         }
         finally
         {
@@ -4740,6 +4757,36 @@ internal static class Program
             catch (IOException) { }
             catch (UnauthorizedAccessException) { }
         }
+    }
+
+    private static async Task VerifyRealRarSusieIfPngAsync(
+        SusieImageLoaderService loader, string fixtureDirectory, string fixtureName)
+    {
+        string path = Path.Combine(fixtureDirectory, fixtureName);
+        if (!File.Exists(path))
+            throw new FileNotFoundException("CIで取得した実RARテストデータがありません。", path);
+
+        using var collection = ArchiveImageCollection.Open(
+            path,
+            isSupportedImage: entryPath => Path.GetExtension(entryPath)
+                .Equals(".png", StringComparison.OrdinalIgnoreCase));
+        Equal(1, collection.Images.Count);
+
+        ArchiveImageEntry entry = collection.Images[0];
+        using Stream headerStream = collection.OpenImageStream(entry);
+        ImageDimensions? dimensions = ImageHeaderReader.TryReadDimensions(headerStream);
+        Equal(true, dimensions.HasValue);
+
+        using MemoryStream imageStream = await collection.OpenImageAsync(entry);
+        BitmapSource bitmap = await loader.LoadImageAsync(
+            new ReadOnlyMemory<byte>(imageStream.ToArray()),
+            Path.GetExtension(entry.EntryPath),
+            _ => throw new InvalidOperationException("SusieOnlyでは標準デコーダーを呼び出しません。"),
+            SusieLoaderMode.SusieOnly);
+
+        Equal(dimensions!.Value.Width, bitmap.PixelWidth);
+        Equal(dimensions.Value.Height, bitmap.PixelHeight);
+        Equal(true, bitmap.IsFrozen);
     }
 
     private static async Task VerifyRealRarFixtureAsync(string fixtureDirectory, string fixtureName)

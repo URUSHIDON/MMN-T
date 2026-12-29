@@ -506,3 +506,5 @@
 
 
 | F-19 | 実在Susie IFプラグインのx86/x64互換性 | CIでMITライセンスのifpng v2.0.6を固定コミットからビルドし、両bit数のBridge経由でGetPluginInfo / 2引数IsSupported（先頭2KiBヘッダー）/ GetPictureInfo / GetPictureを実行。ファイル入力とメモリ入力をそれぞれSusieDibDecoder・SusieImageLoaderServiceまで通す | x86/x64双方でPNG画像が1x1としてデコードされ、Freeze済みBitmapSourceになる。実在プラグインはCIテスト専用で製品出力へ含まれない | CI run #567: 195成功/0失敗。Windows実機でのユーザー設定フォルダへのプラグイン配置・実際の画像表示は別途確認 |
+
+| F-20 | 実RAR書庫から実在Susie IFへの統合 | CIで実RAR3/RAR5（通常・solid）4種類からPNGエントリを抽出し、ifpng v2.0.6のx86/x64 Bridgeへメモリ入力してデコードする | 4種類すべてで書庫ヘッダー寸法とデコード後BitmapSource寸法が一致し、Freeze済み画像を得る。第三者プラグインはCIテスト専用で製品出力へ含まれない | CI追加予定／Windows実機確認待ち |
