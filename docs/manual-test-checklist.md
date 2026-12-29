@@ -377,7 +377,7 @@
 
 | F-16 | 書庫エントリからSusieメモリ入力までの結合 | ZIP/RAR5内.tstエントリをカスタム拡張子フィルターで列挙し、Bridgeメモリ入力経由で画像をデコード | x86/x64で書庫エントリ→Susie GetPicture(flag=1)→DIB→Freeze済みBitmapSourceまで成功 | CI成功（run 52514352926、191件成功/0件失敗） |
 | F-17 | RAR5書庫の列挙・展開・ヘッダー解析 | CIで生成する最小の非圧縮RAR5書庫を開き、画像/非画像エントリの列挙、画像データの読み出し、非シーク可能ヘッダーストリームの寸法解析を実行 | RAR5ヘッダーとCRCが検証され、画像だけが列挙され、元データと一致する画像バイト列および2x2寸法を取得できる | CI成功（run 52514352926、191件成功/0件失敗） |
-| F-18 | WinRAR実生成RAR3/RAR5・solid書庫の圧縮展開 | CC0テストデータの固定コミットからRAR3/RAR5通常・solid書庫を取得し、画像を列挙。後方エントリを先にOpenImageAsync/OpenImageStreamで読み込む | 各書庫でJPEG/PNGの2画像が列挙され、solidを含め任意順の読み込みでデータ展開と画像ヘッダー寸法解析が成功する | PR #126でCI確認予定 |
+| F-18 | WinRAR実生成RAR3/RAR5・solid書庫の圧縮展開 | CC0テストデータの固定コミットからRAR3/RAR5通常・solid書庫を取得し、画像を列挙。後方エントリを先にOpenImageAsync/OpenImageStreamで読み込む | 各書庫でJPEG/PNGの2画像が列挙され、solidを含め任意順の読み込みでデータ展開と画像ヘッダー寸法解析が成功する | CI成功（run 52517533011、195件成功/0件失敗） |
 
 | F-15 | Susieネイティブメモリ入力 | x86/x64テストIF DLLでGetPictureInfo/GetPictureのflag=1呼び出し、データ長、返却DIBを確認 | 両アーキテクチャでメモリ入力データが正しく渡り、DIBが返る。Releaseビルドと全自動テスト成功 | CI成功（run 51009154124、70件成功/0件失敗） |
 
