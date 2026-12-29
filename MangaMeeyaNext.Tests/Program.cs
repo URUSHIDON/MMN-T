@@ -3054,6 +3054,68 @@ internal static class Program
             }
         });
 
+        await RunAsync("書庫退役完了後に実ファイルを直ちに名前変更・削除できる", async () =>
+        {
+            string path = Path.Combine(Path.GetTempPath(), $"mangameeya-archive-retirement-{Guid.NewGuid():N}.zip");
+            string renamedPath = path + ".retired";
+            ArchiveImageCollection? collection = null;
+            Stream? decodeStream = null;
+            Stream? headerStream = null;
+            var waitStarted = new TaskCompletionSource(
+                TaskCreationOptions.RunContinuationsAsynchronously);
+            var releaseRetirement = new TaskCompletionSource(
+                TaskCreationOptions.RunContinuationsAsynchronously);
+            try
+            {
+                using (var file = new FileStream(path, FileMode.CreateNew, FileAccess.ReadWrite))
+                using (var zip = new System.IO.Compression.ZipArchive(
+                    file, System.IO.Compression.ZipArchiveMode.Create, leaveOpen: false))
+                {
+                    var entry = zip.CreateEntry("image.png");
+                    await using var stream = entry.Open();
+                    await stream.WriteAsync(new byte[] { 1, 2, 3, 4 });
+                }
+
+                collection = ArchiveImageCollection.Open(path);
+                decodeStream = collection.OpenImageDecodeStream(collection.Images[0]);
+                headerStream = collection.OpenImageStream(collection.Images[0]);
+
+                Task retirement = ArchiveDisposalCoordinator.DisposeAfterPendingLoadsAsync(
+                    async () =>
+                    {
+                        waitStarted.TrySetResult();
+                        await releaseRetirement.Task.ConfigureAwait(false);
+                    },
+                    collection.Dispose);
+
+                await waitStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+                Equal(false, retirement.IsCompleted);
+
+                // 実際の書庫ストリームのリースを解放してから退役処理を完了させる。
+                decodeStream.Dispose();
+                decodeStream = null;
+                headerStream.Dispose();
+                headerStream = null;
+                releaseRetirement.SetResult();
+                await retirement.WaitAsync(TimeSpan.FromSeconds(5));
+
+                File.Move(path, renamedPath);
+                Equal(true, File.Exists(renamedPath));
+                File.Delete(renamedPath);
+                Equal(false, File.Exists(renamedPath));
+                Equal(false, File.Exists(path));
+            }
+            finally
+            {
+                releaseRetirement.TrySetResult();
+                decodeStream?.Dispose();
+                headerStream?.Dispose();
+                collection?.Dispose();
+                if (File.Exists(path)) File.Delete(path);
+                if (File.Exists(renamedPath)) File.Delete(renamedPath);
+            }
+        });
+
         Run("対応書庫拡張子を限定", () =>
         {
             Equal(true, ArchiveImageCollection.IsSupportedArchive("book.ZIP"));
