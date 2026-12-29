@@ -77,3 +77,14 @@ Windows標準のファイル選択ダイアログは、アプリと同じプロ�
 - 失敗時はテスト用ZIPを一時フォルダーに残します。必要に応じて `-KeepArtifacts` で成功時も残せます。
 - このスクリプトの成功はCI成功やB-28全項目のWindows実機確認を意味しません。結果は手動テストチェックリストへ別途記録します。
 - UI Automationは対話型デスクトップが必要です。画面ロック、サインアウト、非対話セッションでは動作しません。
+
+
+## 書庫エラー画面の自動テスト（K-08 / K-09）
+
+Windows VMのログイン済み・ロックされていないデスクトップで実行します。
+
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\tools\windows-ui-tests\Invoke-MangaMeeyaNextErrorUiTests.ps1 -AppPath "C:\MMN-Test\MangaMeeyaNext.exe"
+
+- K-08：不正ZIPを生成し、概要・改行・詳細展開・コピーを検証します。
+- K-09：専用ZIPに現在のユーザーの読み取り拒否ACLを設定し、概要のパス秘匿と詳細/コピーの例外情報を検証します。ACLはfinallyで解除します。
+- GitHub Actionsの非対話runnerでは実行せず、Windows VMで自動実行します。VM成功と物理PC実機確認は区別します。

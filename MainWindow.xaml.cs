@@ -584,12 +584,11 @@ namespace MangaMeeyaNext
                 opened = null;
                 if (requestId == _sourceOpenRequestId)
                 {
-                    MessageBox.Show(
-                        this,
-                        $"書庫を読み込めませんでした。\n\n{UserFacingErrorMessage.GetSummary(ex, "書庫の読み込み")}",
-                        "書庫読み込みエラー",
-                        MessageBoxButton.OK,
-                        MessageBoxImage.Warning);
+                    // 書庫を開けない場合も画像読み込みエラーと同じ画面内に概要と詳細を表示する。
+                    ShowFileLoadMessage(
+                        archivePath,
+                        UserFacingErrorMessage.GetSummary(ex, "書庫の読み込み"),
+                        ex.ToString());
                 }
             }
             finally
