@@ -102,7 +102,7 @@
                 <MenuItem Header="マウスジェスチャー設定..."
                           Click="GestureConfigMenuItem_Click"/>
                 <Separator/>
-                <MenuItem Header="先読み・キャッシュ設定..."
+                <MenuItem Header="ページ移動・先読み・キャッシュ設定..."
                           Click="PerformanceSettingsMenuItem_Click"/>
                 <MenuItem Header="画像読み込み設定..."
                           Click="ImageLoadSettingsMenuItem_Click"/>
