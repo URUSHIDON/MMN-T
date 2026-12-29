@@ -41,38 +41,57 @@ function Find-MenuItemByAutomationId {
 
     # MenuItemのControlTypeで先に絞ると、WPF UIAツリーの再構築中に候補が
     # 0件になることがある。AutomationId単独で検索し、取得後に型を検証する。
+    # MenuItemはサブメニューPopupの別HWNDに現れる場合がある。
+    # 各試行でRootElementから同一プロセスのWindowを列挙し直し、
+    # MainMenu配下と各Window配下を検索する。古いAutomationElementは使い回さない。
+    $processId = [int]$script:UiSmokeProcessId
+    if ($processId -le 0) { $processId = $Parent.Current.ProcessId }
+    $menuRootCondition = New-Object System.Windows.Automation.PropertyCondition(
+        [System.Windows.Automation.AutomationElement]::AutomationIdProperty,
+        'MainMenu')
     $idCondition = New-Object System.Windows.Automation.PropertyCondition(
         [System.Windows.Automation.AutomationElement]::AutomationIdProperty,
         $AutomationId)
-    $searchRoot = $Parent
-    try {
-        if ($Parent.Current.ControlType -eq [System.Windows.Automation.ControlType]::Window) {
-            $menuRootCondition = New-Object System.Windows.Automation.PropertyCondition(
-                [System.Windows.Automation.AutomationElement]::AutomationIdProperty,
-                'MainMenu')
-            $menuRoot = $Parent.FindFirst(
-                [System.Windows.Automation.TreeScope]::Descendants,
-                $menuRootCondition)
-            if ($null -ne $menuRoot) { $searchRoot = $menuRoot }
-        }
-    }
-    catch {
-        # 親要素の状態が一時的に変化した場合も、下の再試行で再取得する。
-    }
-
     $timer = [System.Diagnostics.Stopwatch]::StartNew()
     $lastLookupError = $null
+    $lastSearchRoot = $null
+    $lastWindowCount = 0
+
     while ($timer.Elapsed.TotalSeconds -lt $TimeoutSeconds) {
         try {
-            $candidate = $searchRoot.FindFirst(
-                [System.Windows.Automation.TreeScope]::Descendants,
-                $idCondition)
-            if ($null -ne $candidate) {
-                $actualType = $candidate.Current.ControlType
-                if ($actualType -ne [System.Windows.Automation.ControlType]::MenuItem) {
-                    throw "AutomationId '$AutomationId' はMenuItemではありません: $actualType"
+            $freshWindows = (Get-ProcessWindows -ProcessId $processId)
+            $lastWindowCount = $freshWindows.Count
+            foreach ($freshWindow in $freshWindows) {
+                $lastSearchRoot = $freshWindow
+                $freshMenuRoot = $freshWindow.FindFirst(
+                    [System.Windows.Automation.TreeScope]::Descendants,
+                    $menuRootCondition)
+                if ($null -ne $freshMenuRoot) {
+                    $lastSearchRoot = $freshMenuRoot
+                    $candidate = $freshMenuRoot.FindFirst(
+                        [System.Windows.Automation.TreeScope]::Descendants,
+                        $idCondition)
+                    if ($null -ne $candidate) {
+                        if ($candidate.Current.ControlType -ne [System.Windows.Automation.ControlType]::MenuItem) {
+                            throw "AutomationId '$AutomationId' はMenuItemではありません: $($candidate.Current.ControlType)"
+                        }
+                        return $candidate
+                    }
                 }
-                return $candidate
+
+                # Popup等でMainMenu配下に現れない要素も、同一プロセスWindow内で検索する。
+                $candidate = $freshWindow.FindFirst(
+                    [System.Windows.Automation.TreeScope]::Descendants,
+                    $idCondition)
+                if ($null -ne $candidate) {
+                    if ($candidate.Current.ControlType -ne [System.Windows.Automation.ControlType]::MenuItem) {
+                        throw "AutomationId '$AutomationId' はMenuItemではありません: $($candidate.Current.ControlType)"
+                    }
+                    return $candidate
+                }
+            }
+            if ($freshWindows.Count -eq 0) {
+                throw "ProcessId $processId のWindowをUIA RootElementから取得できません。"
             }
         }
         catch {
@@ -81,22 +100,28 @@ function Find-MenuItemByAutomationId {
         Start-Sleep -Milliseconds 100
     }
 
-    # 失敗時だけ広い条件でツリーを採取する。通常検索ではControlType条件を使わない。
+    # 失敗時も最新のRootElementから再取得した各Windowを診断する。
     $diagnostics = @()
     $candidateCount = 0
+    $searchScope = 'ProcessWindows'
     try {
-        $allElements = $searchRoot.FindAll(
-            [System.Windows.Automation.TreeScope]::Descendants,
-            [System.Windows.Automation.Condition]::TrueCondition)
-        $candidateCount = $allElements.Count
-        for ($i = 0; $i -lt $allElements.Count; $i++) {
-            $element = $allElements.Item($i)
-            $actualId = [string]$element.Current.AutomationId
-            $actualType = $element.Current.ControlType
-            if (-not [string]::IsNullOrWhiteSpace($actualId) -or
-                $actualType -eq [System.Windows.Automation.ControlType]::MenuItem) {
-                $diagnostics += ('Type="{0}" Id="{1}" Name="{2}"' -f
-                    $actualType.ProgrammaticName, $actualId, $element.Current.Name)
+        $freshWindows = (Get-ProcessWindows -ProcessId $processId)
+        $lastWindowCount = $freshWindows.Count
+        foreach ($freshWindow in $freshWindows) {
+            $allElements = $freshWindow.FindAll(
+                [System.Windows.Automation.TreeScope]::Descendants,
+                [System.Windows.Automation.Condition]::TrueCondition)
+            $candidateCount += $allElements.Count
+            for ($i = 0; $i -lt $allElements.Count; $i++) {
+                $element = $allElements.Item($i)
+                $actualId = [string]$element.Current.AutomationId
+                $actualType = $element.Current.ControlType
+                if (-not [string]::IsNullOrWhiteSpace($actualId) -or
+                    $actualType -eq [System.Windows.Automation.ControlType]::MenuItem) {
+                    $diagnostics += ('Type="{0}" Id="{1}" Name="{2}"' -f
+                        $actualType.ProgrammaticName, $actualId, $element.Current.Name)
+                }
+                if ($diagnostics.Count -ge 80) { break }
             }
             if ($diagnostics.Count -ge 80) { break }
         }
@@ -107,9 +132,9 @@ function Find-MenuItemByAutomationId {
 
     $lastErrorText = if ($null -eq $lastLookupError) { 'なし' } else { $lastLookupError }
     throw ("AutomationId '{0}' のMenuItemを{1}秒以内に取得できませんでした。" +
-        "検索範囲={2}, UIA要素数={3}, 最終検索エラー={4}, 検出項目: {5}" -f
-        $AutomationId, $TimeoutSeconds, $searchRoot.Current.ControlType.ProgrammaticName,
-        $candidateCount, $lastErrorText, ($diagnostics -join ' | '))
+        "ProcessId={2}, Window数={3}, 検索範囲={4}, UIA要素数={5}, 最終検索エラー={6}, 検出項目: {7}" -f
+        $AutomationId, $TimeoutSeconds, $processId, $lastWindowCount,
+        $searchScope, $candidateCount, $lastErrorText, ($diagnostics -join ' | '))
 }
 
 function Get-ProcessWindows {
@@ -429,6 +454,7 @@ $resolvedAppPath = (Resolve-Path -LiteralPath $AppPath).Path
 $workDirectory = Join-Path $env:TEMP ('MangaMeeyaNext-UiSmoke-' + [guid]::NewGuid().ToString('N'))
 $archivePath = Join-Path $workDirectory 'ui-smoke.zip'
 $process = $null
+$script:UiSmokeProcessId = 0
 $testFailed = $false
 $originalFixedMoveCounts = $null
 $fixedMoveCountsChanged = $false
@@ -486,6 +512,7 @@ try {
     Write-Host '[成功] テスト中のメニューバー表示を保証（終了後に設定ファイルを原状復帰）'
 
     $process = Start-Process -FilePath $resolvedAppPath -WorkingDirectory (Split-Path -Parent $resolvedAppPath) -PassThru
+    $script:UiSmokeProcessId = $process.Id
     $mainWindow = Wait-For -TimeoutSeconds 30 -Description 'アプリのメインウィンドウ' -Condition {
         foreach ($window in (Get-ProcessWindows -ProcessId $process.Id)) {
             if ($window.Current.Name -eq 'MangaMeeya Next') { return $window }
@@ -625,6 +652,7 @@ finally {
     }
 
     if ($settingsSnapshotCaptured) {
+        $settingsRestoreSucceeded = $false
         try {
             if (Test-Path -LiteralPath $settingsDirectory) {
                 Remove-Item -LiteralPath $settingsDirectory -Recurse -Force
@@ -632,17 +660,25 @@ finally {
             if ($settingsDirectoryExisted) {
                 $appDataRoot = Split-Path -Parent $settingsDirectory
                 New-Item -ItemType Directory -Path $appDataRoot -Force | Out-Null
+                if (-not (Test-Path -LiteralPath $settingsBackupDirectory -PathType Container)) {
+                    throw "設定バックアップが見つかりません: $settingsBackupDirectory"
+                }
                 Copy-Item -LiteralPath $settingsBackupDirectory -Destination $appDataRoot -Recurse -Force
             }
+            $settingsRestoreSucceeded = $true
             Write-Host '[復元] MangaMeeyaNextの設定フォルダー全体をテスト開始前の状態へ復元'
         }
         catch {
-            Write-Warning "設定フォルダーを自動復元できませんでした。バックアップを確認してください: $($_.Exception.Message)"
+            $testFailed = $true
+            Write-Warning "設定フォルダーの自動復元に失敗しました。バックアップを削除せず保持します: $settingsBackupDirectory"
+            throw "設定フォルダーの復元に失敗しました。バックアップを手動で確認してください: $settingsBackupDirectory。原因: $($_.Exception.Message)"
         }
         finally {
-            $backupParent = Split-Path -Parent $settingsBackupDirectory
-            if (Test-Path -LiteralPath $backupParent) {
-                Remove-Item -LiteralPath $backupParent -Recurse -Force -ErrorAction SilentlyContinue
+            if ($settingsRestoreSucceeded) {
+                $backupParent = Split-Path -Parent $settingsBackupDirectory
+                if (Test-Path -LiteralPath $backupParent) {
+                    Remove-Item -LiteralPath $backupParent -Recurse -Force -ErrorAction SilentlyContinue
+                }
             }
         }
     }
