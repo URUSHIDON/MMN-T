@@ -742,11 +742,6 @@ finally {
         Write-Host 'テスト用書庫を調査用に残しました。'
     }
 }
-)) {
-            return $name
-        }
-        return $null
-    }
 
     $fixedMoveLevels = @(
         [pscustomobject]@{ Name = "固定移動・小"; ParentId = "FixedMoveSmallMenuItem"; ForwardId = "FixedMoveSmallForwardMenuItem"; BackwardId = "FixedMoveSmallBackwardMenuItem"; Pages = $fixedMoveCounts.Small },
