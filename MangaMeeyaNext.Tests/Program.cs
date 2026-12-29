@@ -3167,7 +3167,7 @@ internal static class Program
 
                 using var collection = ArchiveImageCollection.Open(path);
                 Equal(1, collection.Images.Count);
-                Equal("chapter/page1.png", collection.Images[0].EntryPath);
+                Equal(Path.Combine("chapter", "page1.png"), collection.Images[0].EntryPath);
                 Equal((long)imageBytes.Length, collection.Images[0].UncompressedSize);
 
                 using MemoryStream image = await collection.OpenImageAsync(collection.Images[0]);
