@@ -141,7 +141,6 @@
 - ユーザーがMergeしたら、GitHub上でmerged状態とmerge commitを確認する。
 - MergeとMain Pullは別の操作。Merge確認後、適切なタイミングでPull・ビルドを依頼する。
 - ユーザーのMain Pull・ビルド確認がない限り、Windows実機検証済みとしない。
-- PR #13はユーザーから明示的な指示がない限り、変更・Merge・Closeしない。
 
 ## 8. ユーザーとの進め方
 
