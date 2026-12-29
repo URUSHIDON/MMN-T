@@ -1671,6 +1671,7 @@ RLE/JPEG/PNG等の圧縮DIB、BI_ALPHABITFIELDS、未知のヘッダーや不正
 - 自動テストでは、退役タスク完了直後の追跡集合からの除去、終了時の進行中タスク待機・新規登録停止を検証する。Windows実機ではB-34/B-36/B-37/B-38を2026-12-27に確認済み。B-36では先読み中の書庫A→B→C→フォルダー切替、短時間の連続切替、先読み中の終了後に書庫ファイルを移動・削除できることを確認した。B-37では単ページ・見開きの相互切替、横長画像単独表示と縦長見開きの切替、切替後のページ操作が正常であることを確認した。
 
 - 単ページ表示時は左右ページ用Image.Sourceを、見開き表示時は単ページ用Image.Sourceを明示的にnullへ戻す。非表示コントロールが以前のBitmapSourceを保持し続けないようにし、書庫切替・表示方式切替後の不要な画像参照を解放する。[基盤実装・自動検証済み（PR CI run 51613969538、153件成功・0件失敗）]
+- 実RAR3/RAR5（通常・solid）4種類から抽出したPNGを、実在ifpngのx86/x64 BridgeでSusieデコードし、MainWindowが利用する `ImageCacheService.GetDecodedAsync` 相当の共有キャッシュ経路へ登録する統合テストをCIで実行する。ヘッダー寸法とBitmapSource寸法、Freeze状態、キャッシュ登録、2回目のキャッシュヒット（再デコードなし）を8ケースで検証する。これはArchiveImageCollection・SusieImageLoaderService・ImageCacheServiceのサービス統合検証であり、WPF MainWindowの実操作・画面表示E2Eを保証しない。
 
 
 ## 23.34 書庫メモリ推移の任意診断
