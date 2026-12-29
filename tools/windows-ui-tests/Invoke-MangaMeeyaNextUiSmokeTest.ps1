@@ -39,14 +39,19 @@ function Find-MenuItemByAutomationId {
     $typeCondition = New-Object System.Windows.Automation.PropertyCondition(
         [System.Windows.Automation.AutomationElement]::ControlTypeProperty,
         [System.Windows.Automation.ControlType]::MenuItem)
-    $condition = New-Object System.Windows.Automation.AndCondition($idCondition, $typeCondition)
-    $item = $Parent.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $condition)
-    if ($null -ne $item) { return $item }
+    # UIAプロバイダーによっては AndCondition による複合検索が一致しないことがある。
+    # MenuItemを列挙し、AutomationIdとControlTypeを個別に比較して識別する。
     $items = $Parent.FindAll([System.Windows.Automation.TreeScope]::Descendants, $typeCondition)
     $diagnostics = @()
     for ($i = 0; $i -lt $items.Count; $i++) {
         $candidate = $items.Item($i)
-        $diagnostics += ('Id="{0}" Name="{1}"' -f $candidate.Current.AutomationId, $candidate.Current.Name)
+        $actualId = [string]$candidate.Current.AutomationId
+        $actualType = $candidate.Current.ControlType
+        $diagnostics += ('Id="{0}" Name="{1}"' -f $actualId, $candidate.Current.Name)
+        if ($actualType -eq [System.Windows.Automation.ControlType]::MenuItem -and
+            [string]::Equals($actualId, $AutomationId, [System.StringComparison]::Ordinal)) {
+            return $candidate
+        }
     }
     throw "AutomationId '$AutomationId' のメニュー項目が見つかりません。検出項目: $($diagnostics -join ' | ')"
 }
