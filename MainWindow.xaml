@@ -22,7 +22,7 @@
         </Grid.RowDefinitions>
 
         <!-- メニューバー -->
-        <Menu x:Name="MainMenu" Grid.Row="0">
+        <Menu x:Name="MainMenu" Grid.Row="0" AutomationProperties.AutomationId="MainMenu">
             <MenuItem Header="_ファイル" AutomationProperties.AutomationId="FileMenuItem">
                 <MenuItem Header="ファイルを開く..." AutomationProperties.AutomationId="OpenFileMenuItem" Click="OpenFileMenuItem_Click"/>
                 <MenuItem Header="フォルダを開く..." Click="OpenFolderMenuItem_Click" AutomationProperties.AutomationId="OpenFolderMenuItem"/>
