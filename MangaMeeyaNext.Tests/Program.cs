@@ -81,6 +81,84 @@ internal static class Program
             Equal(expected, ImageLoadErrorMessage.GetSummary(new InvalidDataException(expected)));
         });
 
+        Run("書庫デコード一時保存先の空欄はOS既定を維持する", () =>
+        {
+            Equal(string.Empty, DecodeTemporaryDirectoryValidator.NormalizeAndValidate(null));
+            Equal(string.Empty, DecodeTemporaryDirectoryValidator.NormalizeAndValidate("  "));
+        });
+
+        Run("書庫デコード一時保存先は環境変数を展開し作成後に書込テストファイルを残さない", () =>
+        {
+            const string variableName = "MMN_TEST_DECODE_TEMP_ROOT";
+            string? previousValue = Environment.GetEnvironmentVariable(variableName);
+            string root = Path.Combine(Path.GetTempPath(), $"MangaMeeyaNext.DecodeTempValidation.{Guid.NewGuid():N}");
+            try
+            {
+                Environment.SetEnvironmentVariable(variableName, root);
+                string configured = $"%{variableName}%{Path.DirectorySeparatorChar}nested{Path.DirectorySeparatorChar}decode";
+                string actual = DecodeTemporaryDirectoryValidator.NormalizeAndValidate(configured);
+                string expected = Path.GetFullPath(Path.Combine(root, "nested", "decode"));
+                Equal(expected, actual);
+                Equal(true, Directory.Exists(expected));
+                Equal(0, Directory.GetFiles(expected, "*", SearchOption.TopDirectoryOnly).Length);
+            }
+            finally
+            {
+                Environment.SetEnvironmentVariable(variableName, previousValue);
+                if (Directory.Exists(root))
+                    Directory.Delete(root, recursive: true);
+            }
+        });
+
+        Run("書庫デコード一時保存先が既存ファイルと競合する場合は拒否し元ファイルを保持する", () =>
+        {
+            string blocker = Path.Combine(Path.GetTempPath(), $"MangaMeeyaNext.DecodeTempFile.{Guid.NewGuid():N}");
+            const string original = "keep-existing-file";
+            File.WriteAllText(blocker, original);
+            try
+            {
+                bool failed = false;
+                try
+                {
+                    _ = DecodeTemporaryDirectoryValidator.NormalizeAndValidate(blocker);
+                }
+                catch (IOException)
+                {
+                    failed = true;
+                }
+
+                Equal(true, failed);
+                Equal(original, File.ReadAllText(blocker));
+            }
+            finally
+            {
+                File.Delete(blocker);
+            }
+        });
+
+        Run("書庫デコード一時保存先はsettings.jsonへ保存・復元される", () =>
+        {
+            string directory = Path.Combine(Path.GetTempPath(), $"MangaMeeyaNext.DecodeTempSettings.{Guid.NewGuid():N}");
+            string configured = Path.Combine(directory, ".", "decode");
+            try
+            {
+                var settings = new AppSettings { DecodeTemporaryDirectory = configured };
+                settings.Normalize();
+                string expected = Path.GetFullPath(configured);
+                Equal(expected, settings.DecodeTemporaryDirectory);
+
+                string json = System.Text.Json.JsonSerializer.Serialize(settings);
+                AppSettings restored = System.Text.Json.JsonSerializer.Deserialize<AppSettings>(json)!;
+                restored.Normalize();
+                Equal(expected, restored.DecodeTemporaryDirectory);
+            }
+            finally
+            {
+                if (Directory.Exists(directory))
+                    Directory.Delete(directory, recursive: true);
+            }
+        });
+
         Run("ファイルアクセス例外はパスを表示せず確認事項を案内する", () =>
         {
             var error = new UnauthorizedAccessException("アクセス拒否: 'C:\\private\\secret\\folder'");
