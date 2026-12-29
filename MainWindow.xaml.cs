@@ -268,7 +268,10 @@ namespace MangaMeeyaNext
                 _settings.PrefetchForwardPages,
                 _settings.PrefetchBackwardPages,
                 _settings.DoublePrefetchInSpreadMode,
-                _settings.DecodeTemporaryDirectory);
+                _settings.DecodeTemporaryDirectory,
+                _settings.FixedMoveSmallPages,
+                _settings.FixedMoveMediumPages,
+                _settings.FixedMoveLargePages);
 
             _settings.UseFixedCacheLimit = result.UseFixedCacheLimit;
             _settings.CacheMemoryPercent = result.CacheMemoryPercent;
@@ -277,6 +280,9 @@ namespace MangaMeeyaNext
             _settings.PrefetchBackwardPages = result.PrefetchBackwardPages;
             _settings.DoublePrefetchInSpreadMode = result.DoublePrefetchInSpreadMode;
             _settings.DecodeTemporaryDirectory = result.DecodeTemporaryDirectory;
+            _settings.FixedMoveSmallPages = result.FixedMoveSmallPages;
+            _settings.FixedMoveMediumPages = result.FixedMoveMediumPages;
+            _settings.FixedMoveLargePages = result.FixedMoveLargePages;
             _settings.Normalize();
 
             try
@@ -295,6 +301,9 @@ namespace MangaMeeyaNext
                 _settings.PrefetchBackwardPages = previous.PrefetchBackwardPages;
                 _settings.DoublePrefetchInSpreadMode = previous.DoublePrefetchInSpreadMode;
                 _settings.DecodeTemporaryDirectory = previous.DecodeTemporaryDirectory;
+                _settings.FixedMoveSmallPages = previous.FixedMoveSmallPages;
+                _settings.FixedMoveMediumPages = previous.FixedMoveMediumPages;
+                _settings.FixedMoveLargePages = previous.FixedMoveLargePages;
                 MessageBox.Show(
                     this,
                     $"先読み・キャッシュ設定を保存できませんでした。\n\n{UserFacingErrorMessage.GetSummary(ex, "先読み・キャッシュ設定の保存")}",
@@ -1465,7 +1474,7 @@ namespace MangaMeeyaNext
                 _pendingPageDelta != 0 &&
                 Math.Sign(_pendingPageDelta) == Math.Sign(offset);
             CancelPendingPageSeek(cancelPageNavigation: !continuesSameDirection);
-            _pendingPageDelta = Math.Clamp(_pendingPageDelta + Math.Sign(offset), -1000, 1000);
+            _pendingPageDelta = Math.Clamp(_pendingPageDelta + offset, -1000, 1000);
             if (_isProcessingNavigation) return;
 
             _isProcessingNavigation = true;
@@ -1578,6 +1587,12 @@ namespace MangaMeeyaNext
             }
         }
 
+        private void FixedMoveSmallBackwardMenuItem_Click(object sender, RoutedEventArgs e) => ExecuteCommand("FixedMoveSmallBackward");
+        private void FixedMoveSmallForwardMenuItem_Click(object sender, RoutedEventArgs e) => ExecuteCommand("FixedMoveSmallForward");
+        private void FixedMoveMediumBackwardMenuItem_Click(object sender, RoutedEventArgs e) => ExecuteCommand("FixedMoveMediumBackward");
+        private void FixedMoveMediumForwardMenuItem_Click(object sender, RoutedEventArgs e) => ExecuteCommand("FixedMoveMediumForward");
+        private void FixedMoveLargeBackwardMenuItem_Click(object sender, RoutedEventArgs e) => ExecuteCommand("FixedMoveLargeBackward");
+        private void FixedMoveLargeForwardMenuItem_Click(object sender, RoutedEventArgs e) => ExecuteCommand("FixedMoveLargeForward");
         private void PreviousPageMenuItem_Click(object sender, RoutedEventArgs e) =>
             MovePage(-1);
 
@@ -1999,6 +2014,12 @@ namespace MangaMeeyaNext
                 case "NextPage": MovePage(1); break;
                 case "FirstPage": FirstPageMenuItem_Click(this, new RoutedEventArgs()); break;
                 case "LastPage": LastPageMenuItem_Click(this, new RoutedEventArgs()); break;
+                case "FixedMoveSmallBackward": MovePage(-_settings.FixedMoveSmallPages); break;
+                case "FixedMoveSmallForward": MovePage(_settings.FixedMoveSmallPages); break;
+                case "FixedMoveMediumBackward": MovePage(-_settings.FixedMoveMediumPages); break;
+                case "FixedMoveMediumForward": MovePage(_settings.FixedMoveMediumPages); break;
+                case "FixedMoveLargeBackward": MovePage(-_settings.FixedMoveLargePages); break;
+                case "FixedMoveLargeForward": MovePage(_settings.FixedMoveLargePages); break;
                 case "GoToPage": GoToPage(); break;
                 case "ShowThumbnails": ThumbnailMenuItem_Click(this, new RoutedEventArgs()); break;
                 case "ZoomIn": ZoomBy(1.1); break;
