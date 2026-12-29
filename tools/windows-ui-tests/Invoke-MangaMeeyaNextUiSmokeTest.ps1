@@ -597,10 +597,149 @@ try {
     }
 
     $finalStatus = Wait-For -TimeoutSeconds 30 -Description '連続シーク後のページ位置更新' -Condition {
-        $name = $pageStatus.Current.Name
+        $name = Get-CurrentPageStatusText -ProcessId $process.Id
         if ($name -match '^ページ:\s*(\d+)' -and
             [int]$matches[1] -gt [int]($PageCount * 0.5) -and
-            $name -match ('/ ' + $PageCount + '$')) {
+            $name -match ('/ ' + $PageCount + '
+
+    $fixedMoveLevels = @(
+        [pscustomobject]@{ Name = "固定移動・小"; ParentId = "FixedMoveSmallMenuItem"; ForwardId = "FixedMoveSmallForwardMenuItem"; BackwardId = "FixedMoveSmallBackwardMenuItem"; Pages = $fixedMoveCounts.Small },
+        [pscustomobject]@{ Name = "固定移動・中"; ParentId = "FixedMoveMediumMenuItem"; ForwardId = "FixedMoveMediumForwardMenuItem"; BackwardId = "FixedMoveMediumBackwardMenuItem"; Pages = $fixedMoveCounts.Medium },
+        [pscustomobject]@{ Name = "固定移動・大"; ParentId = "FixedMoveLargeMenuItem"; ForwardId = "FixedMoveLargeForwardMenuItem"; BackwardId = "FixedMoveLargeBackwardMenuItem"; Pages = $fixedMoveCounts.Large }
+    )
+    foreach ($level in $fixedMoveLevels) {
+        $beforeStatus = Wait-For -TimeoutSeconds 8 -Description "$($level.Name) 実行前のページ状態" -Condition {
+            $currentStatus = Get-CurrentPageStatusText -ProcessId $process.Id
+            if (-not [string]::IsNullOrWhiteSpace($currentStatus)) { return $currentStatus }
+            return $null
+        }
+        $beforePage = Get-PageStartNumber -StatusText $beforeStatus
+        $pageDelta = [int]$level.Pages * 2
+        if ($beforePage + $pageDelta -gt $PageCount) {
+            Write-Warning "$($level.Name) は設定枚数が大きく、テスト書庫の末尾を越えるため移動確認をスキップ"
+            continue
+        }
+
+        Invoke-NestedMenuItem -MainWindow $mainWindow -TopLevelAutomationId 'NavigationMenuItem' -ParentAutomationId $level.ParentId -ChildAutomationId $level.ForwardId
+        $expectedForwardPage = $beforePage + $pageDelta
+        $script:UiSmokeLastObservedStatus = '(未取得)'
+        try {
+            $forwardStatus = Wait-For -TimeoutSeconds 30 -Description "$($level.Name) の進む動作" -Condition {
+                $name = Get-CurrentPageStatusText -ProcessId $process.Id
+                if (-not [string]::IsNullOrWhiteSpace($name)) { $script:UiSmokeLastObservedStatus = $name }
+                $match = [regex]::Match([string]$name, "^ページ:\s*(\d+)")
+                if ($match.Success -and [int]$match.Groups[1].Value -eq $expectedForwardPage) { return $name }
+                return $null
+            }
+        }
+        catch {
+            throw "$($level.Name) の進む動作を確認できませんでした。開始=$beforeStatus / 期待ページ=$expectedForwardPage / 最終観測=$script:UiSmokeLastObservedStatus。UIA操作またはページ移動処理を確認してください。原因: $($_.Exception.Message)"
+        }
+
+        Invoke-NestedMenuItem -MainWindow $mainWindow -TopLevelAutomationId 'NavigationMenuItem' -ParentAutomationId $level.ParentId -ChildAutomationId $level.BackwardId
+        $script:UiSmokeLastObservedStatus = '(未取得)'
+        try {
+            $returnedStatus = Wait-For -TimeoutSeconds 30 -Description "$($level.Name) の戻る動作" -Condition {
+                $name = Get-CurrentPageStatusText -ProcessId $process.Id
+                if (-not [string]::IsNullOrWhiteSpace($name)) { $script:UiSmokeLastObservedStatus = $name }
+                $match = [regex]::Match([string]$name, "^ページ:\s*(\d+)")
+                if ($match.Success -and [int]$match.Groups[1].Value -eq $beforePage) { return $name }
+                return $null
+            }
+        }
+        catch {
+            throw "$($level.Name) の戻る動作を確認できませんでした。開始=$beforeStatus / 期待ページ=$beforePage / 最終観測=$script:UiSmokeLastObservedStatus。UIA操作またはページ移動処理を確認してください。原因: $($_.Exception.Message)"
+        }
+        Write-Host "[成功] $($level.Name) の進む／戻る（$($level.Pages)表示単位）: $forwardStatus → $returnedStatus"
+    }
+
+    Set-FixedMoveCounts -MainWindow $mainWindow -ProcessId $process.Id -Small $originalFixedMoveCounts.Small -Medium $originalFixedMoveCounts.Medium -Large $originalFixedMoveCounts.Large
+    $fixedMoveCountsChanged = $false
+    $restoredFixedMoveCounts = Read-FixedMoveCounts -MainWindow $mainWindow -ProcessId $process.Id
+    if ($restoredFixedMoveCounts.Small -ne $originalFixedMoveCounts.Small -or
+        $restoredFixedMoveCounts.Medium -ne $originalFixedMoveCounts.Medium -or
+        $restoredFixedMoveCounts.Large -ne $originalFixedMoveCounts.Large) {
+        throw "元の固定移動設定を復元できませんでした。"
+    }
+    Write-Host "[成功] 元の固定移動設定を復元"
+
+    Assert-NoErrorDialog -ProcessId $process.Id -Stage "固定移動"
+    Write-Host "[成功] 固定移動・小中大の進む／戻る"
+
+    Assert-NoErrorDialog -ProcessId $process.Id -Stage '連続シーク'
+    Write-Host "[成功] 見開き表示と高速連続シーク: $finalStatus"
+    Write-Host '[成功] ページ移動エラーダイアログなし'
+
+    if (-not $process.CloseMainWindow()) { throw 'メインウィンドウへ終了要求を送信できませんでした。' }
+    if (-not $process.WaitForExit(20000)) { throw 'アプリが20秒以内に終了しませんでした。' }
+    Write-Host '[成功] アプリ正常終了'
+}
+catch {
+    $testFailed = $true
+    throw
+}
+finally {
+    if ($fixedMoveCountsChanged -and $null -ne $originalFixedMoveCounts -and $null -ne $process) {
+        try {
+            if (-not $process.HasExited) {
+                Set-FixedMoveCounts -MainWindow $mainWindow -ProcessId $process.Id -Small $originalFixedMoveCounts.Small -Medium $originalFixedMoveCounts.Medium -Large $originalFixedMoveCounts.Large
+                $fixedMoveCountsChanged = $false
+                Write-Host "[復元] 元の固定移動設定へ戻しました"
+            }
+        }
+        catch { Write-Warning "元の固定移動設定を自動復元できませんでした。設定画面から元の値へ戻してください: $($_.Exception.Message)" }
+    }
+    if ($null -ne $process) {
+        try {
+            if (-not $process.HasExited) {
+                $process.Kill()
+                $process.WaitForExit(5000) | Out-Null
+            }
+        }
+        catch { }
+        $process.Dispose()
+    }
+
+    if ($settingsSnapshotCaptured) {
+        $settingsRestoreSucceeded = $false
+        try {
+            if (Test-Path -LiteralPath $settingsDirectory) {
+                Remove-Item -LiteralPath $settingsDirectory -Recurse -Force
+            }
+            if ($settingsDirectoryExisted) {
+                $appDataRoot = Split-Path -Parent $settingsDirectory
+                New-Item -ItemType Directory -Path $appDataRoot -Force | Out-Null
+                if (-not (Test-Path -LiteralPath $settingsBackupDirectory -PathType Container)) {
+                    throw "設定バックアップが見つかりません: $settingsBackupDirectory"
+                }
+                Copy-Item -LiteralPath $settingsBackupDirectory -Destination $appDataRoot -Recurse -Force
+            }
+            $settingsRestoreSucceeded = $true
+            Write-Host '[復元] MangaMeeyaNextの設定フォルダー全体をテスト開始前の状態へ復元'
+        }
+        catch {
+            $testFailed = $true
+            Write-Warning "設定フォルダーの自動復元に失敗しました。バックアップを削除せず保持します: $settingsBackupDirectory"
+            throw "設定フォルダーの復元に失敗しました。バックアップを手動で確認してください: $settingsBackupDirectory。原因: $($_.Exception.Message)"
+        }
+        finally {
+            if ($settingsRestoreSucceeded) {
+                $backupParent = Split-Path -Parent $settingsBackupDirectory
+                if (Test-Path -LiteralPath $backupParent) {
+                    Remove-Item -LiteralPath $backupParent -Recurse -Force -ErrorAction SilentlyContinue
+                }
+            }
+        }
+    }
+
+    if (-not $KeepArtifacts -and -not $testFailed -and (Test-Path -LiteralPath $workDirectory)) {
+        Remove-Item -LiteralPath $workDirectory -Recurse -Force
+    }
+    elseif (Test-Path -LiteralPath $workDirectory) {
+        Write-Host 'テスト用書庫を調査用に残しました。'
+    }
+}
+)) {
             return $name
         }
         return $null
@@ -641,18 +780,18 @@ try {
         }
 
         Invoke-NestedMenuItem -MainWindow $mainWindow -TopLevelAutomationId 'NavigationMenuItem' -ParentAutomationId $level.ParentId -ChildAutomationId $level.BackwardId
-        $lastObservedStatus = '(未取得)'
+        $script:UiSmokeLastObservedStatus = '(未取得)'
         try {
             $returnedStatus = Wait-For -TimeoutSeconds 30 -Description "$($level.Name) の戻る動作" -Condition {
                 $name = Get-CurrentPageStatusText -ProcessId $process.Id
-                if (-not [string]::IsNullOrWhiteSpace($name)) { $lastObservedStatus = $name }
+                if (-not [string]::IsNullOrWhiteSpace($name)) { $script:UiSmokeLastObservedStatus = $name }
                 $match = [regex]::Match([string]$name, "^ページ:\s*(\d+)")
                 if ($match.Success -and [int]$match.Groups[1].Value -eq $beforePage) { return $name }
                 return $null
             }
         }
         catch {
-            throw "$($level.Name) の戻る動作を確認できませんでした。開始=$beforeStatus / 期待ページ=$beforePage / 最終観測=$lastObservedStatus。UIA操作またはページ移動処理を確認してください。原因: $($_.Exception.Message)"
+            throw "$($level.Name) の戻る動作を確認できませんでした。開始=$beforeStatus / 期待ページ=$beforePage / 最終観測=$script:UiSmokeLastObservedStatus。UIA操作またはページ移動処理を確認してください。原因: $($_.Exception.Message)"
         }
         Write-Host "[成功] $($level.Name) の進む／戻る（$($level.Pages)表示単位）: $forwardStatus → $returnedStatus"
     }
