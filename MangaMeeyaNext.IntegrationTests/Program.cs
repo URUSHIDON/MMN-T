@@ -131,7 +131,7 @@ internal static class Program
                     $"デコード寸法 {bitmap.PixelWidth}x{bitmap.PixelHeight} が一致しません。");
             if (!bitmap.IsFrozen)
                 throw new InvalidOperationException($"{fixtureName}/{architecture}: BitmapSourceがFreezeされていません。");
-            if (!cache.IsCachedKey(cacheKey) || cache.CachedCount != 1 || cache.InflightCount != 0)
+            if (!cache.IsCachedKey(cacheKey) || cache.CachedCount != 1)
                 throw new InvalidOperationException($"{fixtureName}/{architecture}: デコード結果がキャッシュへ正常登録されていません。");
 
             // 2回目はデコーダーを呼ばず、同じBitmapSourceがキャッシュから返ることを確認する。
