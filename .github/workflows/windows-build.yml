@@ -20,7 +20,7 @@ jobs:
       windows: ${{ steps.detect.outputs.windows }}
     steps:
       - name: ソースを取得
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
 
@@ -97,7 +97,7 @@ jobs:
     timeout-minutes: 15
     steps:
       - name: ソースを取得
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: PowerShell構文・UI Automationメニュー契約テスト
         shell: pwsh
@@ -117,7 +117,7 @@ jobs:
           & "tools/windows-ui-tests/Test-UiAutomationContract.ps1"
 
       - name: .NET SDKをセットアップ
-        uses: actions/setup-dotnet@v6
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6
         with:
           dotnet-version: 10.0.x
 
