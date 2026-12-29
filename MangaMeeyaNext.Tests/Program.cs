@@ -3155,6 +3155,34 @@ internal static class Program
             }
         });
 
+        await RunAsync("RAR5書庫から画像エントリを列挙・展開しヘッダー寸法を取得", async () =>
+        {
+            byte[] imageBytes = CreateTinyPngBytes();
+            string path = Path.Combine(Path.GetTempPath(), $"mangameeya-rar5-{Guid.NewGuid():N}.rar");
+            try
+            {
+                await File.WriteAllBytesAsync(path, RarTestArchiveBuilder.Create(
+                    ("chapter/page1.png", imageBytes),
+                    ("notes.txt", new byte[] { 1, 2, 3 })));
+
+                using var collection = ArchiveImageCollection.Open(path);
+                Equal(1, collection.Images.Count);
+                Equal(Path.Combine("chapter", "page1.png"), collection.Images[0].EntryPath);
+                Equal((long)imageBytes.Length, collection.Images[0].UncompressedSize);
+
+                using MemoryStream image = await collection.OpenImageAsync(collection.Images[0]);
+                Equal(true, image.ToArray().SequenceEqual(imageBytes));
+
+                using Stream headerStream = collection.OpenImageStream(collection.Images[0]);
+                Equal(false, headerStream.CanSeek);
+                Equal(new ImageDimensions(2, 2), ImageHeaderReader.TryReadDimensions(headerStream));
+            }
+            finally
+            {
+                if (File.Exists(path)) File.Delete(path);
+            }
+        });
+
         await RunAsync("ZIP書庫の画像エントリを安全に読み出す", async () =>
         {
             string path = Path.Combine(Path.GetTempPath(), $"mangameeya-archive-read-{Guid.NewGuid():N}.zip");
@@ -4309,6 +4337,34 @@ internal static class Program
             finally
             {
                 if (File.Exists(memoryArchivePath)) File.Delete(memoryArchivePath);
+            }
+
+            // RAR5エントリの生データも、ZIPと同じSusieメモリ入力経路へ接続する。
+            string rarMemoryArchivePath = Path.Combine(tempDirectory, "susie-memory-input.rar");
+            try
+            {
+                await File.WriteAllBytesAsync(
+                    rarMemoryArchivePath,
+                    RarTestArchiveBuilder.Create(("chapter/page.tst", memoryInput)));
+
+                using var collection = ArchiveImageCollection.Open(
+                    rarMemoryArchivePath,
+                    isSupportedImage: entryPath => Path.GetExtension(entryPath)
+                        .Equals(".tst", StringComparison.OrdinalIgnoreCase));
+                Equal(1, collection.Images.Count);
+                using MemoryStream archiveImageStream = await collection.OpenImageAsync(collection.Images[0]);
+                BitmapSource archiveSusieImage = await loader.LoadImageAsync(
+                    new ReadOnlyMemory<byte>(archiveImageStream.ToArray()),
+                    Path.GetExtension(collection.Images[0].EntryPath),
+                    _ => throw new InvalidOperationException("SusieOnlyでは標準デコーダーを呼び出しません。"),
+                    SusieLoaderMode.SusieOnly);
+                Equal(2, archiveSusieImage.PixelWidth);
+                Equal(2, archiveSusieImage.PixelHeight);
+                Equal(true, archiveSusieImage.IsFrozen);
+            }
+            finally
+            {
+                if (File.Exists(rarMemoryArchivePath)) File.Delete(rarMemoryArchivePath);
             }
 
             BitmapSource fallbackImage = await loader.LoadImageAsync(
