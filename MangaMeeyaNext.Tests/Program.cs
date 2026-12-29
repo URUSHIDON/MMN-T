@@ -4911,9 +4911,11 @@ internal static class Program
         public string Value { get; set; } = "";
     }
 
-    private static void Equal<T>(T expected, T actual)
+    private static void Equal<T>(
+        T expected, T actual,
+        [System.Runtime.CompilerServices.CallerLineNumber] int callerLine = 0)
     {
         if (!EqualityComparer<T>.Default.Equals(expected, actual))
-            throw new InvalidOperationException($"期待値={expected} / 実際={actual}");
+            throw new InvalidOperationException($"期待値={expected} / 実際={actual} (Program.cs:{callerLine})");
     }
 }

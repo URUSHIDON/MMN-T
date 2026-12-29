@@ -430,7 +430,7 @@ internal sealed class SusiePluginSession : IDisposable
         try
         {
             Marshal.Copy(header, 0, nativeHeader, headerLength);
-            if (TryGetExport("IsSupportedW", 12, out IntPtr unicodeAddress))
+            if (TryGetExport("IsSupportedW", 8, out IntPtr unicodeAddress))
             {
                 IntPtr nativePath = Marshal.StringToHGlobalUni(fullPath);
                 try
@@ -441,7 +441,7 @@ internal sealed class SusiePluginSession : IDisposable
                 finally { Marshal.FreeHGlobal(nativePath); }
             }
 
-            if (TryGetExport("IsSupported", 12, out IntPtr ansiAddress))
+            if (TryGetExport("IsSupported", 8, out IntPtr ansiAddress))
             {
                 IntPtr nativePath = Marshal.StringToHGlobalAnsi(fullPath);
                 try
