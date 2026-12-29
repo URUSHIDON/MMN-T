@@ -54,6 +54,18 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\tools\windows-ui-tests
 
 フォルダー構成を維持するか、実行時に `-AppPath` でVM内のEXEの場所を指定してください。VMにVisual Studioや.NET SDKをインストールする必要はありません。
 
+## UI Automationのメニュー項目
+
+WPFのメニュー項目は、`AutomationProperties.AutomationId` をXAMLに指定していてもWindows PowerShell 5.1のUI Automationツリー上でAutomationIdが空になる場合があります。このスクリプトではメニュー項目を `ControlType.MenuItem` と表示名の組み合わせで取得します。メニューを展開してから子項目を検索するため、表示名はアプリの日本語UIに合わせています。
+
+スクリプトはWindows PowerShell 5.1で日本語を正しく解析できるよう、UTF-8 BOM付きで保存してください。GitHubからファイルを直接取得した場合は、BOMなしUTF-8をANSIとして誤読する環境があるため、次の方法で保存し直せます。
+
+```powershell
+$path = ".\\tools\\windows-ui-tests\\Invoke-MangaMeeyaNextUiSmokeTest.ps1"
+$content = Get-Content -LiteralPath $path -Raw -Encoding UTF8
+Set-Content -LiteralPath $path -Value $content -Encoding UTF8
+```
+
 ## 判定と制約
 
 - `[成功]` がすべて表示され、プロセスが正常終了すればスモークテスト成功です。
