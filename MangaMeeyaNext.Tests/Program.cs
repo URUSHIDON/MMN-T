@@ -4044,6 +4044,121 @@ internal static class Program
             SusiePluginArchitecture.X64,
             Environment.GetEnvironmentVariable("MMN_SUSIE_BRIDGE_X64"),
             Environment.GetEnvironmentVariable("MMN_SUSIE_TEST_PLUGIN_X64"));
+
+        await RunRealIfPngIntegrationAsync(
+            SusiePluginArchitecture.X86,
+            Environment.GetEnvironmentVariable("MMN_SUSIE_BRIDGE_X86"),
+            Environment.GetEnvironmentVariable("MMN_SUSIE_REAL_IFPNG_X86"));
+        await RunRealIfPngIntegrationAsync(
+            SusiePluginArchitecture.X64,
+            Environment.GetEnvironmentVariable("MMN_SUSIE_BRIDGE_X64"),
+            Environment.GetEnvironmentVariable("MMN_SUSIE_REAL_IFPNG_X64"));
+    }
+
+    private static async Task RunRealIfPngIntegrationAsync(
+        SusiePluginArchitecture architecture, string? bridgePath, string? pluginPath)
+    {
+        if (string.IsNullOrWhiteSpace(bridgePath) || string.IsNullOrWhiteSpace(pluginPath) ||
+            !File.Exists(bridgePath) || !File.Exists(pluginPath))
+            throw new FileNotFoundException($"{architecture}実在ifpng結合テストのBridgeまたはプラグインがありません。");
+
+        string tempDirectory = Path.Combine(
+            Path.GetTempPath(), "MangaMeeyaNext.RealIfPng." + architecture + "." + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(tempDirectory);
+        string pngPath = Path.Combine(tempDirectory, "real-plugin.png");
+        byte[] pngBytes = Convert.FromBase64String(
+            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==");
+        await File.WriteAllBytesAsync(pngPath, pngBytes);
+
+        var plugin = new SusiePluginEntry
+        {
+            Path = pluginPath,
+            Architecture = architecture,
+            IsEnabled = true,
+            IsPresent = true
+        };
+
+        try
+        {
+            await using (var manager = new SusieBridgeProcessManager(
+                _ => bridgePath,
+                startupTimeout: TimeSpan.FromSeconds(15),
+                requestTimeout: TimeSpan.FromSeconds(15)))
+            {
+                await manager.StartPluginAsync(plugin);
+
+                SusieBridgeResponse supported = await manager.SendAsync(
+                    plugin, SusieBridgeOperations.IsSupported, pngPath);
+                Equal(true, supported.Success);
+                Equal(true, supported.FileSupported);
+
+                SusieBridgeResponse fileInfo = await manager.SendAsync(
+                    plugin, SusieBridgeOperations.GetPictureInfo, pngPath);
+                Equal(true, fileInfo.Success);
+                Equal<int?>(1, fileInfo.PictureWidth);
+                Equal<int?>(1, fileInfo.PictureHeight);
+
+                SusiePicturePayload filePayload = await manager.GetPicturePayloadAsync(plugin, pngPath);
+                BitmapSource fileBitmap = SusieDibDecoder.Decode(filePayload);
+                Equal(1, fileBitmap.PixelWidth);
+                Equal(1, fileBitmap.PixelHeight);
+                Equal(true, fileBitmap.IsFrozen);
+
+                SusieBridgeResponse memoryInfo = await manager.SendAsync(
+                    plugin, SusieBridgeOperations.GetPictureInfo,
+                    memoryInput: new ReadOnlyMemory<byte>(pngBytes));
+                Equal(true, memoryInfo.Success);
+                Equal<int?>(1, memoryInfo.PictureWidth);
+                Equal<int?>(1, memoryInfo.PictureHeight);
+
+                SusiePicturePayload memoryPayload = await manager.GetPicturePayloadAsync(
+                    plugin, new ReadOnlyMemory<byte>(pngBytes));
+                BitmapSource memoryBitmap = SusieDibDecoder.Decode(memoryPayload);
+                Equal(1, memoryBitmap.PixelWidth);
+                Equal(1, memoryBitmap.PixelHeight);
+                Equal(true, memoryBitmap.IsFrozen);
+            }
+
+            // サービス経由でも実在プラグインを利用し、ファイル入力と書庫相当のメモリ入力を確認する。
+            await using var loader = new SusieImageLoaderService(
+                _ => bridgePath,
+                new[]
+                {
+                    new SusiePluginEntry
+                    {
+                        Path = pluginPath,
+                        Architecture = architecture,
+                        IsEnabled = true,
+                        IsPresent = true
+                    }
+                },
+                startupTimeout: TimeSpan.FromSeconds(15),
+                requestTimeout: TimeSpan.FromSeconds(15));
+            await loader.InitializeAsync();
+
+            BitmapSource serviceFileBitmap = await loader.LoadImageAsync(
+                pngPath,
+                _ => throw new InvalidOperationException("SusieOnlyでは標準デコーダーを呼び出しません。"),
+                SusieLoaderMode.SusieOnly);
+            Equal(1, serviceFileBitmap.PixelWidth);
+            Equal(1, serviceFileBitmap.PixelHeight);
+            Equal(true, serviceFileBitmap.IsFrozen);
+
+            BitmapSource serviceMemoryBitmap = await loader.LoadImageAsync(
+                new ReadOnlyMemory<byte>(pngBytes),
+                ".png",
+                _ => throw new InvalidOperationException("SusieOnlyでは標準デコーダーを呼び出しません。"),
+                SusieLoaderMode.SusieOnly);
+            Equal(1, serviceMemoryBitmap.PixelWidth);
+            Equal(1, serviceMemoryBitmap.PixelHeight);
+            Equal(true, serviceMemoryBitmap.IsFrozen);
+        }
+        finally
+        {
+            try { Directory.Delete(tempDirectory, recursive: true); }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+        }
     }
 
     private static async Task RunSusieProcessManagerArchitectureAsync(

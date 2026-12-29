@@ -21,9 +21,10 @@ extern "C" __declspec(dllexport) int __stdcall GetPluginInfo(
 }
 
 extern "C" __declspec(dllexport) int __stdcall IsSupported(
-    HWND, const char* fileName, void*)
+    const char* fileName, const void* header)
 {
-    if (fileName == nullptr)
+    if (fileName == nullptr || header == nullptr ||
+        memcmp(header, "test", 4) != 0)
         return 0;
     const char* extension = strrchr(fileName, '.');
     return extension != nullptr && _stricmp(extension, ".tst") == 0 ? 1 : 0;

@@ -1,5 +1,6 @@
 #include <windows.h>
 #include <wchar.h>
+#include <string.h>
 
 extern "C" __declspec(dllexport) int __stdcall GetPluginInfoW(
     int infoNumber, wchar_t* buffer, int bufferLength)
@@ -30,9 +31,10 @@ extern "C" __declspec(dllexport) int __stdcall GetPluginInfoW(
 }
 
 extern "C" __declspec(dllexport) int __stdcall IsSupportedW(
-    HWND, const wchar_t* fileName, void*)
+    const wchar_t* fileName, const void* header)
 {
-    if (fileName == nullptr)
+    if (fileName == nullptr || header == nullptr ||
+        memcmp(header, "test", 4) != 0)
         return 0;
     const wchar_t* extension = wcsrchr(fileName, L'.');
     return extension != nullptr && _wcsicmp(extension, L".tst") == 0 ? 1 : 0;

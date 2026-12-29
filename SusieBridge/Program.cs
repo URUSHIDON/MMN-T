@@ -315,8 +315,9 @@ internal sealed class SusiePluginSession : IDisposable
 {
     private delegate int GetPluginInfoAnsi(int infoNumber, IntPtr buffer, int bufferLength);
     private delegate int GetPluginInfoUnicode(int infoNumber, IntPtr buffer, int bufferLength);
-    private delegate int IsSupportedAnsi(IntPtr windowHandle, IntPtr fileName, IntPtr data);
-    private delegate int IsSupportedUnicode(IntPtr windowHandle, IntPtr fileName, IntPtr data);
+    // Susie IF API contract: IsSupported(filename, first-2KiB-buffer). It has two arguments.
+    private delegate int IsSupportedAnsi(IntPtr fileName, IntPtr data);
+    private delegate int IsSupportedUnicode(IntPtr fileName, IntPtr data);
     private delegate int GetPictureInfoAnsi(IntPtr buffer, IntPtr lengthOrOffset, uint flags, IntPtr pictureInfo);
     private delegate int GetPictureInfoUnicode(IntPtr buffer, IntPtr lengthOrOffset, uint flags, IntPtr pictureInfo);
     [UnmanagedFunctionPointer(CallingConvention.StdCall)]
@@ -408,29 +409,52 @@ internal sealed class SusiePluginSession : IDisposable
         if (!File.Exists(fullPath))
             throw new FileNotFoundException("判定対象の画像ファイルが見つかりません。", fullPath);
 
-        if (TryGetExport("IsSupportedW", 12, out IntPtr unicodeAddress))
+        // Susie仕様では、ファイル先頭2048バイトを格納したバッファをIsSupportedへ渡す。
+        // 短いファイルは残りをゼロ埋めし、全プラグインへ同じ固定長を渡す。
+        const int headerLength = 2048;
+        byte[] header = new byte[headerLength];
+        using (var input = new FileStream(
+            fullPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
         {
-            IntPtr nativePath = Marshal.StringToHGlobalUni(fullPath);
-            try
+            int totalRead = 0;
+            while (totalRead < header.Length)
             {
-                var function = Marshal.GetDelegateForFunctionPointer<IsSupportedUnicode>(unicodeAddress);
-                return function(IntPtr.Zero, nativePath, IntPtr.Zero) != 0;
+                int read = input.Read(header, totalRead, header.Length - totalRead);
+                if (read == 0)
+                    break;
+                totalRead += read;
             }
-            finally { Marshal.FreeHGlobal(nativePath); }
         }
 
-        if (TryGetExport("IsSupported", 12, out IntPtr ansiAddress))
+        IntPtr nativeHeader = Marshal.AllocHGlobal(headerLength);
+        try
         {
-            IntPtr nativePath = Marshal.StringToHGlobalAnsi(fullPath);
-            try
+            Marshal.Copy(header, 0, nativeHeader, headerLength);
+            if (TryGetExport("IsSupportedW", 12, out IntPtr unicodeAddress))
             {
-                var function = Marshal.GetDelegateForFunctionPointer<IsSupportedAnsi>(ansiAddress);
-                return function(IntPtr.Zero, nativePath, IntPtr.Zero) != 0;
+                IntPtr nativePath = Marshal.StringToHGlobalUni(fullPath);
+                try
+                {
+                    var function = Marshal.GetDelegateForFunctionPointer<IsSupportedUnicode>(unicodeAddress);
+                    return function(nativePath, nativeHeader) != 0;
+                }
+                finally { Marshal.FreeHGlobal(nativePath); }
             }
-            finally { Marshal.FreeHGlobal(nativePath); }
-        }
 
-        throw new MissingMethodException("必須API IsSupported / IsSupportedW がエクスポートされていません。");
+            if (TryGetExport("IsSupported", 12, out IntPtr ansiAddress))
+            {
+                IntPtr nativePath = Marshal.StringToHGlobalAnsi(fullPath);
+                try
+                {
+                    var function = Marshal.GetDelegateForFunctionPointer<IsSupportedAnsi>(ansiAddress);
+                    return function(nativePath, nativeHeader) != 0;
+                }
+                finally { Marshal.FreeHGlobal(nativePath); }
+            }
+
+            throw new MissingMethodException("必須API IsSupported / IsSupportedW がエクスポートされていません。");
+        }
+        finally { Marshal.FreeHGlobal(nativeHeader); }
     }
 
     public SusiePicturePayload GetPicture(
