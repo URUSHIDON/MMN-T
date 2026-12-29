@@ -41,9 +41,11 @@ function Find-MenuItemByAutomationId {
 
     # MenuItemのControlTypeで先に絞ると、WPF UIAツリーの再構築中に候補が
     # 0件になることがある。AutomationId単独で検索し、取得後に型を検証する。
-    # AutomationIdはアプリ全体で一意。検索のたびにRootElementから対象Windowと
-    # MainMenuを取り直し、ダイアログ閉鎖・メニュー展開で古くなったUIA参照を再利用しない。
-    $processId = $Parent.Current.ProcessId
+    # MenuItemはサブメニューPopupの別HWNDに現れる場合がある。
+    # 各試行でRootElementから同一プロセスのWindowを列挙し直し、
+    # MainMenu配下と各Window配下を検索する。古いAutomationElementは使い回さない。
+    $processId = [int]$script:UiSmokeProcessId
+    if ($processId -le 0) { $processId = $Parent.Current.ProcessId }
     $menuRootCondition = New-Object System.Windows.Automation.PropertyCondition(
         [System.Windows.Automation.AutomationElement]::AutomationIdProperty,
         'MainMenu')
@@ -53,31 +55,43 @@ function Find-MenuItemByAutomationId {
     $timer = [System.Diagnostics.Stopwatch]::StartNew()
     $lastLookupError = $null
     $lastSearchRoot = $null
+    $lastWindowCount = 0
 
     while ($timer.Elapsed.TotalSeconds -lt $TimeoutSeconds) {
         try {
             $freshWindows = @(Get-ProcessWindows -ProcessId $processId)
-            $freshWindow = $null
-            if ($freshWindows.Count -gt 0) { $freshWindow = $freshWindows[0] }
-            if ($null -eq $freshWindow) {
-                throw "ProcessId $processId のメインウィンドウをUIA RootElementから再取得できません。"
-            }
-
-            $freshMenuRoot = $freshWindow.FindFirst(
-                [System.Windows.Automation.TreeScope]::Descendants,
-                $menuRootCondition)
-            $lastSearchRoot = $freshWindow
-            if ($null -ne $freshMenuRoot) { $lastSearchRoot = $freshMenuRoot }
-
-            $candidate = $lastSearchRoot.FindFirst(
-                [System.Windows.Automation.TreeScope]::Descendants,
-                $idCondition)
-            if ($null -ne $candidate) {
-                $actualType = $candidate.Current.ControlType
-                if ($actualType -ne [System.Windows.Automation.ControlType]::MenuItem) {
-                    throw "AutomationId '$AutomationId' はMenuItemではありません: $actualType"
+            $lastWindowCount = $freshWindows.Count
+            foreach ($freshWindow in $freshWindows) {
+                $lastSearchRoot = $freshWindow
+                $freshMenuRoot = $freshWindow.FindFirst(
+                    [System.Windows.Automation.TreeScope]::Descendants,
+                    $menuRootCondition)
+                if ($null -ne $freshMenuRoot) {
+                    $lastSearchRoot = $freshMenuRoot
+                    $candidate = $freshMenuRoot.FindFirst(
+                        [System.Windows.Automation.TreeScope]::Descendants,
+                        $idCondition)
+                    if ($null -ne $candidate) {
+                        if ($candidate.Current.ControlType -ne [System.Windows.Automation.ControlType]::MenuItem) {
+                            throw "AutomationId '$AutomationId' はMenuItemではありません: $($candidate.Current.ControlType)"
+                        }
+                        return $candidate
+                    }
                 }
-                return $candidate
+
+                # Popup等でMainMenu配下に現れない要素も、同一プロセスWindow内で検索する。
+                $candidate = $freshWindow.FindFirst(
+                    [System.Windows.Automation.TreeScope]::Descendants,
+                    $idCondition)
+                if ($null -ne $candidate) {
+                    if ($candidate.Current.ControlType -ne [System.Windows.Automation.ControlType]::MenuItem) {
+                        throw "AutomationId '$AutomationId' はMenuItemではありません: $($candidate.Current.ControlType)"
+                    }
+                    return $candidate
+                }
+            }
+            if ($freshWindows.Count -eq 0) {
+                throw "ProcessId $processId のWindowをUIA RootElementから取得できません。"
             }
         }
         catch {
@@ -86,33 +100,28 @@ function Find-MenuItemByAutomationId {
         Start-Sleep -Milliseconds 100
     }
 
-    # 失敗時も最新のRootElementから再取得したツリーを診断する。
+    # 失敗時も最新のRootElementから再取得した各Windowを診断する。
     $diagnostics = @()
     $candidateCount = 0
-    $searchScope = 'Window'
+    $searchScope = 'ProcessWindows'
     try {
         $freshWindows = @(Get-ProcessWindows -ProcessId $processId)
-        if ($freshWindows.Count -gt 0) {
-            $lastSearchRoot = $freshWindows[0]
-            $freshMenuRoot = $lastSearchRoot.FindFirst(
+        $lastWindowCount = $freshWindows.Count
+        foreach ($freshWindow in $freshWindows) {
+            $allElements = $freshWindow.FindAll(
                 [System.Windows.Automation.TreeScope]::Descendants,
-                $menuRootCondition)
-            if ($null -ne $freshMenuRoot) { $lastSearchRoot = $freshMenuRoot }
-        }
-        if ($null -eq $lastSearchRoot) { throw '診断対象のWindowを再取得できません。' }
-        $searchScope = $lastSearchRoot.Current.ControlType.ProgrammaticName
-        $allElements = $lastSearchRoot.FindAll(
-            [System.Windows.Automation.TreeScope]::Descendants,
-            [System.Windows.Automation.Condition]::TrueCondition)
-        $candidateCount = $allElements.Count
-        for ($i = 0; $i -lt $allElements.Count; $i++) {
-            $element = $allElements.Item($i)
-            $actualId = [string]$element.Current.AutomationId
-            $actualType = $element.Current.ControlType
-            if (-not [string]::IsNullOrWhiteSpace($actualId) -or
-                $actualType -eq [System.Windows.Automation.ControlType]::MenuItem) {
-                $diagnostics += ('Type="{0}" Id="{1}" Name="{2}"' -f
-                    $actualType.ProgrammaticName, $actualId, $element.Current.Name)
+                [System.Windows.Automation.Condition]::TrueCondition)
+            $candidateCount += $allElements.Count
+            for ($i = 0; $i -lt $allElements.Count; $i++) {
+                $element = $allElements.Item($i)
+                $actualId = [string]$element.Current.AutomationId
+                $actualType = $element.Current.ControlType
+                if (-not [string]::IsNullOrWhiteSpace($actualId) -or
+                    $actualType -eq [System.Windows.Automation.ControlType]::MenuItem) {
+                    $diagnostics += ('Type="{0}" Id="{1}" Name="{2}"' -f
+                        $actualType.ProgrammaticName, $actualId, $element.Current.Name)
+                }
+                if ($diagnostics.Count -ge 80) { break }
             }
             if ($diagnostics.Count -ge 80) { break }
         }
@@ -123,9 +132,9 @@ function Find-MenuItemByAutomationId {
 
     $lastErrorText = if ($null -eq $lastLookupError) { 'なし' } else { $lastLookupError }
     throw ("AutomationId '{0}' のMenuItemを{1}秒以内に取得できませんでした。" +
-        "ProcessId={2}, 検索範囲={3}, UIA要素数={4}, 最終検索エラー={5}, 検出項目: {6}" -f
-        $AutomationId, $TimeoutSeconds, $processId, $searchScope,
-        $candidateCount, $lastErrorText, ($diagnostics -join ' | '))
+        "ProcessId={2}, Window数={3}, 検索範囲={4}, UIA要素数={5}, 最終検索エラー={6}, 検出項目: {7}" -f
+        $AutomationId, $TimeoutSeconds, $processId, $lastWindowCount,
+        $searchScope, $candidateCount, $lastErrorText, ($diagnostics -join ' | '))
 }
 
 function Get-ProcessWindows {
@@ -502,6 +511,7 @@ try {
     Write-Host '[成功] テスト中のメニューバー表示を保証（終了後に設定ファイルを原状復帰）'
 
     $process = Start-Process -FilePath $resolvedAppPath -WorkingDirectory (Split-Path -Parent $resolvedAppPath) -PassThru
+    $script:UiSmokeProcessId = $process.Id
     $mainWindow = Wait-For -TimeoutSeconds 30 -Description 'アプリのメインウィンドウ' -Condition {
         foreach ($window in (Get-ProcessWindows -ProcessId $process.Id)) {
             if ($window.Current.Name -eq 'MangaMeeya Next') { return $window }
