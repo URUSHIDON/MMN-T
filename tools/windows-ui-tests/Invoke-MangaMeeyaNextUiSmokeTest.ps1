@@ -1,0 +1,302 @@
+[CmdletBinding()]
+param(
+    [string]$AppPath = (Join-Path $PSScriptRoot '..\..\bin\Release\net10.0-windows\MangaMeeyaNext.exe'),
+    [ValidateRange(200, 10000)]
+    [int]$PageCount = 1200,
+    [switch]$KeepArtifacts
+)
+
+Set-StrictMode -Version Latest
+$ErrorActionPreference = 'Stop'
+
+Add-Type -AssemblyName UIAutomationClient
+Add-Type -AssemblyName UIAutomationTypes
+Add-Type -AssemblyName System.IO.Compression
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+
+function Wait-For {
+    param([scriptblock]$Condition, [int]$TimeoutSeconds = 20, [string]$Description = 'UI condition')
+    $timer = [System.Diagnostics.Stopwatch]::StartNew()
+    while ($timer.Elapsed.TotalSeconds -lt $TimeoutSeconds) {
+        $result = & $Condition
+        if ($null -ne $result) { return $result }
+        Start-Sleep -Milliseconds 100
+    }
+    throw "タイムアウト: $Description"
+}
+
+function Find-ByAutomationId {
+    param([System.Windows.Automation.AutomationElement]$Parent, [string]$AutomationId)
+    $condition = New-Object System.Windows.Automation.PropertyCondition(
+        [System.Windows.Automation.AutomationElement]::AutomationIdProperty, $AutomationId)
+    return $Parent.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $condition)
+}
+
+function Get-ProcessWindows {
+    param([int]$ProcessId)
+    $windows = [System.Windows.Automation.AutomationElement]::RootElement.FindAll(
+        [System.Windows.Automation.TreeScope]::Children,
+        [System.Windows.Automation.Condition]::TrueCondition)
+    $windowMatches = @()
+    for ($i = 0; $i -lt $windows.Count; $i++) {
+        $window = $windows.Item($i)
+        if ($window.Current.ProcessId -eq $ProcessId -and
+            $window.Current.ControlType -eq [System.Windows.Automation.ControlType]::Window) {
+            $windowMatches += $window
+        }
+    }
+    return ,$windowMatches
+}
+
+function Expand-MenuItem {
+    param([System.Windows.Automation.AutomationElement]$MainWindow, [string]$AutomationId)
+    $item = Find-ByAutomationId -Parent $MainWindow -AutomationId $AutomationId
+    if ($null -eq $item) { throw "メニュー項目が見つかりません: $AutomationId" }
+    $pattern = $item.GetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern)
+    if ($pattern.Current.ExpandCollapseState -ne [System.Windows.Automation.ExpandCollapseState]::Expanded) {
+        $pattern.Expand()
+    }
+}
+
+function Invoke-MenuItem {
+    param([System.Windows.Automation.AutomationElement]$MainWindow, [string]$AutomationId)
+    $item = Find-ByAutomationId -Parent $MainWindow -AutomationId $AutomationId
+    if ($null -eq $item) { throw "メニュー項目が見つかりません: $AutomationId" }
+    $item.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+}
+
+function Ensure-MenuItemChecked {
+    param([System.Windows.Automation.AutomationElement]$MainWindow, [string]$AutomationId)
+    $item = Find-ByAutomationId -Parent $MainWindow -AutomationId $AutomationId
+    if ($null -eq $item) { throw "メニュー項目が見つかりません: $AutomationId" }
+    $pattern = $item.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern)
+    if ($pattern.Current.ToggleState -ne [System.Windows.Automation.ToggleState]::On) {
+        $pattern.Toggle()
+    }
+}
+
+function New-TestBitmapBytes {
+    $stream = New-Object System.IO.MemoryStream
+    $writer = New-Object System.IO.BinaryWriter($stream)
+    # 2x3 pixel, 24-bit uncompressed BMP: 54-byte header + 24-byte pixel data.
+    $writer.Write([byte]0x42)
+    $writer.Write([byte]0x4D)
+    $writer.Write([int]78)
+    $writer.Write([int16]0)
+    $writer.Write([int16]0)
+    $writer.Write([int]54)
+    $writer.Write([int]40)
+    $writer.Write([int]2)
+    $writer.Write([int]3)
+    $writer.Write([int16]1)
+    $writer.Write([int16]24)
+    $writer.Write([int]0)
+    $writer.Write([int]24)
+    $writer.Write([int]2835)
+    $writer.Write([int]2835)
+    $writer.Write([int]0)
+    $writer.Write([int]0)
+    $writer.Write([byte[]]@(0,0,0,40,40,40,0,0,80,80,80,120,120,120,0,0,160,160,160,200,200,200,0,0))
+    $writer.Flush()
+    $bytes = $stream.ToArray()
+    $writer.Dispose()
+    $stream.Dispose()
+    if ($bytes.Length -ne 78) { throw 'テストBMPの生成サイズが不正です。' }
+    return ,$bytes
+}
+
+function New-TestArchive {
+    param([string]$Path, [int]$Count)
+    $bitmapBytes = New-TestBitmapBytes
+    $archive = [System.IO.Compression.ZipFile]::Open($Path, [System.IO.Compression.ZipArchiveMode]::Create)
+    try {
+        for ($i = 1; $i -le $Count; $i++) {
+            $entry = $archive.CreateEntry(
+                ('page-{0:D5}.bmp' -f $i),
+                [System.IO.Compression.CompressionLevel]::Fastest)
+            $entryStream = $entry.Open()
+            try { $entryStream.Write($bitmapBytes, 0, $bitmapBytes.Length) }
+            finally { $entryStream.Dispose() }
+        }
+    }
+    finally { $archive.Dispose() }
+}
+
+function Open-TestArchive {
+    param(
+        [System.Windows.Automation.AutomationElement]$MainWindow,
+        [int]$ProcessId,
+        [string]$ArchivePath
+    )
+    Expand-MenuItem -MainWindow $MainWindow -AutomationId 'FileMenuItem'
+    Invoke-MenuItem -MainWindow $MainWindow -AutomationId 'OpenFileMenuItem'
+
+    $dialog = Wait-For -TimeoutSeconds 15 -Description 'ファイル選択ダイアログ' -Condition {
+        foreach ($window in (Get-ProcessWindows -ProcessId $ProcessId)) {
+            if ($window.Current.Name -ne 'MangaMeeya Next') { return $window }
+        }
+        return $null
+    }
+
+    $editCondition = New-Object System.Windows.Automation.PropertyCondition(
+        [System.Windows.Automation.AutomationElement]::ControlTypeProperty,
+        [System.Windows.Automation.ControlType]::Edit)
+    $edits = $dialog.FindAll([System.Windows.Automation.TreeScope]::Descendants, $editCondition)
+    $fileNameEdit = $null
+    for ($i = 0; $i -lt $edits.Count; $i++) {
+        $candidate = $edits.Item($i)
+        if ($candidate.Current.AutomationId -eq '1148' -or
+            $candidate.Current.Name -match 'ファイル名|File name') {
+            $fileNameEdit = $candidate
+            break
+        }
+    }
+    if ($null -eq $fileNameEdit -and $edits.Count -gt 0) {
+        $fileNameEdit = $edits.Item($edits.Count - 1)
+    }
+
+    if ($null -ne $fileNameEdit) {
+        try {
+            $fileNameEdit.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue($ArchivePath)
+        }
+        catch {
+            $fileNameEdit.SetFocus()
+            $shell = New-Object -ComObject WScript.Shell
+            $shell.SendKeys('^a')
+            $shell.SendKeys($ArchivePath)
+        }
+    }
+    else {
+        $dialog.SetFocus()
+        $shell = New-Object -ComObject WScript.Shell
+        $shell.SendKeys('%n')
+        $shell.SendKeys($ArchivePath)
+    }
+
+    $buttonCondition = New-Object System.Windows.Automation.PropertyCondition(
+        [System.Windows.Automation.AutomationElement]::ControlTypeProperty,
+        [System.Windows.Automation.ControlType]::Button)
+    $buttons = $dialog.FindAll([System.Windows.Automation.TreeScope]::Descendants, $buttonCondition)
+    $openButton = $null
+    for ($i = 0; $i -lt $buttons.Count; $i++) {
+        $candidate = $buttons.Item($i)
+        if ($candidate.Current.Name -match '^(開く|Open)') {
+            $openButton = $candidate
+            break
+        }
+    }
+    if ($null -ne $openButton) {
+        $openButton.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+    }
+    else {
+        $shell = New-Object -ComObject WScript.Shell
+        $shell.SendKeys('{ENTER}')
+    }
+}
+
+function Assert-NoErrorDialog {
+    param([int]$ProcessId, [string]$Stage)
+    foreach ($window in (Get-ProcessWindows -ProcessId $ProcessId)) {
+        if ($window.Current.Name -match 'エラー|失敗|Error|Failed') {
+            throw "$Stage でエラーダイアログを検出しました。"
+        }
+    }
+}
+
+if (-not (Test-Path -LiteralPath $AppPath -PathType Leaf)) {
+    throw 'MangaMeeyaNext.exe が見つかりません。-AppPath でRelease版の実行ファイルを指定してください。'
+}
+
+$resolvedAppPath = (Resolve-Path -LiteralPath $AppPath).Path
+$workDirectory = Join-Path $env:TEMP ('MangaMeeyaNext-UiSmoke-' + [guid]::NewGuid().ToString('N'))
+$archivePath = Join-Path $workDirectory 'ui-smoke.zip'
+$process = $null
+$testFailed = $false
+
+try {
+    New-Item -ItemType Directory -Path $workDirectory -Force | Out-Null
+    New-TestArchive -Path $archivePath -Count $PageCount
+    Write-Host "[成功] $PageCount ページのテスト書庫を生成"
+
+    $process = Start-Process -FilePath $resolvedAppPath -WorkingDirectory (Split-Path -Parent $resolvedAppPath) -PassThru
+    $mainWindow = Wait-For -TimeoutSeconds 30 -Description 'アプリのメインウィンドウ' -Condition {
+        foreach ($window in (Get-ProcessWindows -ProcessId $process.Id)) {
+            if ($window.Current.Name -eq 'MangaMeeya Next') { return $window }
+        }
+        return $null
+    }
+    Write-Host '[成功] アプリ起動'
+
+    Open-TestArchive -MainWindow $mainWindow -ProcessId $process.Id -ArchivePath $archivePath
+    $pageStatus = Find-ByAutomationId -Parent $mainWindow -AutomationId 'PageStatusText'
+    if ($null -eq $pageStatus) { throw 'ページ状態表示が見つかりません。' }
+
+    $loadedStatus = Wait-For -TimeoutSeconds 45 -Description 'テスト書庫の読み込み' -Condition {
+        $name = $pageStatus.Current.Name
+        if ($name -match ('/ ' + $PageCount + '$')) { return $name }
+        return $null
+    }
+    Write-Host "[成功] 書庫読み込み: $loadedStatus"
+
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'ViewMenuItem'
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'PageDisplayMenuItem'
+    Ensure-MenuItemChecked -MainWindow $mainWindow -AutomationId 'SpreadPageMenuItem'
+    Start-Sleep -Milliseconds 300
+
+    $slider = Find-ByAutomationId -Parent $mainWindow -AutomationId 'PageSeekSlider'
+    if ($null -eq $slider) { throw 'ページシークスライダーが見つかりません。' }
+    $range = $slider.GetCurrentPattern([System.Windows.Automation.RangeValuePattern]::Pattern)
+    if ($range.Current.IsReadOnly) { throw 'ページシークスライダーが読み取り専用です。' }
+
+    $seekValues = @(
+        [int]($PageCount * 0.18),
+        [int]($PageCount * 0.82),
+        [int]($PageCount * 0.34),
+        [int]($PageCount * 0.91),
+        [int]($PageCount * 0.75)
+    )
+    foreach ($value in $seekValues) {
+        $range.SetValue([double][Math]::Max(2, [Math]::Min($PageCount, $value)))
+    }
+
+    $finalStatus = Wait-For -TimeoutSeconds 30 -Description '連続シーク後のページ位置更新' -Condition {
+        $name = $pageStatus.Current.Name
+        if ($name -match '^ページ:\s*(\d+)' -and
+            [int]$matches[1] -gt [int]($PageCount * 0.5) -and
+            $name -match ('/ ' + $PageCount + '$')) {
+            return $name
+        }
+        return $null
+    }
+
+    Assert-NoErrorDialog -ProcessId $process.Id -Stage '連続シーク'
+    Write-Host "[成功] 見開き表示と高速連続シーク: $finalStatus"
+    Write-Host '[成功] ページ移動エラーダイアログなし'
+
+    if (-not $process.CloseMainWindow()) { throw 'メインウィンドウへ終了要求を送信できませんでした。' }
+    if (-not $process.WaitForExit(20000)) { throw 'アプリが20秒以内に終了しませんでした。' }
+    Write-Host '[成功] アプリ正常終了'
+}
+catch {
+    $testFailed = $true
+    throw
+}
+finally {
+    if ($null -ne $process) {
+        try {
+            if (-not $process.HasExited) {
+                $process.Kill()
+                $process.WaitForExit(5000) | Out-Null
+            }
+        }
+        catch { }
+        $process.Dispose()
+    }
+
+    if (-not $KeepArtifacts -and -not $testFailed -and (Test-Path -LiteralPath $workDirectory)) {
+        Remove-Item -LiteralPath $workDirectory -Recurse -Force
+    }
+    elseif (Test-Path -LiteralPath $workDirectory) {
+        Write-Host 'テスト用書庫を調査用に残しました。'
+    }
+}
