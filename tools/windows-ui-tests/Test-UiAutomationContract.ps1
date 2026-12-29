@@ -41,7 +41,7 @@ if ($finderBody -notmatch 'AutomationIdProperty' -or $finderBody -notmatch 'Find
 if ($finderBody -notmatch 'Stopwatch' -or $finderBody -notmatch 'Start-Sleep') {
     throw 'AutomationId検索にはUIAツリー再構築を考慮した再試行が必要です。'
 }
-if ($finderBody -notmatch 'ControlType::MenuItem') {
+if ($finderBody -notmatch 'ControlType\]::MenuItem') {
     throw 'AutomationId取得後にMenuItem型を検証する必要があります。'
 }
 if ($script -notmatch 'MenuBarVisible\s*=\s*\$true' -or
