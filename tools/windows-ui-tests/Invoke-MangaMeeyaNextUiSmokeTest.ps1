@@ -350,9 +350,26 @@ function Get-PageStartNumber {
 
 function Ensure-MenuItemChecked {
     param([System.Windows.Automation.AutomationElement]$MainWindow, [string]$AutomationId)
+
     $item = Find-MenuItemByAutomationId -Parent $MainWindow -AutomationId $AutomationId
     $pattern = $item.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern)
-    if ($pattern.Current.ToggleState -ne [System.Windows.Automation.ToggleState]::On) { $pattern.Toggle() }
+    if ($pattern.Current.ToggleState -ne [System.Windows.Automation.ToggleState]::On) {
+        $pattern.Toggle()
+    }
+
+    # Toggle()の呼び出し成功だけでは、WPF側のClick処理と表示再配置の完了を保証しない。
+    # 古いAutomationElementを再利用せず、最新WindowからToggleStateを再取得する。
+    Wait-For -TimeoutSeconds 8 -Description "メニュー選択状態: $AutomationId" -Condition {
+        try {
+            $current = Find-MenuItemByAutomationId -Parent $MainWindow -AutomationId $AutomationId
+            $currentPattern = $current.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern)
+            if ($currentPattern.Current.ToggleState -eq [System.Windows.Automation.ToggleState]::On) {
+                return $true
+            }
+        }
+        catch { }
+        return $null
+    } | Out-Null
 }
 
 function New-TestBitmapBytes {
@@ -578,7 +595,17 @@ try {
     Expand-MenuItem -MainWindow $mainWindow -AutomationId 'ViewMenuItem'
     Expand-MenuItem -MainWindow $mainWindow -AutomationId 'PageDisplayMenuItem'
     Ensure-MenuItemChecked -MainWindow $mainWindow -AutomationId 'SpreadPageMenuItem'
-    Start-Sleep -Milliseconds 300
+
+    # 設定メニューのToggleStateだけでなく、アプリが見開きレイアウトへ反映したことも確認する。
+    # テスト画像はすべて縦長BMPなので、ページ状態が「N-N / 1200」にならなければ
+    # 固定移動の期待値（設定値×2ページ）を評価してはいけない。
+    $spreadStatus = Wait-For -TimeoutSeconds 15 -Description '見開き表示への切り替え' -Condition {
+        $status = Get-CurrentPageStatusText -ProcessId $process.Id
+        $expectedPattern = "^ページ:\s*\d+-\d+\s*/\s*$PageCount$"
+        if ($status -match $expectedPattern) { return $status }
+        return $null
+    }
+    Write-Host "[成功] 見開き表示を確認: $spreadStatus"
 
     $slider = Find-ByAutomationId -Parent $mainWindow -AutomationId 'PageSeekSlider'
     if ($null -eq $slider) { throw 'ページシークスライダーが見つかりません。' }
