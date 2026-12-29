@@ -432,9 +432,13 @@ $process = $null
 $testFailed = $false
 $originalFixedMoveCounts = $null
 $fixedMoveCountsChanged = $false
-$settingsFilePath = Join-Path (Join-Path $env:APPDATA 'MangaMeeyaNext') 'settings.json'
+$appDataRoot = $env:APPDATA
+if ([string]::IsNullOrWhiteSpace($appDataRoot)) { throw 'APPDATA環境変数が設定されていません。' }
+$settingsDirectory = Join-Path $appDataRoot 'MangaMeeyaNext'
+$settingsFilePath = Join-Path $settingsDirectory 'settings.json'
 $settingsFileExisted = Test-Path -LiteralPath $settingsFilePath -PathType Leaf
-$originalSettingsBytes = $null
+$settingsDirectoryExisted = Test-Path -LiteralPath $settingsDirectory -PathType Container
+$settingsBackupDirectory = Join-Path (Join-Path $workDirectory 'profile-backup') 'MangaMeeyaNext'
 $settingsSnapshotCaptured = $false
 
 try {
@@ -447,9 +451,15 @@ try {
         throw 'テスト開始前にMangaMeeya Nextを終了してください。設定ファイルの一時変更と既存プロセスの競合を防ぐため、実行中インスタンスがある場合は中止します。'
     }
 
+    if ($settingsDirectoryExisted) {
+        $backupParent = Split-Path -Parent $settingsBackupDirectory
+        New-Item -ItemType Directory -Path $backupParent -Force | Out-Null
+        Copy-Item -LiteralPath $settingsDirectory -Destination $settingsBackupDirectory -Recurse -Force
+    }
+    $settingsSnapshotCaptured = $true
+
     if ($settingsFileExisted) {
-        $originalSettingsBytes = [System.IO.File]::ReadAllBytes($settingsFilePath)
-        $settingsJson = [System.Text.Encoding]::UTF8.GetString($originalSettingsBytes)
+        $settingsJson = [System.IO.File]::ReadAllText($settingsFilePath, [System.Text.Encoding]::UTF8)
         try { $settingsObject = $settingsJson | ConvertFrom-Json -ErrorAction Stop }
         catch { throw "既存settings.jsonを解析できないため、テストを中止します: $($_.Exception.Message)" }
         if ($null -eq $settingsObject -or $settingsObject -is [System.Array]) {
@@ -469,7 +479,6 @@ try {
     $settingsDirectory = Split-Path -Parent $settingsFilePath
     New-Item -ItemType Directory -Path $settingsDirectory -Force | Out-Null
     $settingsJson = ConvertTo-Json -InputObject $settingsObject -Depth 100
-    $settingsSnapshotCaptured = $true
     [System.IO.File]::WriteAllText(
         $settingsFilePath,
         $settingsJson,
@@ -617,16 +626,24 @@ finally {
 
     if ($settingsSnapshotCaptured) {
         try {
-            if ($settingsFileExisted) {
-                [System.IO.File]::WriteAllBytes($settingsFilePath, $originalSettingsBytes)
+            if (Test-Path -LiteralPath $settingsDirectory) {
+                Remove-Item -LiteralPath $settingsDirectory -Recurse -Force
             }
-            elseif (Test-Path -LiteralPath $settingsFilePath) {
-                Remove-Item -LiteralPath $settingsFilePath -Force
+            if ($settingsDirectoryExisted) {
+                $appDataRoot = Split-Path -Parent $settingsDirectory
+                New-Item -ItemType Directory -Path $appDataRoot -Force | Out-Null
+                Copy-Item -LiteralPath $settingsBackupDirectory -Destination $appDataRoot -Recurse -Force
             }
-            Write-Host '[復元] テスト開始前のsettings.jsonを完全復元'
+            Write-Host '[復元] MangaMeeyaNextの設定フォルダー全体をテスト開始前の状態へ復元'
         }
         catch {
-            Write-Warning "settings.jsonを自動復元できませんでした。バックアップからの復元が必要です: $($_.Exception.Message)"
+            Write-Warning "設定フォルダーを自動復元できませんでした。バックアップを確認してください: $($_.Exception.Message)"
+        }
+        finally {
+            $backupParent = Split-Path -Parent $settingsBackupDirectory
+            if (Test-Path -LiteralPath $backupParent) {
+                Remove-Item -LiteralPath $backupParent -Recurse -Force -ErrorAction SilentlyContinue
+            }
         }
     }
 
