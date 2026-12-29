@@ -17,6 +17,15 @@ internal static class Program
     [STAThread]
     private static async Task Main()
     {
+        Run("ページ移動要求は固定移動枚数を保持して合算する", () =>
+        {
+            Equal(5, PageMovementDelta.Accumulate(0, 5));
+            Equal(10, PageMovementDelta.Accumulate(5, 5));
+            Equal(7, PageMovementDelta.Accumulate(10, -3));
+            Equal(-8, PageMovementDelta.Accumulate(-5, -3));
+            Equal(1000, PageMovementDelta.Accumulate(999, 10));
+            Equal(-1000, PageMovementDelta.Accumulate(-999, -10));
+        });
         Run("固定移動・小中大は既定値・範囲正規化・JSON互換性を維持する", () =>
         {
             var defaults = new AppSettings();
