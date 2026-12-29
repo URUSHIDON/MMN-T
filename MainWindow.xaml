@@ -23,14 +23,14 @@
 
         <!-- メニューバー -->
         <Menu x:Name="MainMenu" Grid.Row="0">
-            <MenuItem Header="_ファイル">
-                <MenuItem Header="ファイルを開く..." Click="OpenFileMenuItem_Click"/>
+            <MenuItem Header="_ファイル" AutomationProperties.AutomationId="FileMenuItem">
+                <MenuItem Header="ファイルを開く..." AutomationProperties.AutomationId="OpenFileMenuItem" Click="OpenFileMenuItem_Click"/>
                 <MenuItem Header="フォルダを開く..." Click="OpenFolderMenuItem_Click"/>
                 <Separator/>
                 <MenuItem Header="終了" Click="ExitMenuItem_Click"/>
             </MenuItem>
 
-            <MenuItem Header="_表示">
+            <MenuItem Header="_表示" AutomationProperties.AutomationId="ViewMenuItem">
                 <MenuItem x:Name="MenuBarVisibilityMenuItem"
                           Header="メニューバーを表示"
                           IsCheckable="True"
@@ -47,9 +47,9 @@
                           IsCheckable="True"
                           Click="FullScreenMenuItem_Click"/>
                 <Separator/>
-                <MenuItem Header="ページ表示">
+                <MenuItem Header="ページ表示" AutomationProperties.AutomationId="PageDisplayMenuItem">
                     <MenuItem x:Name="SinglePageMenuItem" Header="単ページ" IsCheckable="True" Click="SinglePageMenuItem_Click"/>
-                    <MenuItem x:Name="SpreadPageMenuItem" Header="見開き" IsCheckable="True" Click="SpreadPageMenuItem_Click"/>
+                    <MenuItem x:Name="SpreadPageMenuItem" AutomationProperties.AutomationId="SpreadPageMenuItem" Header="見開き" IsCheckable="True" Click="SpreadPageMenuItem_Click"/>
                 </MenuItem>
                 <MenuItem Header="綴じ方向">
                     <MenuItem x:Name="RightToLeftMenuItem" Header="右綴じ" IsCheckable="True" Click="RightToLeftMenuItem_Click"/>
@@ -239,11 +239,11 @@
         <!-- 下部操作エリア -->
         <StatusBar Grid.Row="3">
             <StatusBarItem MinWidth="180">
-                <Slider x:Name="PageSeekSlider" Minimum="1" Maximum="1" Value="1" Width="170" IsEnabled="False" ToolTip="ページ位置"/>
+                <Slider x:Name="PageSeekSlider" AutomationProperties.AutomationId="PageSeekSlider" Minimum="1" Maximum="1" Value="1" Width="170" IsEnabled="False" ToolTip="ページ位置"/>
             </StatusBarItem>
             <Separator/>
             <StatusBarItem>
-                <TextBlock x:Name="PageStatusText" Text="ページ: -- / --"/>
+                <TextBlock x:Name="PageStatusText" AutomationProperties.AutomationId="PageStatusText" Text="ページ: -- / --"/>
             </StatusBarItem>
             <Separator/>
             <StatusBarItem>
