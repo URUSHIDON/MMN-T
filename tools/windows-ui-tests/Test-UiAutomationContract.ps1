@@ -5,11 +5,6 @@ $root = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
 $menuItems = $xaml.SelectNodes("//*[local-name()='MenuItem']")
 if ($menuItems.Count -eq 0) { throw 'MainWindow.xaml に MenuItem がありません。' }
 $menuIds = @{}
-$allIds = @{}
-foreach ($element in $xaml.SelectNodes("//*")) {
-    $id = $element.GetAttribute('AutomationProperties.AutomationId')
-    if (-not [string]::IsNullOrWhiteSpace($id)) { $allIds[$id] = $true }
-}
 foreach ($item in $menuItems) {
     $header = $item.GetAttribute('Header')
     $id = $item.GetAttribute('AutomationProperties.AutomationId')

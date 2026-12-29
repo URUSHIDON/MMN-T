@@ -25,9 +25,9 @@
         <Menu x:Name="MainMenu" Grid.Row="0">
             <MenuItem Header="_ファイル" AutomationProperties.AutomationId="FileMenuItem">
                 <MenuItem Header="ファイルを開く..." AutomationProperties.AutomationId="OpenFileMenuItem" Click="OpenFileMenuItem_Click"/>
-                <MenuItem Header="フォルダを開く..." Click="OpenFolderMenuItem_Click"/ AutomationProperties.AutomationId="OpenFolderMenuItem">
+                <MenuItem Header="フォルダを開く..." Click="OpenFolderMenuItem_Click" AutomationProperties.AutomationId="OpenFolderMenuItem"/>
                 <Separator/>
-                <MenuItem Header="終了" Click="ExitMenuItem_Click"/ AutomationProperties.AutomationId="ExitMenuItem">
+                <MenuItem Header="終了" Click="ExitMenuItem_Click" AutomationProperties.AutomationId="ExitMenuItem"/>
             </MenuItem>
 
             <MenuItem Header="_表示" AutomationProperties.AutomationId="ViewMenuItem">
@@ -35,100 +35,100 @@
                           Header="メニューバーを表示"
                           IsCheckable="True"
                           IsChecked="True"
-                          Click="MenuBarVisibilityMenuItem_Click"/ AutomationProperties.AutomationId="MenuBarVisibilityMenuItem">
+                          Click="MenuBarVisibilityMenuItem_Click" AutomationProperties.AutomationId="MenuBarVisibilityMenuItem"/>
                 <MenuItem x:Name="ToolBarVisibilityMenuItem"
                           Header="ツールバーを表示"
                           IsCheckable="True"
                           IsChecked="True"
-                          Click="ToolBarVisibilityMenuItem_Click"/ AutomationProperties.AutomationId="ToolBarVisibilityMenuItem">
+                          Click="ToolBarVisibilityMenuItem_Click" AutomationProperties.AutomationId="ToolBarVisibilityMenuItem"/>
                 <Separator/>
                 <MenuItem x:Name="FullScreenMenuItem"
                           Header="全画面表示 (F11)"
                           IsCheckable="True"
-                          Click="FullScreenMenuItem_Click"/ AutomationProperties.AutomationId="FullScreenMenuItem">
+                          Click="FullScreenMenuItem_Click" AutomationProperties.AutomationId="FullScreenMenuItem"/>
                 <Separator/>
                 <MenuItem Header="ページ表示" AutomationProperties.AutomationId="PageDisplayMenuItem">
-                    <MenuItem x:Name="SinglePageMenuItem" Header="単ページ" IsCheckable="True" Click="SinglePageMenuItem_Click"/ AutomationProperties.AutomationId="SinglePageMenuItem">
+                    <MenuItem x:Name="SinglePageMenuItem" Header="単ページ" IsCheckable="True" Click="SinglePageMenuItem_Click" AutomationProperties.AutomationId="SinglePageMenuItem"/>
                     <MenuItem x:Name="SpreadPageMenuItem" AutomationProperties.AutomationId="SpreadPageMenuItem" Header="見開き" IsCheckable="True" Click="SpreadPageMenuItem_Click"/>
                 </MenuItem>
                 <MenuItem Header="綴じ方向" AutomationProperties.AutomationId="BindingDirectionMenuItem">
-                    <MenuItem x:Name="RightToLeftMenuItem" Header="右綴じ" IsCheckable="True" Click="RightToLeftMenuItem_Click"/ AutomationProperties.AutomationId="RightToLeftMenuItem">
-                    <MenuItem x:Name="LeftToRightMenuItem" Header="左綴じ" IsCheckable="True" Click="LeftToRightMenuItem_Click"/ AutomationProperties.AutomationId="LeftToRightMenuItem">
+                    <MenuItem x:Name="RightToLeftMenuItem" Header="右綴じ" IsCheckable="True" Click="RightToLeftMenuItem_Click" AutomationProperties.AutomationId="RightToLeftMenuItem"/>
+                    <MenuItem x:Name="LeftToRightMenuItem" Header="左綴じ" IsCheckable="True" Click="LeftToRightMenuItem_Click" AutomationProperties.AutomationId="LeftToRightMenuItem"/>
                 </MenuItem>
-                <MenuItem x:Name="CoverAloneMenuItem" Header="表紙を単独表示" IsCheckable="True" Click="CoverAloneMenuItem_Click"/ AutomationProperties.AutomationId="CoverAloneMenuItem">
+                <MenuItem x:Name="CoverAloneMenuItem" Header="表紙を単独表示" IsCheckable="True" Click="CoverAloneMenuItem_Click" AutomationProperties.AutomationId="CoverAloneMenuItem"/>
             </MenuItem>
 
             <MenuItem Header="_拡大縮小" AutomationProperties.AutomationId="ZoomMenuItem">
-                <MenuItem Header="拡大" Click="ZoomInMenuItem_Click"/ AutomationProperties.AutomationId="ZoomInMenuItem">
-                <MenuItem Header="縮小" Click="ZoomOutMenuItem_Click"/ AutomationProperties.AutomationId="ZoomOutMenuItem">
+                <MenuItem Header="拡大" Click="ZoomInMenuItem_Click" AutomationProperties.AutomationId="ZoomInMenuItem"/>
+                <MenuItem Header="縮小" Click="ZoomOutMenuItem_Click" AutomationProperties.AutomationId="ZoomOutMenuItem"/>
                 <Separator/>
-                <MenuItem Header="ウィンドウに合わせる" Click="FitWindowMenuItem_Click"/ AutomationProperties.AutomationId="FitWindowMenuItem">
-                <MenuItem Header="幅に合わせる" Click="FitWidthMenuItem_Click"/ AutomationProperties.AutomationId="FitWidthMenuItem">
-                <MenuItem Header="高さに合わせる" Click="FitHeightMenuItem_Click"/ AutomationProperties.AutomationId="FitHeightMenuItem">
-                <MenuItem Header="原寸表示" Click="OriginalSizeMenuItem_Click"/ AutomationProperties.AutomationId="OriginalSizeMenuItem">
+                <MenuItem Header="ウィンドウに合わせる" Click="FitWindowMenuItem_Click" AutomationProperties.AutomationId="FitWindowMenuItem"/>
+                <MenuItem Header="幅に合わせる" Click="FitWidthMenuItem_Click" AutomationProperties.AutomationId="FitWidthMenuItem"/>
+                <MenuItem Header="高さに合わせる" Click="FitHeightMenuItem_Click" AutomationProperties.AutomationId="FitHeightMenuItem"/>
+                <MenuItem Header="原寸表示" Click="OriginalSizeMenuItem_Click" AutomationProperties.AutomationId="OriginalSizeMenuItem"/>
             </MenuItem>
 
             <MenuItem Header="_移動" AutomationProperties.AutomationId="NavigationMenuItem">
-                <MenuItem Header="ページ番号を指定..." Click="GoToPageMenuItem_Click"/ AutomationProperties.AutomationId="GoToPageMenuItem">
+                <MenuItem Header="ページ番号を指定..." Click="GoToPageMenuItem_Click" AutomationProperties.AutomationId="GoToPageMenuItem"/>
                 <MenuItem x:Name="ThumbnailMenuItem"
                           Header="サムネイル一覧..."
                           IsEnabled="False"
-                          Click="ThumbnailMenuItem_Click"/ AutomationProperties.AutomationId="ThumbnailMenuItem">
-                <MenuItem Header="前のページ" Click="PreviousPageMenuItem_Click"/ AutomationProperties.AutomationId="PreviousPageMenuItem">
-                <MenuItem Header="次のページ" Click="NextPageMenuItem_Click"/ AutomationProperties.AutomationId="NextPageMenuItem">
-                <MenuItem Header="最初のページ" Click="FirstPageMenuItem_Click"/ AutomationProperties.AutomationId="FirstPageMenuItem">
-                <MenuItem Header="最後のページ" Click="LastPageMenuItem_Click"/ AutomationProperties.AutomationId="LastPageMenuItem">
+                          Click="ThumbnailMenuItem_Click" AutomationProperties.AutomationId="ThumbnailMenuItem"/>
+                <MenuItem Header="前のページ" Click="PreviousPageMenuItem_Click" AutomationProperties.AutomationId="PreviousPageMenuItem"/>
+                <MenuItem Header="次のページ" Click="NextPageMenuItem_Click" AutomationProperties.AutomationId="NextPageMenuItem"/>
+                <MenuItem Header="最初のページ" Click="FirstPageMenuItem_Click" AutomationProperties.AutomationId="FirstPageMenuItem"/>
+                <MenuItem Header="最後のページ" Click="LastPageMenuItem_Click" AutomationProperties.AutomationId="LastPageMenuItem"/>
                 <Separator/>
                 <MenuItem Header="固定移動・小" AutomationProperties.AutomationId="FixedMoveSmallMenuItem">
-                    <MenuItem Header="戻る" Click="FixedMoveSmallBackwardMenuItem_Click"/ AutomationProperties.AutomationId="FixedMoveSmallBackwardMenuItem">
-                    <MenuItem Header="進む" Click="FixedMoveSmallForwardMenuItem_Click"/ AutomationProperties.AutomationId="FixedMoveSmallForwardMenuItem">
+                    <MenuItem Header="戻る" Click="FixedMoveSmallBackwardMenuItem_Click" AutomationProperties.AutomationId="FixedMoveSmallBackwardMenuItem"/>
+                    <MenuItem Header="進む" Click="FixedMoveSmallForwardMenuItem_Click" AutomationProperties.AutomationId="FixedMoveSmallForwardMenuItem"/>
                 </MenuItem>
                 <MenuItem Header="固定移動・中" AutomationProperties.AutomationId="FixedMoveMediumMenuItem">
-                    <MenuItem Header="戻る" Click="FixedMoveMediumBackwardMenuItem_Click"/ AutomationProperties.AutomationId="FixedMoveMediumBackwardMenuItem">
-                    <MenuItem Header="進む" Click="FixedMoveMediumForwardMenuItem_Click"/ AutomationProperties.AutomationId="FixedMoveMediumForwardMenuItem">
+                    <MenuItem Header="戻る" Click="FixedMoveMediumBackwardMenuItem_Click" AutomationProperties.AutomationId="FixedMoveMediumBackwardMenuItem"/>
+                    <MenuItem Header="進む" Click="FixedMoveMediumForwardMenuItem_Click" AutomationProperties.AutomationId="FixedMoveMediumForwardMenuItem"/>
                 </MenuItem>
                 <MenuItem Header="固定移動・大" AutomationProperties.AutomationId="FixedMoveLargeMenuItem">
-                    <MenuItem Header="戻る" Click="FixedMoveLargeBackwardMenuItem_Click"/ AutomationProperties.AutomationId="FixedMoveLargeBackwardMenuItem">
-                    <MenuItem Header="進む" Click="FixedMoveLargeForwardMenuItem_Click"/ AutomationProperties.AutomationId="FixedMoveLargeForwardMenuItem">
+                    <MenuItem Header="戻る" Click="FixedMoveLargeBackwardMenuItem_Click" AutomationProperties.AutomationId="FixedMoveLargeBackwardMenuItem"/>
+                    <MenuItem Header="進む" Click="FixedMoveLargeForwardMenuItem_Click" AutomationProperties.AutomationId="FixedMoveLargeForwardMenuItem"/>
                 </MenuItem>
             </MenuItem>
 
-            <MenuItem Header="_ブックリスト"/ AutomationProperties.AutomationId="BookListMenuItem">
+            <MenuItem Header="_ブックリスト" AutomationProperties.AutomationId="BookListMenuItem"/>
             <MenuItem Header="_ツール" AutomationProperties.AutomationId="ToolsMenuItem">
                 <MenuItem Header="ツールバーのカスタマイズ..."
-                          Click="CustomizeToolBarMenuItem_Click"/ AutomationProperties.AutomationId="CustomizeToolBarMenuItem">
+                          Click="CustomizeToolBarMenuItem_Click" AutomationProperties.AutomationId="CustomizeToolBarMenuItem"/>
                 <MenuItem Header="キー・マウス操作設定..."
-                          Click="KeyConfigMenuItem_Click"/ AutomationProperties.AutomationId="KeyConfigMenuItem">
+                          Click="KeyConfigMenuItem_Click" AutomationProperties.AutomationId="KeyConfigMenuItem"/>
                 <MenuItem Header="マウスジェスチャー設定..."
-                          Click="GestureConfigMenuItem_Click"/ AutomationProperties.AutomationId="GestureConfigMenuItem">
+                          Click="GestureConfigMenuItem_Click" AutomationProperties.AutomationId="GestureConfigMenuItem"/>
                 <Separator/>
                 <MenuItem Header="ページ移動・先読み・キャッシュ設定..."
-                          Click="PerformanceSettingsMenuItem_Click"/ AutomationProperties.AutomationId="PerformanceSettingsMenuItem">
+                          Click="PerformanceSettingsMenuItem_Click" AutomationProperties.AutomationId="PerformanceSettingsMenuItem"/>
                 <MenuItem Header="画像読み込み設定..."
-                          Click="ImageLoadSettingsMenuItem_Click"/ AutomationProperties.AutomationId="ImageLoadSettingsMenuItem">
+                          Click="ImageLoadSettingsMenuItem_Click" AutomationProperties.AutomationId="ImageLoadSettingsMenuItem"/>
                 <Separator/>
                 <MenuItem Header="Susie読み込み方式（次回起動時に反映）" AutomationProperties.AutomationId="SusieLoaderModeMenuItem">
                     <MenuItem x:Name="SusieStandardOnlyMenuItem"
                               Header="標準ローダーのみ"
                               IsCheckable="True"
-                              Click="SusieStandardOnlyMenuItem_Click"/ AutomationProperties.AutomationId="SusieStandardOnlyMenuItem">
+                              Click="SusieStandardOnlyMenuItem_Click" AutomationProperties.AutomationId="SusieStandardOnlyMenuItem"/>
                     <MenuItem x:Name="SusieStandardFirstMenuItem"
                               Header="標準ローダー優先（失敗時にSusie）"
                               IsCheckable="True"
-                              Click="SusieStandardFirstMenuItem_Click"/ AutomationProperties.AutomationId="SusieStandardFirstMenuItem">
+                              Click="SusieStandardFirstMenuItem_Click" AutomationProperties.AutomationId="SusieStandardFirstMenuItem"/>
                     <MenuItem x:Name="SusieFirstMenuItem"
                               Header="Susie優先（失敗時に標準）"
                               IsCheckable="True"
-                              Click="SusieFirstMenuItem_Click"/ AutomationProperties.AutomationId="SusieFirstMenuItem">
+                              Click="SusieFirstMenuItem_Click" AutomationProperties.AutomationId="SusieFirstMenuItem"/>
                     <MenuItem x:Name="SusieOnlyMenuItem"
                               Header="Susieのみ"
                               IsCheckable="True"
-                              Click="SusieOnlyMenuItem_Click"/ AutomationProperties.AutomationId="SusieOnlyMenuItem">
+                              Click="SusieOnlyMenuItem_Click" AutomationProperties.AutomationId="SusieOnlyMenuItem"/>
                 </MenuItem>
                 <MenuItem Header="Susieプラグイン管理..."
-                          Click="PluginManagerMenuItem_Click"/ AutomationProperties.AutomationId="PluginManagerMenuItem">
+                          Click="PluginManagerMenuItem_Click" AutomationProperties.AutomationId="PluginManagerMenuItem"/>
             </MenuItem>
-            <MenuItem Header="_ヘルプ"/ AutomationProperties.AutomationId="HelpMenuItem">
+            <MenuItem Header="_ヘルプ" AutomationProperties.AutomationId="HelpMenuItem"/>
         </Menu>
 
         <!-- ツールバー -->

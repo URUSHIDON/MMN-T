@@ -32,22 +32,6 @@ function Find-ByAutomationId {
     return $Parent.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $condition)
 }
 
-function Normalize-MenuName {
-    param([string]$Value)
-    if ($null -eq $Value) { return '' }
-    $normalized = $Value.Trim()
-    # 末尾の (&V) / (V) のようなアクセスキー表記を除去する。
-    $openParen = $normalized.LastIndexOf('(')
-    if ($openParen -ge 0 -and $normalized.EndsWith(')')) {
-        $suffix = $normalized.Substring($openParen + 1, $normalized.Length - $openParen - 2).Trim()
-        $ampersand = [string][char]38
-        if ($suffix.Length -eq 1 -or ($suffix.Length -eq 2 -and $suffix.StartsWith($ampersand))) {
-            $normalized = $normalized.Substring(0, $openParen).Trim()
-        }
-    }
-    $normalized = $normalized.Replace('_', '').Replace([string][char]38, '')
-    return $normalized.Trim()
-}
 function Find-MenuItemByAutomationId {
     param([System.Windows.Automation.AutomationElement]$Parent, [string]$AutomationId)
     $idCondition = New-Object System.Windows.Automation.PropertyCondition(

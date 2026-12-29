@@ -17,7 +17,6 @@ jobs:
     steps:
       - name: ソースを取得
         uses: actions/checkout@v7
-
         with:
           fetch-depth: 0
 
