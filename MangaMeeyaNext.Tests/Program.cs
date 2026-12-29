@@ -139,6 +139,7 @@ internal static class Program
         Run("書庫デコード一時保存先はsettings.jsonへ保存・復元される", () =>
         {
             string directory = Path.Combine(Path.GetTempPath(), $"MangaMeeyaNext.DecodeTempSettings.{Guid.NewGuid():N}");
+            string settingsPath = Path.Combine(directory, "settings.json");
             string configured = Path.Combine(directory, ".", "decode");
             try
             {
@@ -147,9 +148,15 @@ internal static class Program
                 string expected = Path.GetFullPath(configured);
                 Equal(expected, settings.DecodeTemporaryDirectory);
 
-                string json = System.Text.Json.JsonSerializer.Serialize(settings);
-                AppSettings restored = System.Text.Json.JsonSerializer.Deserialize<AppSettings>(json)!;
-                restored.Normalize();
+                AppSettings.SaveToFile(
+                    settingsPath,
+                    System.Text.Json.JsonSerializer.Serialize(settings));
+                AppSettings restored = AppSettings.LoadFromFile(
+                    settingsPath,
+                    () => new AppSettings(),
+                    value => value.Normalize(),
+                    out string? warning);
+                Equal(null, warning);
                 Equal(expected, restored.DecodeTemporaryDirectory);
             }
             finally
