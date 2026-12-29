@@ -58,7 +58,6 @@ namespace MangaMeeyaNext
         private CancellationTokenSource? _pageSeekCts;
         private CancellationTokenSource? _lastPageNavigationCts;
         private CancellationTokenSource? _pageNormalizationCts;
-        private CancellationTokenSource? _pageNavigationCts;
 
         private sealed record ArchiveImageSource(
             ArchiveImageCollection Collection,
@@ -508,7 +507,6 @@ namespace MangaMeeyaNext
             var requestCts = new CancellationTokenSource();
             _archiveOpenCts = requestCts;
             CancelPendingPageSeek();
-            _pendingPageDelta = 0;
             int requestId = ++_sourceOpenRequestId;
             Func<string, bool> candidatePredicate = CreateImageCandidatePredicate();
             Mouse.OverrideCursor = Cursors.Wait;
@@ -570,7 +568,7 @@ namespace MangaMeeyaNext
 
                 _landscapeImageCache.Clear();
                 _previousDisplayStartCache.Clear();
-                _pendingPageDelta = 0;
+                _pageNavigation.Cancel();
                 _currentIndex = 0;
                 _lastNavigationDirection = 1;
                 MemoryLifecycleDiagnostics.Record(
@@ -766,7 +764,6 @@ namespace MangaMeeyaNext
                 selectedIndex >= 0 && selectedIndex < _imageFiles.Count)
             {
                 CancelPendingPageSeek();
-                _pendingPageDelta = 0;
                 int navigationRequest = _navigationRequestId;
                 int sourceRequest = _sourceOpenRequestId;
                 var requestCts = new CancellationTokenSource();
@@ -832,7 +829,6 @@ namespace MangaMeeyaNext
             _archiveOpenCts?.Cancel();
             _folderEnumerationCts?.Cancel();
             CancelPendingPageSeek();
-            _pendingPageDelta = 0;
             _displayRequestId++;
             _displayLoadCts?.Cancel();
             CancelPrefetch();
@@ -874,7 +870,6 @@ namespace MangaMeeyaNext
             _archiveOpenCts?.Cancel();
             _folderEnumerationCts?.Cancel();
             CancelPendingPageSeek();
-            _pendingPageDelta = 0;
             var requestCts = new CancellationTokenSource();
             _folderEnumerationCts = requestCts;
             Func<string, bool> candidatePredicate = CreateImageCandidatePredicate();
@@ -924,7 +919,7 @@ namespace MangaMeeyaNext
                 _imageFiles = files;
                 _landscapeImageCache.Clear();
                 _previousDisplayStartCache.Clear();
-                _pendingPageDelta = 0;
+                _pageNavigation.Cancel();
                 _currentIndex = selectedFile == null
                     ? 0
                     : _imageFiles.FindIndex(file =>
@@ -1462,129 +1457,70 @@ namespace MangaMeeyaNext
             ZoomStatusText.Text = $"倍率: {scale:P0}";
         }
 
-        private int _pendingPageDelta;
-        private bool _isProcessingNavigation;
+        private readonly PageNavigationCoordinator _pageNavigation = new();
 
         private async void MovePage(int offset)
         {
             if (_imageFiles.Count == 0 || offset == 0 || _closeCleanupStarted) return;
 
-            // 同じ方向への連続入力は進行中の寸法判定を共有し、逆方向へ転じた場合だけ待機を解除する。
-            bool continuesSameDirection = _isProcessingNavigation &&
-                _pendingPageDelta != 0 &&
-                Math.Sign(_pendingPageDelta) == Math.Sign(offset);
-            CancelPendingPageSeek(cancelPageNavigation: !continuesSameDirection);
-            _pendingPageDelta = PageMovementDelta.Accumulate(_pendingPageDelta, offset);
-            if (_isProcessingNavigation) return;
+            // ページ指定・最終ページ要求を無効化する。ページ送り同士の直列化と反転は調停器に任せる。
+            CancelPendingPageSeek(cancelPageNavigation: false);
+            await _pageNavigation.EnqueueAsync(
+                offset,
+                ProcessPageNavigationStepAsync,
+                ShowPageNavigationError,
+                () => !_closeCleanupStarted && _imageFiles.Count > 0);
+        }
 
-            _isProcessingNavigation = true;
-            try
+        private async Task<PageNavigationStepResult> ProcessPageNavigationStepAsync(
+            int direction,
+            CancellationToken cancellationToken)
+        {
+            int currentIndex = _currentIndex;
+            int sourceRequest = _sourceOpenRequestId;
+            if (direction < 0 && currentIndex <= 0)
+                return PageNavigationStepResult.Stop;
+
+            if (_spreadMode && direction > 0)
             {
-                while (_pendingPageDelta != 0 && !_closeCleanupStarted && _imageFiles.Count > 0)
-                {
-                    int direction = Math.Sign(_pendingPageDelta);
-                    int currentIndex = _currentIndex;
-                    int sourceRequest = _sourceOpenRequestId;
-                    if (direction < 0 && currentIndex <= 0)
-                    {
-                        _pendingPageDelta = 0;
-                        break;
-                    }
-
-                    var navigationCts = new CancellationTokenSource();
-                    _pageNavigationCts = navigationCts;
-                    try
-                    {
-                        if (_spreadMode && direction > 0)
-                        {
-                            await EnsureLandscapeImagesAsync(
-                                currentIndex,
-                                Math.Min(_imageFiles.Count - 1, currentIndex + 1),
-                                navigationCts.Token);
-                        }
-                        else if (_spreadMode && direction < 0 &&
-                            !_previousDisplayStartCache.ContainsKey(currentIndex))
-                        {
-                            // 直接ページ指定などで履歴がない場合だけ、過去の寸法情報を非同期で準備する。
-                            await EnsureLandscapeImagesAsync(
-                                0, currentIndex - 1, navigationCts.Token);
-                        }
-                    }
-                    catch (OperationCanceledException) when (
-                        navigationCts.IsCancellationRequested ||
-                        sourceRequest != _sourceOpenRequestId ||
-                        _closeCleanupStarted)
-                    {
-                        // 逆方向への入力・ソース切替で古くなった待機だけを解除する。
-                        // 後続ページ操作が残っていれば、最新のソースと位置でループを続ける。
-                        if (_pendingPageDelta == 0 || _closeCleanupStarted || _imageFiles.Count == 0)
-                        {
-                            _pendingPageDelta = 0;
-                            break;
-                        }
-                        continue;
-                    }
-                    catch (Exception ex)
-                    {
-                        _pendingPageDelta = 0;
-                        ShowPageNavigationError(ex);
-                        break;
-                    }
-                    finally
-                    {
-                        if (ReferenceEquals(_pageNavigationCts, navigationCts))
-                            _pageNavigationCts = null;
-                        navigationCts.Dispose();
-                    }
-
-                    if (sourceRequest != _sourceOpenRequestId)
-                    {
-                        // ソース切替直後に新しいソースへのページ操作が入っていれば、それを捨てない。
-                        if (_pendingPageDelta == 0 || _closeCleanupStarted || _imageFiles.Count == 0)
-                        {
-                            _pendingPageDelta = 0;
-                            break;
-                        }
-                        continue;
-                    }
-
-                    // 読み込み待ち中に方向が反転／キャンセルされた場合、古い方向へは進まない。
-                    if (_pendingPageDelta == 0)
-                        break;
-                    if (Math.Sign(_pendingPageDelta) != direction)
-                        continue;
-
-                    if (currentIndex != _currentIndex)
-                        continue;
-
-                    int next = direction > 0
-                        ? DisplayLayoutPlanner.FindNextStartIndex(
-                            _imageFiles.Count, currentIndex, _spreadMode, _coverAlone, IsLandscapeImage)
-                        : FindPreviousDisplayStartIndex(currentIndex);
-
-                    _pendingPageDelta -= direction;
-                    if (next >= 0 && next < _imageFiles.Count)
-                    {
-                        if (direction > 0)
-                            _previousDisplayStartCache[next] = currentIndex;
-                        else
-                            _previousDisplayStartCache[currentIndex] = next;
-                    }
-                    if (next < 0 || next >= _imageFiles.Count)
-                    {
-                        _pendingPageDelta = 0;
-                        break;
-                    }
-
-                    _lastNavigationDirection = direction;
-                    _currentIndex = next;
-                    ShowCurrentImage();
-                }
+                await EnsureLandscapeImagesAsync(
+                    currentIndex,
+                    Math.Min(_imageFiles.Count - 1, currentIndex + 1),
+                    cancellationToken);
             }
-            finally
+            else if (_spreadMode && direction < 0 &&
+                !_previousDisplayStartCache.ContainsKey(currentIndex))
             {
-                _isProcessingNavigation = false;
+                // 直接ページ指定などで履歴がない場合だけ、過去の寸法情報を非同期で準備する。
+                await EnsureLandscapeImagesAsync(
+                    0, currentIndex - 1, cancellationToken);
             }
+
+            if (sourceRequest != _sourceOpenRequestId)
+                return PageNavigationStepResult.Retry;
+
+            int pendingDelta = _pageNavigation.PendingDelta;
+            if (pendingDelta == 0)
+                return PageNavigationStepResult.Stop;
+            if (Math.Sign(pendingDelta) != direction || currentIndex != _currentIndex)
+                return PageNavigationStepResult.Retry;
+
+            int next = direction > 0
+                ? DisplayLayoutPlanner.FindNextStartIndex(
+                    _imageFiles.Count, currentIndex, _spreadMode, _coverAlone, IsLandscapeImage)
+                : FindPreviousDisplayStartIndex(currentIndex);
+            if (next < 0 || next >= _imageFiles.Count)
+                return PageNavigationStepResult.Stop;
+
+            if (direction > 0)
+                _previousDisplayStartCache[next] = currentIndex;
+            else
+                _previousDisplayStartCache[currentIndex] = next;
+
+            _lastNavigationDirection = direction;
+            _currentIndex = next;
+            ShowCurrentImage();
+            return PageNavigationStepResult.Moved;
         }
 
         private void FixedMoveSmallBackwardMenuItem_Click(object sender, RoutedEventArgs e) => ExecuteCommand("FixedMoveSmallBackward");
@@ -1604,7 +1540,6 @@ namespace MangaMeeyaNext
             if (_imageFiles.Count > 0)
             {
                 CancelPendingPageSeek();
-                _pendingPageDelta = 0;
                 _currentIndex = 0;
                 ShowCurrentImage();
             }
@@ -1616,7 +1551,7 @@ namespace MangaMeeyaNext
             CancelPendingPageSeek();
             int sourceRequest = _sourceOpenRequestId;
             int navigationRequest = _navigationRequestId;
-            _pendingPageDelta = 0;
+            _pageNavigation.Cancel();
             var requestCts = new CancellationTokenSource();
             _lastPageNavigationCts = requestCts;
             try
@@ -1683,7 +1618,7 @@ namespace MangaMeeyaNext
             _lastPageNavigationCts?.Cancel();
             _pageNormalizationCts?.Cancel();
             if (cancelPageNavigation)
-                _pageNavigationCts?.Cancel();
+                _pageNavigation.Cancel();
         }
 
         private async void PageSeekSlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
@@ -1692,11 +1627,10 @@ namespace MangaMeeyaNext
             int requestId = ++_pageSeekRequestId;
             int navigationRequest = ++_navigationRequestId;
             int sourceRequest = _sourceOpenRequestId;
-            _pendingPageDelta = 0;
+            _pageNavigation.Cancel();
             _pageSeekCts?.Cancel();
             _lastPageNavigationCts?.Cancel();
             _pageNormalizationCts?.Cancel();
-            _pageNavigationCts?.Cancel();
             var requestCts = new CancellationTokenSource();
             _pageSeekCts = requestCts;
             try
@@ -1712,7 +1646,7 @@ namespace MangaMeeyaNext
 
                 if (target != _currentIndex)
                 {
-                    _pendingPageDelta = 0;
+                    _pageNavigation.Cancel();
                     _currentIndex = target;
                     ShowCurrentImage();
                 }
@@ -1750,7 +1684,7 @@ namespace MangaMeeyaNext
                 CancelPendingPageSeek();
                 int navigationRequest = _navigationRequestId;
                 int sourceRequest = _sourceOpenRequestId;
-                _pendingPageDelta = 0;
+                _pageNavigation.Cancel();
                 var requestCts = new CancellationTokenSource();
                 _pageNormalizationCts = requestCts;
                 try
@@ -1762,7 +1696,7 @@ namespace MangaMeeyaNext
                         sourceRequest != _sourceOpenRequestId ||
                         _closeCleanupStarted)
                         return;
-                    _pendingPageDelta = 0;
+                    _pageNavigation.Cancel();
                     _currentIndex = target;
                     ShowCurrentImage();
                 }
@@ -2062,7 +1996,7 @@ namespace MangaMeeyaNext
             if (_currentIndex >= 0)
             {
                 int sourceRequest = _sourceOpenRequestId;
-                _pendingPageDelta = 0;
+                _pageNavigation.Cancel();
                 _previousDisplayStartCache.Clear();
                 var requestCts = new CancellationTokenSource();
                 _pageNormalizationCts = requestCts;
@@ -2075,7 +2009,7 @@ namespace MangaMeeyaNext
                         sourceRequest != _sourceOpenRequestId || _closeCleanupStarted)
                         return;
 
-                    _pendingPageDelta = 0;
+                    _pageNavigation.Cancel();
                     _currentIndex = target;
                     ShowCurrentImage();
                 }
