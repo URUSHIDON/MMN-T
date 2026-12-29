@@ -241,6 +241,17 @@ jobs:
           dotnet run --project MangaMeeyaNext.Tests/MangaMeeyaNext.Tests.csproj --configuration Release
           if ($LASTEXITCODE -ne 0) { throw "自動テストまたはSusieBridgeProcessManager結合テストに失敗しました" }
 
+      - name: 実RAR・実在Susie・ImageCacheService統合テスト
+        shell: pwsh
+        run: |
+          $env:MMN_REAL_RAR_FIXTURE_DIR = (Resolve-Path "artifacts/real-rar").Path
+          $env:MMN_SUSIE_BRIDGE_X86 = (Resolve-Path "bin/Release/net10.0-windows/SusieBridge/x86/SusieBridge.exe").Path
+          $env:MMN_SUSIE_REAL_IFPNG_X86 = (Resolve-Path "artifacts/real-ifpng/ifpng.spi").Path
+          $env:MMN_SUSIE_BRIDGE_X64 = (Resolve-Path "bin/Release/net10.0-windows/SusieBridge/x64/SusieBridge.exe").Path
+          $env:MMN_SUSIE_REAL_IFPNG_X64 = (Resolve-Path "artifacts/real-ifpng/ifpng.sph").Path
+          dotnet run --project MangaMeeyaNext.IntegrationTests/MangaMeeyaNext.IntegrationTests.csproj --configuration Release
+          if ($LASTEXITCODE -ne 0) { throw "実RAR・Susie・ImageCacheService統合テストに失敗しました" }
+
       - name: x86/x64プロセス起動・名前付きパイプ相互接続テスト
         shell: pwsh
         run: |
