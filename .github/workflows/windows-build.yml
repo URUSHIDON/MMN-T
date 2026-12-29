@@ -1,5 +1,9 @@
 name: Windows Build
 
+# All jobs only need to read repository contents.
+permissions:
+  contents: read
+
 on:
   push:
     branches: [ main ]
