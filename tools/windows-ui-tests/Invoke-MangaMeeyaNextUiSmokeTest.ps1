@@ -57,19 +57,23 @@ function Find-MenuItemByName {
         [System.Windows.Automation.AutomationElement]::ControlTypeProperty,
         [System.Windows.Automation.ControlType]::MenuItem)
     $items = $Parent.FindAll([System.Windows.Automation.TreeScope]::Descendants, $typeCondition)
+    $availableNames = @()
     for ($i = 0; $i -lt $items.Count; $i++) {
         $item = $items.Item($i)
         $actualName = [string]$item.Current.Name
-        # WPFのAccessText/アクセラレーター表記は環境やUIAプロバイダーにより
-        # Nameへ "_" が残る場合があるため、表示名を正規化して照合する。
-        $normalizedActualName = ($actualName -replace '[_&]', '').Trim()
-        $normalizedExpectedName = ($Name -replace '[_&]', '').Trim()
+        if (-not [string]::IsNullOrWhiteSpace($actualName)) {
+            $availableNames += $actualName
+        }
+        # アクセラレーター表記 (&T) / (T) と "_" / "&" を共通ルールで正規化する。
+        $normalizedActualName = Normalize-MenuName -Value $actualName
+        $normalizedExpectedName = Normalize-MenuName -Value $Name
         if ([string]::Equals($normalizedActualName, $normalizedExpectedName,
                 [System.StringComparison]::OrdinalIgnoreCase)) {
             return $item
         }
     }
-    return $null
+    $names = ($availableNames | Select-Object -Unique) -join ' | '
+    throw "メニュー項目が見つかりません: $Name。UIA取得名: $names"
 }
 
 function Get-ProcessWindows {
