@@ -601,7 +601,7 @@ try {
     # 固定移動の期待値（設定値×2ページ）を評価してはいけない。
     $spreadStatus = Wait-For -TimeoutSeconds 15 -Description '見開き表示への切り替え' -Condition {
         $status = Get-CurrentPageStatusText -ProcessId $process.Id
-        $expectedPattern = "^ページ:\\s*\\d+-\\d+\\s*/\\s*$PageCount$"
+        $expectedPattern = "^ページ:\s*\d+-\d+\s*/\s*$PageCount$"
         if ($status -match $expectedPattern) { return $status }
         return $null
     }
