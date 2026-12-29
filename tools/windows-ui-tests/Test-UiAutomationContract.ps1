@@ -45,8 +45,10 @@ if ($finderBody -notmatch 'ControlType\]::MenuItem') {
     throw 'AutomationId取得後にMenuItem型を検証する必要があります。'
 }
 if ($script -notmatch 'MenuBarVisible\s*=\s*\$true' -or
-    $script -notmatch 'WriteAllBytes\(\$settingsFilePath,\s*\$originalSettingsBytes\)') {
-    throw 'UIスモークテストはメニューバー表示を保証し、settings.jsonを完全復元する必要があります。'
+    $script -notmatch 'Copy-Item -LiteralPath \$settingsDirectory -Destination \$settingsBackupDirectory -Recurse' -or
+    $script -notmatch 'Copy-Item -LiteralPath \$settingsBackupDirectory -Destination \$appDataRoot -Recurse' -or
+    $script -notmatch 'Remove-Item -LiteralPath \$settingsDirectory -Recurse -Force') {
+    throw 'UIスモークテストはメニューバー表示を保証し、設定フォルダー全体を完全復元する必要があります。'
 }
 Write-Host "[成功] MenuItem $($menuItems.Count) 件のAutomationIdが設定され、重複がありません"
 Write-Host "[成功] UIスモークテストのAutomationId $($references.Count) 件がXAMLに存在します"
