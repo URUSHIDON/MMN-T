@@ -375,7 +375,8 @@
 
 
 
-| F-16 | 書庫エントリからSusieメモリ入力までの結合 | ZIP/RAR5内.tstエントリをカスタム拡張子フィルターで列挙し、Bridgeメモリ入力経由で画像をデコード | x86/x64で書庫エントリ→Susie GetPicture(flag=1)→DIB→Freeze済みBitmapSourceまで成功 | PR #125でCI確認予定 |
+| F-16 | 書庫エントリからSusieメモリ入力までの結合 | ZIP/RAR5内.tstエントリをカスタム拡張子フィルターで列挙し、Bridgeメモリ入力経由で画像をデコード | x86/x64で書庫エントリ→Susie GetPicture(flag=1)→DIB→Freeze済みBitmapSourceまで成功 | CI成功（run 52514352926、191件成功/0件失敗） |
+| F-17 | RAR5書庫の列挙・展開・ヘッダー解析 | CIで生成する最小の非圧縮RAR5書庫を開き、画像/非画像エントリの列挙、画像データの読み出し、非シーク可能ヘッダーストリームの寸法解析を実行 | RAR5ヘッダーとCRCが検証され、画像だけが列挙され、元データと一致する画像バイト列および2x2寸法を取得できる | CI成功（run 52514352926、191件成功/0件失敗） |
 
 | F-15 | Susieネイティブメモリ入力 | x86/x64テストIF DLLでGetPictureInfo/GetPictureのflag=1呼び出し、データ長、返却DIBを確認 | 両アーキテクチャでメモリ入力データが正しく渡り、DIBが返る。Releaseビルドと全自動テスト成功 | CI成功（run 51009154124、70件成功/0件失敗） |
 
@@ -399,7 +400,7 @@
 | E-91 | リロード後の置換プラグイン | E-89/E-90完了後にSusieOnlyで画像を開く | 新しいプラグイン一覧のBridgeで画像をデコードできる | CI成功（run 51001984759） |
 | E-92 | 読み込み中の終了・破棄競合 | Bridge起動済みローダーで画像読み込み中にDisposeAsyncを要求し、終了待機中に新しい読み込みも開始する | 進行中の読み込み完了後にBridge/パイプを解放し、待機中の新規要求は破棄後にObjectDisposedException等で拒否する。二重Disposeも安全 | CI成功（run 51005441074、x86/x64、68件成功/0件失敗） |
 | E-95 | GetPictureInfoメモリ入力 | x86/x64ネイティブIF DLLへ7バイトのメモリデータを渡す | flag=1、length=7で呼び出され、テストDLLが320x240を返す。Bridge内バッファはAPI復帰後に解放 | CI成功（run 51009154124） |
-| E-97 | 書庫内Susie拡張子のメモリ入力 | ZIP/RAR5内の独自拡張子画像（.tst）をArchiveImageCollectionで列挙し、SusieImageLoaderServiceへメモリ入力する | プラグイン対応拡張子が書庫一覧に含まれ、GetPicture(flag=1)で2x2 DIBを取得し、Freeze済み画像になる | PR #125でCI確認予定（x86/x64） |
+| E-97 | 書庫内Susie拡張子のメモリ入力 | ZIP/RAR5内の独自拡張子画像（.tst）をArchiveImageCollectionで列挙し、SusieImageLoaderServiceへメモリ入力する | プラグイン対応拡張子が書庫一覧に含まれ、GetPicture(flag=1)で2x2 DIBを取得し、Freeze済み画像になる | CI成功（run 52514352926、x86/x64） |
 | E-96 | GetPictureメモリ入力 | x86/x64ネイティブIF DLLへ7バイトのメモリデータを渡す | flag=1、length=7で呼び出され、既知の2x2 DIBが返り、通常のペイロード転送と同じ結果になる | CI成功（run 51009154124） |
 | E-94 | Bridgeメモリ入力ペイロード転送 | GetPicture/GetPictureInfo要求にInputIsMemoryと生データを付けて送受信し、長さ不一致・上限超過・途中切断も試す | JSON制御フレーム直後の生データをInputLength分だけ受信し、欠落・不正・512MiB超過は割り当て/利用前に拒否する | CI成功（run 51007490509、70件成功/0件失敗） |
 | E-93 | Bridge再起動を挟む連続タイムアウト | 同一プラグインでGetPictureを3回タイムアウトさせ、その都度Bridgeを再起動する | 起動Pingでは障害履歴が消えず、3回目で当該プラグインだけがセッション内無効化され、別プラグインは継続動作する | CI成功（run 51006090273、x86/x64、68件成功/0件失敗） |
