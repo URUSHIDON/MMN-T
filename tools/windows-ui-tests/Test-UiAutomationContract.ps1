@@ -58,5 +58,18 @@ if ($script -notmatch 'MenuBarVisible\s*=\s*\$true' -or
     $script -notmatch '復元に失敗しました。バックアップを手動で確認してください') {
     throw 'UIスモークテストはメニューバー表示を保証し、設定フォルダー全体を完全復元する必要があります。'
 }
+$nestedStart = $script.IndexOf('function Invoke-NestedMenuItem')
+$nestedEnd = $script.IndexOf('function Read-FixedMoveCounts', $nestedStart)
+if ($nestedStart -lt 0 -or $nestedEnd -le $nestedStart) { throw '階層メニュー操作関数が見つかりません。' }
+$nestedBody = $script.Substring($nestedStart, $nestedEnd - $nestedStart)
+if (-not $nestedBody.Contains('Expand-MenuItem -MainWindow $MainWindow -AutomationId $TopLevelAutomationId') -or
+    -not $nestedBody.Contains('Expand-MenuItem -MainWindow $MainWindow -AutomationId $ParentAutomationId') -or
+    -not $nestedBody.Contains('サブメニュー項目の準備') -or
+    -not $nestedBody.Contains('candidate.Current.IsEnabled') -or
+    -not $script.Contains('function Get-CurrentPageStatusText') -or
+    -not $script.Contains('Get-ProcessWindows -ProcessId $ProcessId') -or
+    -not $script.Contains("Current.Name -eq 'MangaMeeya Next'")) {
+    throw '階層メニューは各階層の展開完了・子項目の操作可能状態を待ち、ページ状態は最新のUIA要素から取得する必要があります。'
+}
 Write-Host "[成功] MenuItem $($menuItems.Count) 件のAutomationIdが設定され、重複がありません"
 Write-Host "[成功] UIスモークテストのAutomationId $($references.Count) 件がXAMLに存在します"

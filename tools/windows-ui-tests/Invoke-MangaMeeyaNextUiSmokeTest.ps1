@@ -201,14 +201,31 @@ function Invoke-NestedMenuItem {
         [string]$ParentAutomationId,
         [string]$ChildAutomationId
     )
-    $topLevel = Find-MenuItemByAutomationId -Parent $MainWindow -AutomationId $TopLevelAutomationId
-    $topPattern = $topLevel.GetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern)
-    if ($topPattern.Current.ExpandCollapseState -ne [System.Windows.Automation.ExpandCollapseState]::Expanded) { $topPattern.Expand() }
-    $parent = Find-MenuItemByAutomationId -Parent $topLevel -AutomationId $ParentAutomationId
-    $parentPattern = $parent.GetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern)
-    if ($parentPattern.Current.ExpandCollapseState -ne [System.Windows.Automation.ExpandCollapseState]::Expanded) { $parentPattern.Expand() }
-    $child = Find-MenuItemByAutomationId -Parent $parent -AutomationId $ChildAutomationId
-    $child.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+
+    # WPFの階層メニューは展開直後にPopup HWND/UIAツリーが非同期で構築される。
+    # Expandを呼ぶだけで次の階層を探さず、各階層のExpanded状態を再取得して確認する。
+    Expand-MenuItem -MainWindow $MainWindow -AutomationId $TopLevelAutomationId
+    Expand-MenuItem -MainWindow $MainWindow -AutomationId $ParentAutomationId
+
+    # 子項目がUIAツリーへ現れ、操作可能になるまで最新のWindow群から再検索する。
+    $child = Wait-For -TimeoutSeconds 8 -Description "サブメニュー項目の準備: $ChildAutomationId" -Condition {
+        try {
+            $candidate = Find-MenuItemByAutomationId -Parent $MainWindow -AutomationId $ChildAutomationId
+            if ($null -ne $candidate -and $candidate.Current.IsEnabled) {
+                return $candidate
+            }
+        }
+        catch { }
+        return $null
+    }
+
+    try {
+        $invokePattern = $child.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern)
+        $invokePattern.Invoke()
+    }
+    catch {
+        throw "サブメニュー項目 '$ChildAutomationId' を実行できませんでした。IsEnabled=$($child.Current.IsEnabled), Name='$($child.Current.Name)'。原因: $($_.Exception.Message)"
+    }
 }
 
 function Read-FixedMoveCounts {
@@ -305,6 +322,23 @@ function Set-FixedMoveCounts {
             }
         }
     }
+}
+
+function Get-CurrentPageStatusText {
+    param([int]$ProcessId)
+
+    # UIA要素は画面遷移後に古くなる場合があるため、呼び出しごとにRootElementから再取得する。
+    $window = $null
+    foreach ($candidateWindow in (Get-ProcessWindows -ProcessId $ProcessId)) {
+        if ($candidateWindow.Current.Name -eq 'MangaMeeya Next') {
+            $window = $candidateWindow
+            break
+        }
+    }
+    if ($null -eq $window) { return $null }
+    $status = Find-ByAutomationId -Parent $window -AutomationId 'PageStatusText'
+    if ($null -eq $status) { return $null }
+    return [string]$status.Current.Name
 }
 
 function Get-PageStartNumber {
@@ -563,7 +597,7 @@ try {
     }
 
     $finalStatus = Wait-For -TimeoutSeconds 30 -Description '連続シーク後のページ位置更新' -Condition {
-        $name = $pageStatus.Current.Name
+        $name = Get-CurrentPageStatusText -ProcessId $process.Id
         if ($name -match '^ページ:\s*(\d+)' -and
             [int]$matches[1] -gt [int]($PageCount * 0.5) -and
             $name -match ('/ ' + $PageCount + '$')) {
@@ -571,14 +605,18 @@ try {
         }
         return $null
     }
-
     $fixedMoveLevels = @(
         [pscustomobject]@{ Name = "固定移動・小"; ParentId = "FixedMoveSmallMenuItem"; ForwardId = "FixedMoveSmallForwardMenuItem"; BackwardId = "FixedMoveSmallBackwardMenuItem"; Pages = $fixedMoveCounts.Small },
         [pscustomobject]@{ Name = "固定移動・中"; ParentId = "FixedMoveMediumMenuItem"; ForwardId = "FixedMoveMediumForwardMenuItem"; BackwardId = "FixedMoveMediumBackwardMenuItem"; Pages = $fixedMoveCounts.Medium },
         [pscustomobject]@{ Name = "固定移動・大"; ParentId = "FixedMoveLargeMenuItem"; ForwardId = "FixedMoveLargeForwardMenuItem"; BackwardId = "FixedMoveLargeBackwardMenuItem"; Pages = $fixedMoveCounts.Large }
     )
     foreach ($level in $fixedMoveLevels) {
-        $beforePage = Get-PageStartNumber -StatusText $pageStatus.Current.Name
+        $beforeStatus = Wait-For -TimeoutSeconds 8 -Description "$($level.Name) 実行前のページ状態" -Condition {
+            $currentStatus = Get-CurrentPageStatusText -ProcessId $process.Id
+            if (-not [string]::IsNullOrWhiteSpace($currentStatus)) { return $currentStatus }
+            return $null
+        }
+        $beforePage = Get-PageStartNumber -StatusText $beforeStatus
         $pageDelta = [int]$level.Pages * 2
         if ($beforePage + $pageDelta -gt $PageCount) {
             Write-Warning "$($level.Name) は設定枚数が大きく、テスト書庫の末尾を越えるため移動確認をスキップ"
@@ -587,19 +625,33 @@ try {
 
         Invoke-NestedMenuItem -MainWindow $mainWindow -TopLevelAutomationId 'NavigationMenuItem' -ParentAutomationId $level.ParentId -ChildAutomationId $level.ForwardId
         $expectedForwardPage = $beforePage + $pageDelta
-        $forwardStatus = Wait-For -TimeoutSeconds 30 -Description "$($level.Name) の進む動作" -Condition {
-            $name = $pageStatus.Current.Name
-            $match = [regex]::Match($name, "^ページ:\s*(\d+)")
-            if ($match.Success -and [int]$match.Groups[1].Value -eq $expectedForwardPage) { return $name }
-            return $null
+        $script:UiSmokeLastObservedStatus = '(未取得)'
+        try {
+            $forwardStatus = Wait-For -TimeoutSeconds 30 -Description "$($level.Name) の進む動作" -Condition {
+                $name = Get-CurrentPageStatusText -ProcessId $process.Id
+                if (-not [string]::IsNullOrWhiteSpace($name)) { $script:UiSmokeLastObservedStatus = $name }
+                $match = [regex]::Match([string]$name, "^ページ:\s*(\d+)")
+                if ($match.Success -and [int]$match.Groups[1].Value -eq $expectedForwardPage) { return $name }
+                return $null
+            }
+        }
+        catch {
+            throw "$($level.Name) の進む動作を確認できませんでした。開始=$beforeStatus / 期待ページ=$expectedForwardPage / 最終観測=$script:UiSmokeLastObservedStatus。UIA操作またはページ移動処理を確認してください。原因: $($_.Exception.Message)"
         }
 
         Invoke-NestedMenuItem -MainWindow $mainWindow -TopLevelAutomationId 'NavigationMenuItem' -ParentAutomationId $level.ParentId -ChildAutomationId $level.BackwardId
-        $returnedStatus = Wait-For -TimeoutSeconds 30 -Description "$($level.Name) の戻る動作" -Condition {
-            $name = $pageStatus.Current.Name
-            $match = [regex]::Match($name, "^ページ:\s*(\d+)")
-            if ($match.Success -and [int]$match.Groups[1].Value -eq $beforePage) { return $name }
-            return $null
+        $script:UiSmokeLastObservedStatus = '(未取得)'
+        try {
+            $returnedStatus = Wait-For -TimeoutSeconds 30 -Description "$($level.Name) の戻る動作" -Condition {
+                $name = Get-CurrentPageStatusText -ProcessId $process.Id
+                if (-not [string]::IsNullOrWhiteSpace($name)) { $script:UiSmokeLastObservedStatus = $name }
+                $match = [regex]::Match([string]$name, "^ページ:\s*(\d+)")
+                if ($match.Success -and [int]$match.Groups[1].Value -eq $beforePage) { return $name }
+                return $null
+            }
+        }
+        catch {
+            throw "$($level.Name) の戻る動作を確認できませんでした。開始=$beforeStatus / 期待ページ=$beforePage / 最終観測=$script:UiSmokeLastObservedStatus。UIA操作またはページ移動処理を確認してください。原因: $($_.Exception.Message)"
         }
         Write-Host "[成功] $($level.Name) の進む／戻る（$($level.Pages)表示単位）: $forwardStatus → $returnedStatus"
     }
