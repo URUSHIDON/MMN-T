@@ -59,7 +59,7 @@ function Find-MenuItemByAutomationId {
 
     while ($timer.Elapsed.TotalSeconds -lt $TimeoutSeconds) {
         try {
-            $freshWindows = @(Get-ProcessWindows -ProcessId $processId)
+            $freshWindows = (Get-ProcessWindows -ProcessId $processId)
             $lastWindowCount = $freshWindows.Count
             foreach ($freshWindow in $freshWindows) {
                 $lastSearchRoot = $freshWindow
