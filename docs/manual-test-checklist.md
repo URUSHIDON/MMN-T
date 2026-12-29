@@ -486,7 +486,7 @@
 
 | ID | テスト項目 | 手順・確認内容 | 期待結果 | 結果 |
 |---|---|---|---|---|
-| A-39 | メニューAutomationId契約 | CIで `Test-UiAutomationContract.ps1` を実行し、PowerShell UIテストスクリプトの構文もParser APIで検証する | MainWindow.xamlの全MenuItemに一意のAutomationIdがあり、UIスモークテストの参照IDがすべて定義済み。表示文言・アクセスキー表記に依存しない | CI自動検証追加／最新PRのCI確認待ち |
+| A-43 | メニューAutomationId契約 | CIで `Test-UiAutomationContract.ps1` を実行し、PowerShell UIテストスクリプトの構文もParser APIで検証する | MainWindow.xamlの全MenuItemに一意のAutomationIdがあり、UIスモークテストの参照IDがすべて定義済み。表示文言・アクセスキー表記に依存しない | CI自動検証追加／最新PRのCI確認待ち |
 
 ## 固定移動・小中大の確認
 
