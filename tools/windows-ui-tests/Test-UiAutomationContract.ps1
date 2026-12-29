@@ -41,13 +41,19 @@ if ($finderBody -notmatch 'AutomationIdProperty' -or $finderBody -notmatch 'Find
 if ($finderBody -notmatch 'Stopwatch' -or $finderBody -notmatch 'Start-Sleep') {
     throw 'AutomationId検索にはUIAツリー再構築を考慮した再試行が必要です。'
 }
+if ($finderBody -notmatch 'Get-ProcessWindows' -or $finderBody -notmatch 'RootElement' -or
+    $finderBody -notmatch 'freshWindow' -or $finderBody -notmatch 'freshMenuRoot') {
+    throw 'AutomationId検索の各試行でUIA RootElementからWindow/MainMenuを再取得する必要があります。'
+}
 if ($finderBody -notmatch 'ControlType\]::MenuItem') {
     throw 'AutomationId取得後にMenuItem型を検証する必要があります。'
 }
 if ($script -notmatch 'MenuBarVisible\s*=\s*\$true' -or
     $script -notmatch 'Copy-Item -LiteralPath \$settingsDirectory -Destination \$settingsBackupDirectory -Recurse' -or
     $script -notmatch 'Copy-Item -LiteralPath \$settingsBackupDirectory -Destination \$appDataRoot -Recurse' -or
-    $script -notmatch 'Remove-Item -LiteralPath \$settingsDirectory -Recurse -Force') {
+    $script -notmatch 'Remove-Item -LiteralPath \$settingsDirectory -Recurse -Force' -or
+    $script -notmatch 'if \(\$settingsRestoreSucceeded\)' -or
+    $script -notmatch '復元に失敗しました。バックアップを手動で確認してください') {
     throw 'UIスモークテストはメニューバー表示を保証し、設定フォルダー全体を完全復元する必要があります。'
 }
 Write-Host "[成功] MenuItem $($menuItems.Count) 件のAutomationIdが設定され、重複がありません"
