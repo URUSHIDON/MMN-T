@@ -18,11 +18,11 @@ foreach ($item in $menuItems) {
     $menuIds[$id] = $true
 }
 $script = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'Invoke-MangaMeeyaNextUiSmokeTest.ps1') -Raw
-$matches = [regex]::Matches($script, "-(?:AutomationId|TopLevelAutomationId|ParentAutomationId|ChildAutomationId)\s+['\"]([^'\"]+)['\"]")
-$references = @($matches | ForEach-Object { $_.Groups[1].Value } | Select-Object -Unique)
+$idMatches = [regex]::Matches($script, '\b[A-Za-z][A-Za-z0-9]*MenuItem\b')
+$references = @($idMatches | ForEach-Object { $_.Value } | Select-Object -Unique)
 if ($references.Count -eq 0) { throw 'AutomationId参照が見つかりません。' }
 foreach ($id in $references) {
-    if (-not $allIds.ContainsKey($id)) { throw "XAMLに存在しないAutomationIdを参照: $id" }
+    if (-not $menuIds.ContainsKey($id)) { throw "XAMLに存在しないMenuItem AutomationIdを参照: $id" }
 }
 if ($script -match 'Find-MenuItemByName|Invoke-NestedMenuItem[^\r\n]*-(TopLevelName|ParentName|ChildName)') {
     throw '表示名を使ったメニュー検索が残っています。'
