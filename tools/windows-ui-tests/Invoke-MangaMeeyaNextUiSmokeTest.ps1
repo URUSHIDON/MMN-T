@@ -94,6 +94,75 @@ function Invoke-MenuItem {
     $item.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
 }
 
+function Invoke-NestedMenuItem {
+    param(
+        [System.Windows.Automation.AutomationElement]$MainWindow,
+        [string]$TopLevelName,
+        [string]$ParentName,
+        [string]$ChildName
+    )
+    $topLevel = Find-MenuItemByName -Parent $MainWindow -Name $TopLevelName
+    if ($null -eq $topLevel) { throw "メニュー項目が見つかりません: $TopLevelName" }
+    $topPattern = $topLevel.GetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern)
+    if ($topPattern.Current.ExpandCollapseState -ne [System.Windows.Automation.ExpandCollapseState]::Expanded) { $topPattern.Expand() }
+
+    $parent = Find-MenuItemByName -Parent $topLevel -Name $ParentName
+    if ($null -eq $parent) { throw "サブメニュー項目が見つかりません: $ParentName" }
+    $parentPattern = $parent.GetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern)
+    if ($parentPattern.Current.ExpandCollapseState -ne [System.Windows.Automation.ExpandCollapseState]::Expanded) { $parentPattern.Expand() }
+
+    $child = Find-MenuItemByName -Parent $parent -Name $ChildName
+    if ($null -eq $child) { throw "サブメニュー操作が見つかりません: $ParentName / $ChildName" }
+    $child.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+}
+
+function Read-FixedMoveCounts {
+    param(
+        [System.Windows.Automation.AutomationElement]$MainWindow,
+        [int]$ProcessId
+    )
+    Expand-MenuItem -MainWindow $MainWindow -Name "ツール"
+    Invoke-MenuItem -MainWindow $MainWindow -Name "ページ移動・先読み・キャッシュ設定..."
+    $dialog = Wait-For -TimeoutSeconds 15 -Description "ページ移動設定ダイアログ" -Condition {
+        return Find-ProcessWindowByName -ProcessId $ProcessId -Name "ページ移動・先読み・キャッシュ設定"
+    }
+
+    try {
+        $values = @{}
+        foreach ($entry in @(@{ Key = "Small"; Id = "FixedMoveSmallPages" }, @{ Key = "Medium"; Id = "FixedMoveMediumPages" }, @{ Key = "Large"; Id = "FixedMoveLargePages" })) {
+            $field = Find-ByAutomationId -Parent $dialog -AutomationId $entry.Id
+            if ($null -eq $field) { throw "固定移動設定欄が見つかりません: $($entry.Id)" }
+            $raw = $field.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value
+            $count = 0
+            if (-not [int]::TryParse($raw, [ref]$count) -or $count -lt 1 -or $count -gt 1000) {
+                throw "固定移動設定値が不正です: $($entry.Id)"
+            }
+            $values[$entry.Key] = $count
+        }
+        return [pscustomobject]$values
+    }
+    finally {
+        $buttonCondition = New-Object System.Windows.Automation.PropertyCondition(
+            [System.Windows.Automation.AutomationElement]::ControlTypeProperty,
+            [System.Windows.Automation.ControlType]::Button)
+        $buttons = $dialog.FindAll([System.Windows.Automation.TreeScope]::Descendants, $buttonCondition)
+        for ($i = 0; $i -lt $buttons.Count; $i++) {
+            $button = $buttons.Item($i)
+            if ($button.Current.Name -eq "キャンセル") {
+                $button.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+                break
+            }
+        }
+    }
+}
+
+function Get-PageStartNumber {
+    param([string]$StatusText)
+    $match = [regex]::Match($StatusText, "^ページ:\s*(\d+)")
+    if (-not $match.Success) { throw "ページ状態表示を解析できません: $StatusText" }
+    return [int]$match.Groups[1].Value
+}
+
 function Ensure-MenuItemChecked {
     param([System.Windows.Automation.AutomationElement]$MainWindow, [string]$Name)
     $item = Find-MenuItemByName -Parent $MainWindow -Name $Name
@@ -264,6 +333,9 @@ try {
     }
     Write-Host "[成功] 書庫読み込み: $loadedStatus"
 
+    $fixedMoveCounts = Read-FixedMoveCounts -MainWindow $mainWindow -ProcessId $process.Id
+    Write-Host "[成功] 固定移動設定を読み取り: 小=$($fixedMoveCounts.Small) / 中=$($fixedMoveCounts.Medium) / 大=$($fixedMoveCounts.Large)"
+
     Expand-MenuItem -MainWindow $mainWindow -Name '表示'
     Expand-MenuItem -MainWindow $mainWindow -Name 'ページ表示'
     Ensure-MenuItemChecked -MainWindow $mainWindow -Name '見開き'
@@ -294,6 +366,41 @@ try {
         }
         return $null
     }
+
+    $fixedMoveLevels = @(
+        [pscustomobject]@{ Name = "固定移動・小"; Pages = $fixedMoveCounts.Small },
+        [pscustomobject]@{ Name = "固定移動・中"; Pages = $fixedMoveCounts.Medium },
+        [pscustomobject]@{ Name = "固定移動・大"; Pages = $fixedMoveCounts.Large }
+    )
+    foreach ($level in $fixedMoveLevels) {
+        $beforePage = Get-PageStartNumber -StatusText $pageStatus.Current.Name
+        $pageDelta = [int]$level.Pages * 2
+        if ($beforePage + $pageDelta -gt $PageCount) {
+            Write-Warning "$($level.Name) は設定枚数が大きく、テスト書庫の末尾を越えるため移動確認をスキップ"
+            continue
+        }
+
+        Invoke-NestedMenuItem -MainWindow $mainWindow -TopLevelName "移動" -ParentName $level.Name -ChildName "進む"
+        $expectedForwardPage = $beforePage + $pageDelta
+        $forwardStatus = Wait-For -TimeoutSeconds 30 -Description "$($level.Name) の進む動作" -Condition {
+            $name = $pageStatus.Current.Name
+            $match = [regex]::Match($name, "^ページ:\s*(\d+)")
+            if ($match.Success -and [int]$match.Groups[1].Value -eq $expectedForwardPage) { return $name }
+            return $null
+        }
+
+        Invoke-NestedMenuItem -MainWindow $mainWindow -TopLevelName "移動" -ParentName $level.Name -ChildName "戻る"
+        $returnedStatus = Wait-For -TimeoutSeconds 30 -Description "$($level.Name) の戻る動作" -Condition {
+            $name = $pageStatus.Current.Name
+            $match = [regex]::Match($name, "^ページ:\s*(\d+)")
+            if ($match.Success -and [int]$match.Groups[1].Value -eq $beforePage) { return $name }
+            return $null
+        }
+        Write-Host "[成功] $($level.Name) の進む／戻る（$($level.Pages)表示単位）: $forwardStatus → $returnedStatus"
+    }
+
+    Assert-NoErrorDialog -ProcessId $process.Id -Stage "固定移動"
+    Write-Host "[成功] 固定移動・小中大の進む／戻る"
 
     Assert-NoErrorDialog -ProcessId $process.Id -Stage '連続シーク'
     Write-Host "[成功] 見開き表示と高速連続シーク: $finalStatus"
