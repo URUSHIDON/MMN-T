@@ -600,8 +600,11 @@ try {
         $name = Get-CurrentPageStatusText -ProcessId $process.Id
         if ($name -match '^ページ:\s*(\d+)' -and
             [int]$matches[1] -gt [int]($PageCount * 0.5) -and
-            $name -match ('/ ' + $PageCount + '
-
+            $name -match ('/ ' + $PageCount + '$')) {
+            return $name
+        }
+        return $null
+    }
     $fixedMoveLevels = @(
         [pscustomobject]@{ Name = "固定移動・小"; ParentId = "FixedMoveSmallMenuItem"; ForwardId = "FixedMoveSmallForwardMenuItem"; BackwardId = "FixedMoveSmallBackwardMenuItem"; Pages = $fixedMoveCounts.Small },
         [pscustomobject]@{ Name = "固定移動・中"; ParentId = "FixedMoveMediumMenuItem"; ForwardId = "FixedMoveMediumForwardMenuItem"; BackwardId = "FixedMoveMediumBackwardMenuItem"; Pages = $fixedMoveCounts.Medium },
