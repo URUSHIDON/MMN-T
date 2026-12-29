@@ -26,5 +26,17 @@ foreach ($id in $references) {
 if ($script -match 'Find-MenuItemByName|Invoke-NestedMenuItem[^\r\n]*-(TopLevelName|ParentName|ChildName)') {
     throw '表示名を使ったメニュー検索が残っています。'
 }
+$finderMatch = [regex]::Match($script, '(?s)function Find-MenuItemByAutomationId\s*\{(.*?)\n\}')
+if (-not $finderMatch.Success) { throw 'AutomationId検索関数が見つかりません。' }
+$finderBody = $finderMatch.Groups[1].Value
+# コメント内の説明文を実コードの禁止API判定に含めない。
+$finderBody = [regex]::Replace($finderBody, '(?m)^\s*#.*(?:\r?\n|$)', '')
+if ($finderBody -match 'AndCondition') { throw 'AutomationId検索で複合条件検索を使用しています。' }
+if ($finderBody -notmatch '\[string\]::Equals\(\$actualId,\s*\$AutomationId,\s*\[System\.StringComparison\]::Ordinal\)') {
+    throw 'AutomationId検索は列挙したIDをOrdinal比較する必要があります。'
+}
+if ($finderBody -notmatch '\$actualType\s*-eq\s*\[System\.Windows\.Automation\.ControlType\]::MenuItem') {
+    throw 'AutomationId検索はControlTypeも個別に確認する必要があります。'
+}
 Write-Host "[成功] MenuItem $($menuItems.Count) 件のAutomationIdが設定され、重複がありません"
 Write-Host "[成功] UIスモークテストのAutomationId $($references.Count) 件がXAMLに存在します"
