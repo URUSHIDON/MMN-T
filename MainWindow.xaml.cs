@@ -1474,7 +1474,7 @@ namespace MangaMeeyaNext
                 _pendingPageDelta != 0 &&
                 Math.Sign(_pendingPageDelta) == Math.Sign(offset);
             CancelPendingPageSeek(cancelPageNavigation: !continuesSameDirection);
-            _pendingPageDelta = Math.Clamp(_pendingPageDelta + offset, -1000, 1000);
+            _pendingPageDelta = PageMovementDelta.Accumulate(_pendingPageDelta, offset);
             if (_isProcessingNavigation) return;
 
             _isProcessingNavigation = true;
