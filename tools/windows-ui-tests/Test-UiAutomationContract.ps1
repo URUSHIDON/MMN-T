@@ -13,7 +13,7 @@ foreach ($item in $menuItems) {
     $menuIds[$id] = $true
 }
 $script = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'Invoke-MangaMeeyaNextUiSmokeTest.ps1') -Raw
-$singleQuotedIds = [regex]::Matches($script, '''([A-Za-z][A-Za-z0-9]*MenuItem)''')
+$singleQuotedIds = [regex]::Matches($script, '\x27([A-Za-z][A-Za-z0-9]*MenuItem)\x27')
 $doubleQuotedIds = [regex]::Matches($script, '"([A-Za-z][A-Za-z0-9]*MenuItem)"')
 $references = @(
     $singleQuotedIds | ForEach-Object { $_.Groups[1].Value }
