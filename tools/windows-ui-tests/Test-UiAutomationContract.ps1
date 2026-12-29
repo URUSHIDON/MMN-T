@@ -42,7 +42,8 @@ if ($finderBody -notmatch 'Stopwatch' -or $finderBody -notmatch 'Start-Sleep') {
     throw 'AutomationId検索にはUIAツリー再構築を考慮した再試行が必要です。'
 }
 if ($finderBody -notmatch 'Get-ProcessWindows' -or $finderBody -notmatch 'RootElement' -or
-    $finderBody -notmatch 'freshWindow' -or $finderBody -notmatch 'freshMenuRoot') {
+    $finderBody -notmatch 'freshWindows' -or $finderBody -notmatch 'freshWindow' -or
+    $finderBody -notmatch 'freshMenuRoot' -or $script -notmatch '\$script:UiSmokeProcessId\s*=\s*\$process\.Id') {
     throw 'AutomationId検索の各試行でUIA RootElementからWindow/MainMenuを再取得する必要があります。'
 }
 if ($finderBody -notmatch 'ControlType\]::MenuItem') {
