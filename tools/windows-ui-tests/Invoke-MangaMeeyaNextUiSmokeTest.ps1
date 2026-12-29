@@ -34,8 +34,6 @@ function Find-ByAutomationId {
 
 function Find-MenuItemByAutomationId {
     param([System.Windows.Automation.AutomationElement]$Parent, [string]$AutomationId)
-    $idCondition = New-Object System.Windows.Automation.PropertyCondition(
-        [System.Windows.Automation.AutomationElement]::AutomationIdProperty, $AutomationId)
     $typeCondition = New-Object System.Windows.Automation.PropertyCondition(
         [System.Windows.Automation.AutomationElement]::ControlTypeProperty,
         [System.Windows.Automation.ControlType]::MenuItem)
