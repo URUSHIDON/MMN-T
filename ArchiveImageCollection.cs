@@ -274,12 +274,14 @@ public sealed class ArchiveImageCollection : IDisposable
 
         ThrowIfReadsStopped();
         await _archiveGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        bool streamOwnsGate = false;
         try
         {
             ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposeState) != 0, this);
             await using Stream input = OpenEntryStream(
                 _archive, entry, _imageEntryPositions[image.Index],
                 _solidArchiveReader, _archiveGate, _maximumImageBytes);
+            streamOwnsGate = true;
             var output = new MemoryStream((int)Math.Min(entry.Size, 16L * 1024 * 1024));
             byte[] buffer = ArrayPool<byte>.Shared.Rent(CopyBufferSize);
             try
@@ -315,7 +317,9 @@ public sealed class ArchiveImageCollection : IDisposable
         }
         finally
         {
-            _archiveGate.Release();
+            // ストリーム生成前の失敗時だけここで解放する。生成後はLeaseStreamが解放する。
+            if (!streamOwnsGate)
+                _archiveGate.Release();
         }
     }
 
