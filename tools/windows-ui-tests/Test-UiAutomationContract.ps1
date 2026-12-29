@@ -67,7 +67,8 @@ if (-not $nestedBody.Contains('Expand-MenuItem -MainWindow $MainWindow -Automati
     -not $nestedBody.Contains('サブメニュー項目の準備') -or
     -not $nestedBody.Contains('candidate.Current.IsEnabled') -or
     -not $script.Contains('function Get-CurrentPageStatusText') -or
-    -not $script.Contains("Find-ProcessWindowByName -ProcessId $ProcessId -Name 'MangaMeeya Next'")) {
+    -not $script.Contains('Get-ProcessWindows -ProcessId $ProcessId') -or
+    -not $script.Contains("Current.Name -eq 'MangaMeeya Next'")) {
     throw '階層メニューは各階層の展開完了・子項目の操作可能状態を待ち、ページ状態は最新のUIA要素から取得する必要があります。'
 }
 Write-Host "[成功] MenuItem $($menuItems.Count) 件のAutomationIdが設定され、重複がありません"
