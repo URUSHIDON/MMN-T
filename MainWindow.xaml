@@ -78,6 +78,19 @@
                 <MenuItem Header="次のページ" Click="NextPageMenuItem_Click"/>
                 <MenuItem Header="最初のページ" Click="FirstPageMenuItem_Click"/>
                 <MenuItem Header="最後のページ" Click="LastPageMenuItem_Click"/>
+                <Separator/>
+                <MenuItem Header="固定移動・小">
+                    <MenuItem Header="戻る" Click="FixedMoveSmallBackwardMenuItem_Click"/>
+                    <MenuItem Header="進む" Click="FixedMoveSmallForwardMenuItem_Click"/>
+                </MenuItem>
+                <MenuItem Header="固定移動・中">
+                    <MenuItem Header="戻る" Click="FixedMoveMediumBackwardMenuItem_Click"/>
+                    <MenuItem Header="進む" Click="FixedMoveMediumForwardMenuItem_Click"/>
+                </MenuItem>
+                <MenuItem Header="固定移動・大">
+                    <MenuItem Header="戻る" Click="FixedMoveLargeBackwardMenuItem_Click"/>
+                    <MenuItem Header="進む" Click="FixedMoveLargeForwardMenuItem_Click"/>
+                </MenuItem>
             </MenuItem>
 
             <MenuItem Header="_ブックリスト"/>
@@ -89,7 +102,7 @@
                 <MenuItem Header="マウスジェスチャー設定..."
                           Click="GestureConfigMenuItem_Click"/>
                 <Separator/>
-                <MenuItem Header="先読み・キャッシュ設定..."
+                <MenuItem Header="ページ移動・先読み・キャッシュ設定..."
                           Click="PerformanceSettingsMenuItem_Click"/>
                 <MenuItem Header="画像読み込み設定..."
                           Click="ImageLoadSettingsMenuItem_Click"/>

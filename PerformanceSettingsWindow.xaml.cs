@@ -12,7 +12,10 @@ public sealed record PerformanceSettingsValues(
     int PrefetchForwardPages,
     int PrefetchBackwardPages,
     bool DoublePrefetchInSpreadMode,
-    string DecodeTemporaryDirectory);
+    string DecodeTemporaryDirectory,
+    int FixedMoveSmallPages,
+    int FixedMoveMediumPages,
+    int FixedMoveLargePages);
 
 public partial class PerformanceSettingsWindow : Window
 {
@@ -26,6 +29,9 @@ public partial class PerformanceSettingsWindow : Window
         CacheLimitMegabytesTextBox.Text = settings.CacheLimitMegabytes.ToString(CultureInfo.CurrentCulture);
         PrefetchForwardTextBox.Text = settings.PrefetchForwardPages.ToString(CultureInfo.CurrentCulture);
         PrefetchBackwardTextBox.Text = settings.PrefetchBackwardPages.ToString(CultureInfo.CurrentCulture);
+        FixedMoveSmallTextBox.Text = settings.FixedMoveSmallPages.ToString(CultureInfo.CurrentCulture);
+        FixedMoveMediumTextBox.Text = settings.FixedMoveMediumPages.ToString(CultureInfo.CurrentCulture);
+        FixedMoveLargeTextBox.Text = settings.FixedMoveLargePages.ToString(CultureInfo.CurrentCulture);
         DoublePrefetchCheckBox.IsChecked = settings.DoublePrefetchInSpreadMode;
         DecodeTemporaryDirectoryTextBox.Text = settings.DecodeTemporaryDirectory;
         UpdateCacheModeInputs();
@@ -75,6 +81,11 @@ public partial class PerformanceSettingsWindow : Window
             return;
         }
 
+        if (!TryReadFixedMoveCount(FixedMoveSmallTextBox.Text, "小", out int fixedSmall) ||
+            !TryReadFixedMoveCount(FixedMoveMediumTextBox.Text, "中", out int fixedMedium) ||
+            !TryReadFixedMoveCount(FixedMoveLargeTextBox.Text, "大", out int fixedLarge))
+            return;
+
         string temporaryDirectory;
         try
         {
@@ -93,8 +104,21 @@ public partial class PerformanceSettingsWindow : Window
             forward,
             backward,
             DoublePrefetchCheckBox.IsChecked == true,
-            temporaryDirectory);
+            temporaryDirectory,
+            fixedSmall,
+            fixedMedium,
+            fixedLarge);
         DialogResult = true;
+    }
+
+    private bool TryReadFixedMoveCount(string value, string sizeName, out int count)
+    {
+        if (int.TryParse(value, NumberStyles.Integer, CultureInfo.CurrentCulture, out count) &&
+            count >= 1 && count <= 1000)
+            return true;
+
+        ShowValidationError($"固定移動・{sizeName}の枚数は1～1000の整数で入力してください。");
+        return false;
     }
 
     private static string NormalizeAndValidateTemporaryDirectory(string value)
