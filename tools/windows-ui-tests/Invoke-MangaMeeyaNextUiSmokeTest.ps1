@@ -146,7 +146,15 @@ function Open-TestArchive {
     }
 
     if ($null -ne $fileNameEdit) {
-        $fileNameEdit.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue($ArchivePath)
+        try {
+            $fileNameEdit.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue($ArchivePath)
+        }
+        catch {
+            $fileNameEdit.SetFocus()
+            $shell = New-Object -ComObject WScript.Shell
+            $shell.SendKeys('^a')
+            $shell.SendKeys($ArchivePath)
+        }
     }
     else {
         $dialog.SetFocus()
