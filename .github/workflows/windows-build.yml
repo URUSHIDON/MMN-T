@@ -86,9 +86,44 @@ jobs:
           echo "Windows検証が必要: $windows"
           echo "$files"
 
-  build:
+  build-ifpng:
     needs: changes
     if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.windows == 'true') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: ifpngソースを固定コミットから取得
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          repository: uyjulian/ifpng
+          ref: cd713c37597d6179f89beacb38d28bda3558abdd
+          path: external/ifpng
+          fetch-depth: 0
+
+      - name: x86/x64 MinGWビルド環境を準備
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes make mingw-w64
+
+      - name: 実在Susie ifpngをx86/x64でソースビルド
+        run: |
+          make -C external/ifpng TARGET_ARCH=intel32
+          make -C external/ifpng TARGET_ARCH=intel64
+          mkdir -p artifacts/real-ifpng
+          cp external/ifpng/ifpng.spi artifacts/real-ifpng/ifpng.spi
+          cp external/ifpng/ifpng.sph artifacts/real-ifpng/ifpng.sph
+
+      - name: 実在Susieプラグインをテスト専用成果物として保存
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: real-ifpng
+          path: artifacts/real-ifpng/*
+          if-no-files-found: error
+          retention-days: 1
+
+  build:
+    needs: [changes, build-ifpng]
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.windows == 'true') && needs.build-ifpng.result == 'success' }}
     # 判定ジョブがMarkdownのみと判断した場合は、このジョブをskipし、進行中のコード検証をキャンセルしない。
     concurrency:
       group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
@@ -98,6 +133,12 @@ jobs:
     steps:
       - name: ソースを取得
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: 実在Susieプラグインのテスト成果物を取得
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: real-ifpng
+          path: artifacts/real-ifpng
 
       - name: CC0の実RARテストデータを固定コミットから取得
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -195,6 +236,8 @@ jobs:
           $env:MMN_SUSIE_TEST_PLUGIN_X86 = (Resolve-Path "artifacts/susie-test-if-x86.dll").Path
           $env:MMN_SUSIE_BRIDGE_X64 = (Resolve-Path "bin/Release/net10.0-windows/SusieBridge/x64/SusieBridge.exe").Path
           $env:MMN_SUSIE_TEST_PLUGIN_X64 = (Resolve-Path "artifacts/susie-test-if-x64.dll").Path
+          $env:MMN_SUSIE_REAL_IFPNG_X86 = (Resolve-Path "artifacts/real-ifpng/ifpng.spi").Path
+          $env:MMN_SUSIE_REAL_IFPNG_X64 = (Resolve-Path "artifacts/real-ifpng/ifpng.sph").Path
           dotnet run --project MangaMeeyaNext.Tests/MangaMeeyaNext.Tests.csproj --configuration Release
           if ($LASTEXITCODE -ne 0) { throw "自動テストまたはSusieBridgeProcessManager結合テストに失敗しました" }
 
