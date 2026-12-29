@@ -105,7 +105,7 @@ function Find-MenuItemByAutomationId {
     $candidateCount = 0
     $searchScope = 'ProcessWindows'
     try {
-        $freshWindows = @(Get-ProcessWindows -ProcessId $processId)
+        $freshWindows = (Get-ProcessWindows -ProcessId $processId)
         $lastWindowCount = $freshWindows.Count
         foreach ($freshWindow in $freshWindows) {
             $allElements = $freshWindow.FindAll(
