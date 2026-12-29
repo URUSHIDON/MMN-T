@@ -372,6 +372,112 @@ function Ensure-MenuItemChecked {
     } | Out-Null
 }
 
+function Ensure-MenuItemUnchecked {
+    param([System.Windows.Automation.AutomationElement]$MainWindow, [string]$AutomationId)
+
+    $item = Find-MenuItemByAutomationId -Parent $MainWindow -AutomationId $AutomationId
+    $pattern = $item.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern)
+    if ($pattern.Current.ToggleState -eq [System.Windows.Automation.ToggleState]::On) {
+        $pattern.Toggle()
+    }
+
+    Wait-For -TimeoutSeconds 8 -Description "メニュー未選択状態: $AutomationId" -Condition {
+        try {
+            $current = Find-MenuItemByAutomationId -Parent $MainWindow -AutomationId $AutomationId
+            $currentPattern = $current.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern)
+            if ($currentPattern.Current.ToggleState -eq [System.Windows.Automation.ToggleState]::Off) {
+                return $true
+            }
+        }
+        catch { }
+        return $null
+    } | Out-Null
+}
+
+function Invoke-PageNavigationMenuItem {
+    param(
+        [System.Windows.Automation.AutomationElement]$MainWindow,
+        [string]$AutomationId
+    )
+    Expand-MenuItem -MainWindow $MainWindow -AutomationId 'NavigationMenuItem'
+    Invoke-MenuItem -MainWindow $MainWindow -AutomationId $AutomationId
+}
+
+function Set-PageNumber {
+    param(
+        [System.Windows.Automation.AutomationElement]$MainWindow,
+        [int]$ProcessId,
+        [int]$PageNumber
+    )
+
+    Expand-MenuItem -MainWindow $MainWindow -AutomationId 'NavigationMenuItem'
+    Invoke-MenuItem -MainWindow $MainWindow -AutomationId 'GoToPageMenuItem'
+    $dialog = Wait-For -TimeoutSeconds 8 -Description 'ページ番号指定ダイアログ' -Condition {
+        return Find-ProcessWindowByName -ProcessId $ProcessId -Name 'ページ番号を指定'
+    }
+
+    $editCondition = New-Object System.Windows.Automation.PropertyCondition(
+        [System.Windows.Automation.AutomationElement]::ControlTypeProperty,
+        [System.Windows.Automation.ControlType]::Edit)
+    $edit = $dialog.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $editCondition)
+    if ($null -eq $edit) { throw 'ページ番号入力欄が見つかりません。' }
+    try {
+        $edit.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue([string]$PageNumber)
+    }
+    catch {
+        $edit.SetFocus()
+        $shell = New-Object -ComObject WScript.Shell
+        $shell.SendKeys('^a')
+        $shell.SendKeys([string]$PageNumber)
+    }
+
+    $buttonCondition = New-Object System.Windows.Automation.PropertyCondition(
+        [System.Windows.Automation.AutomationElement]::ControlTypeProperty,
+        [System.Windows.Automation.ControlType]::Button)
+    $buttons = $dialog.FindAll([System.Windows.Automation.TreeScope]::Descendants, $buttonCondition)
+    $moveButton = $null
+    for ($i = 0; $i -lt $buttons.Count; $i++) {
+        if ($buttons.Item($i).Current.Name -eq '移動') {
+            $moveButton = $buttons.Item($i)
+            break
+        }
+    }
+    if ($null -eq $moveButton) { throw 'ページ番号指定ダイアログの「移動」ボタンが見つかりません。' }
+    $moveButton.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+}
+
+function Wait-ForPageStatus {
+    param(
+        [int]$ProcessId,
+        [string]$Pattern,
+        [string]$Description
+    )
+    $result = Wait-For -TimeoutSeconds 20 -Description $Description -Condition {
+        $status = Get-CurrentPageStatusText -ProcessId $ProcessId
+        if ($status -match $Pattern) { return $status }
+        return $null
+    }
+    return $result
+}
+
+function Assert-PageStatusStable {
+    param(
+        [int]$ProcessId,
+        [string]$Pattern,
+        [string]$Description,
+        [int]$DurationMilliseconds = 1200
+    )
+    $timer = [System.Diagnostics.Stopwatch]::StartNew()
+    while ($timer.ElapsedMilliseconds -lt $DurationMilliseconds) {
+        $status = Get-CurrentPageStatusText -ProcessId $ProcessId
+        if ($status -notmatch $Pattern) {
+            throw "$Description のページ位置が後から上書きされました: $status"
+        }
+        Start-Sleep -Milliseconds 100
+    }
+    Write-Host "[成功] $Description のページ位置を維持: $(Get-CurrentPageStatusText -ProcessId $ProcessId)"
+}
+
 function New-TestBitmapBytes {
     $stream = New-Object System.IO.MemoryStream
     $writer = New-Object System.IO.BinaryWriter($stream)
@@ -504,6 +610,8 @@ if (-not (Test-Path -LiteralPath $AppPath -PathType Leaf)) {
 $resolvedAppPath = (Resolve-Path -LiteralPath $AppPath).Path
 $workDirectory = Join-Path $env:TEMP ('MangaMeeyaNext-UiSmoke-' + [guid]::NewGuid().ToString('N'))
 $archivePath = Join-Path $workDirectory 'ui-smoke.zip'
+$alternateArchivePath = Join-Path $workDirectory 'ui-smoke-source-switch.zip'
+$alternatePageCount = 240
 $process = $null
 $script:UiSmokeProcessId = 0
 $testFailed = $false
@@ -521,7 +629,8 @@ $settingsSnapshotCaptured = $false
 try {
     New-Item -ItemType Directory -Path $workDirectory -Force | Out-Null
     New-TestArchive -Path $archivePath -Count $PageCount
-    Write-Host "[成功] $PageCount ページのテスト書庫を生成"
+    New-TestArchive -Path $alternateArchivePath -Count $alternatePageCount
+    Write-Host "[成功] $PageCount ページと $alternatePageCount ページのテスト書庫を生成"
 
     $runningInstances = @(Get-Process -Name 'MangaMeeyaNext' -ErrorAction SilentlyContinue)
     if ($runningInstances.Count -gt 0) {
@@ -606,6 +715,76 @@ try {
         return $null
     }
     Write-Host "[成功] 見開き表示を確認: $spreadStatus"
+
+    # ページ送りのUIイベント経路をUI Automationから通し、表示状態まで確認する。
+    # 表紙単独をOFFに固定し、全ページ縦長のテスト書庫で2ページ単位の移動を検証する。
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'ViewMenuItem'
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'PageDisplayMenuItem'
+    Ensure-MenuItemUnchecked -MainWindow $mainWindow -AutomationId 'CoverAloneMenuItem'
+    $firstPagePattern = '^ページ:\s*1-2\s*/\s*' + $PageCount + '$'
+    $secondPagePattern = '^ページ:\s*3-4\s*/\s*' + $PageCount + '$'
+    $gotoFiftyPattern = '^ページ:\s*49-50\s*/\s*' + $PageCount + '$'
+    $gotoFiftyTwoPattern = '^ページ:\s*51-52\s*/\s*' + $PageCount + '$'
+    if (($PageCount % 2) -eq 0) {
+        $lastPagePattern = '^ページ:\s*' + ($PageCount - 1) + '-' + $PageCount + '\s*/\s*' + $PageCount + '$'
+    }
+    else {
+        $lastPagePattern = '^ページ:\s*' + $PageCount + '\s*/\s*' + $PageCount + '$'
+    }
+
+    $coverOffStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $firstPagePattern -Description '表紙単独OFFの見開き反映'
+    Write-Host "[成功] 表紙単独OFFをページ状態へ反映: $coverOffStatus"
+
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'FirstPageMenuItem'
+    $firstNavigationStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $firstPagePattern -Description '先頭ページ移動'
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'NextPageMenuItem'
+    $nextNavigationStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $secondPagePattern -Description '次ページ移動'
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'PreviousPageMenuItem'
+    $previousNavigationStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $firstPagePattern -Description '前ページ移動'
+    Write-Host "[成功] 先頭／次／前ページ移動: $firstNavigationStatus → $nextNavigationStatus → $previousNavigationStatus"
+
+    # 最終ページ判定中に表示モードを切り替え、古い要求が後から表示位置を上書きしないことを確認する。
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'LastPageMenuItem'
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'ViewMenuItem'
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'PageDisplayMenuItem'
+    Ensure-MenuItemChecked -MainWindow $mainWindow -AutomationId 'SinglePageMenuItem'
+    $singlePagePattern = '^ページ:\s*\d+\s*/\s*' + $PageCount + '$'
+    $singlePageStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $singlePagePattern -Description 'ページ移動中の単ページ表示への切替'
+    $singlePageExactPattern = '^' + [regex]::Escape($singlePageStatus) + '$'
+    Assert-PageStatusStable -ProcessId $process.Id -Pattern $singlePageExactPattern -Description '単ページ表示切替後のページ位置'
+
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'ViewMenuItem'
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'PageDisplayMenuItem'
+    Ensure-MenuItemChecked -MainWindow $mainWindow -AutomationId 'SpreadPageMenuItem'
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'ViewMenuItem'
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'PageDisplayMenuItem'
+    Ensure-MenuItemUnchecked -MainWindow $mainWindow -AutomationId 'CoverAloneMenuItem'
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'FirstPageMenuItem'
+    Wait-ForPageStatus -ProcessId $process.Id -Pattern $firstPagePattern -Description '見開き表示への復帰' | Out-Null
+
+    Set-PageNumber -MainWindow $mainWindow -ProcessId $process.Id -PageNumber 50
+    $gotoFiftyStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $gotoFiftyPattern -Description 'ページ番号指定'
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'NextPageMenuItem'
+    $gotoNextStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $gotoFiftyTwoPattern -Description 'ページ指定後の次ページ'
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'PreviousPageMenuItem'
+    $gotoPreviousStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $gotoFiftyPattern -Description 'ページ指定後の前ページ'
+    Write-Host "[成功] ページ番号指定・前後移動: $gotoFiftyStatus → $gotoNextStatus → $gotoPreviousStatus"
+
+    # 全ページ判定を伴うページ指定・最終ページ要求へ、すぐに先頭ページ要求を重ねる。
+    # 古い非同期要求が遅れて完了しても、最新の先頭ページ位置を上書きしないことを確認する。
+    Set-PageNumber -MainWindow $mainWindow -ProcessId $process.Id -PageNumber $PageCount
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'FirstPageMenuItem'
+    Assert-PageStatusStable -ProcessId $process.Id -Pattern $firstPagePattern -Description '後続の先頭ページ要求（ページ番号指定のキャンセル）'
+
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'LastPageMenuItem'
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'FirstPageMenuItem'
+    Assert-PageStatusStable -ProcessId $process.Id -Pattern $firstPagePattern -Description '後続の先頭ページ要求（最終ページ移動のキャンセル）'
+
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'LastPageMenuItem'
+    $lastNavigationStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $lastPagePattern -Description '最終ページ移動'
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'FirstPageMenuItem'
+    $firstAfterLastStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $firstPagePattern -Description '最終ページ移動後の先頭ページ'
+    Write-Host "[成功] 最終ページ移動: $lastNavigationStatus → $firstAfterLastStatus"
 
     $slider = Find-ByAutomationId -Parent $mainWindow -AutomationId 'PageSeekSlider'
     if ($null -eq $slider) { throw 'ページシークスライダーが見つかりません。' }
@@ -699,6 +878,14 @@ try {
     Assert-NoErrorDialog -ProcessId $process.Id -Stage '連続シーク'
     Write-Host "[成功] 見開き表示と高速連続シーク: $finalStatus"
     Write-Host '[成功] ページ移動エラーダイアログなし'
+
+    # 最終ページ判定中に別書庫を開き、旧書庫の遅延結果が新書庫へ混入しないことを確認する。
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'LastPageMenuItem'
+    Open-TestArchive -MainWindow $mainWindow -ProcessId $process.Id -ArchivePath $alternateArchivePath
+    $alternateFirstPagePattern = '^ページ:\s*1-2\s*/\s*' + $alternatePageCount + '$'
+    $alternateLoadedStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $alternateFirstPagePattern -Description 'ページ移動中の別書庫への切替'
+    Assert-PageStatusStable -ProcessId $process.Id -Pattern $alternateFirstPagePattern -Description '別書庫切替後のページ位置'
+    Write-Host "[成功] 最終ページ移動中の書庫切替: $alternateLoadedStatus"
 
     if (-not $process.CloseMainWindow()) { throw 'メインウィンドウへ終了要求を送信できませんでした。' }
     if (-not $process.WaitForExit(20000)) { throw 'アプリが20秒以内に終了しませんでした。' }
