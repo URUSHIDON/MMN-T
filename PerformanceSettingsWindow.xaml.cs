@@ -1,5 +1,4 @@
 using System.Globalization;
-using System.IO;
 using System.Windows;
 using System.Windows.Controls;
 
@@ -89,7 +88,7 @@ public partial class PerformanceSettingsWindow : Window
         string temporaryDirectory;
         try
         {
-            temporaryDirectory = NormalizeAndValidateTemporaryDirectory(DecodeTemporaryDirectoryTextBox.Text);
+            temporaryDirectory = DecodeTemporaryDirectoryValidator.NormalizeAndValidate(DecodeTemporaryDirectoryTextBox.Text);
         }
         catch (Exception ex)
         {
@@ -119,32 +118,6 @@ public partial class PerformanceSettingsWindow : Window
 
         ShowValidationError($"固定移動・{sizeName}の枚数は1～1000の整数で入力してください。");
         return false;
-    }
-
-    private static string NormalizeAndValidateTemporaryDirectory(string value)
-    {
-        if (string.IsNullOrWhiteSpace(value))
-            return "";
-
-        string directory = Path.GetFullPath(Environment.ExpandEnvironmentVariables(value.Trim()));
-        Directory.CreateDirectory(directory);
-        string probePath = Path.Combine(directory, $".mangameeya-next-write-test-{Guid.NewGuid():N}.tmp");
-        try
-        {
-            using (var probe = new FileStream(
-                probePath, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None,
-                bufferSize: 1, options: FileOptions.DeleteOnClose))
-            {
-                probe.WriteByte(0);
-            }
-        }
-        finally
-        {
-            if (File.Exists(probePath))
-                File.Delete(probePath);
-        }
-
-        return directory;
     }
 
     private void ShowValidationError(string message) =>
