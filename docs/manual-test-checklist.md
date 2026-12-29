@@ -505,4 +505,4 @@
 | A-42 | 固定移動コマンドの割り当て | キー・マウス操作設定とツールバーのカスタマイズを開き、固定移動・小中大の進む／戻る6コマンドが候補にあることを確認する。任意のキー・マウス・ツールバーへ割り当てて実行する | 6コマンドをそれぞれ割り当て可能で、割り当てた入力から対応する固定移動が実行される | 自動カタログテスト追加／Windows UI確認待ち |
 
 
-| F-19 | 実在Susie IFプラグインのx86/x64互換性 | CIでMITライセンスのifpng v2.0.6を固定コミットからビルドし、両bit数のBridge経由でGetPluginInfo / 2引数IsSupported（先頭2KiBヘッダー）/ GetPictureInfo / GetPictureを実行。ファイル入力とメモリ入力をそれぞれSusieDibDecoder・SusieImageLoaderServiceまで通す | x86/x64双方でPNG画像が1x1としてデコードされ、Freeze済みBitmapSourceになる。実在プラグインはCIテスト専用で製品出力へ含まれない | CI確認待ち。Windows実機でのユーザー設定フォルダへのプラグイン配置・実際の画像表示は別途確認 |
+| F-19 | 実在Susie IFプラグインのx86/x64互換性 | CIでMITライセンスのifpng v2.0.6を固定コミットからビルドし、両bit数のBridge経由でGetPluginInfo / 2引数IsSupported（先頭2KiBヘッダー）/ GetPictureInfo / GetPictureを実行。ファイル入力とメモリ入力をそれぞれSusieDibDecoder・SusieImageLoaderServiceまで通す | x86/x64双方でPNG画像が1x1としてデコードされ、Freeze済みBitmapSourceになる。実在プラグインはCIテスト専用で製品出力へ含まれない | CI run #567: 195成功/0失敗。Windows実機でのユーザー設定フォルダへのプラグイン配置・実際の画像表示は別途確認 |
