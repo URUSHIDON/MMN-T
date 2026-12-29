@@ -40,10 +40,20 @@ function Find-MenuItemByName {
     $typeCondition = New-Object System.Windows.Automation.PropertyCondition(
         [System.Windows.Automation.AutomationElement]::ControlTypeProperty,
         [System.Windows.Automation.ControlType]::MenuItem)
-    $nameCondition = New-Object System.Windows.Automation.PropertyCondition(
-        [System.Windows.Automation.AutomationElement]::NameProperty, $Name)
-    $condition = New-Object System.Windows.Automation.AndCondition($typeCondition, $nameCondition)
-    return $Parent.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $condition)
+    $items = $Parent.FindAll([System.Windows.Automation.TreeScope]::Descendants, $typeCondition)
+    for ($i = 0; $i -lt $items.Count; $i++) {
+        $item = $items.Item($i)
+        $actualName = [string]$item.Current.Name
+        # WPFのAccessText/アクセラレーター表記は環境やUIAプロバイダーにより
+        # Nameへ "_" が残る場合があるため、表示名を正規化して照合する。
+        $normalizedActualName = ($actualName -replace '[_&]', '').Trim()
+        $normalizedExpectedName = ($Name -replace '[_&]', '').Trim()
+        if ([string]::Equals($normalizedActualName, $normalizedExpectedName,
+                [System.StringComparison]::OrdinalIgnoreCase)) {
+            return $item
+        }
+    }
+    return $null
 }
 
 function Get-ProcessWindows {
