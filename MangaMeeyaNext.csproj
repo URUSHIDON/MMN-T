@@ -11,6 +11,7 @@
   <ItemGroup>
     <Compile Remove="MangaMeeyaNext.Tests/**/*.cs" />
     <Compile Remove="SusieBridge/**/*.cs" />
+    <Compile Remove="MangaMeeyaNext.IntegrationTests/**/*.cs" />
   </ItemGroup>
   <ItemGroup>
     <PackageReference Include="SharpCompress" Version="0.50.12" />
