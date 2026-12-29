@@ -469,11 +469,11 @@ try {
     $settingsDirectory = Split-Path -Parent $settingsFilePath
     New-Item -ItemType Directory -Path $settingsDirectory -Force | Out-Null
     $settingsJson = ConvertTo-Json -InputObject $settingsObject -Depth 100
+    $settingsSnapshotCaptured = $true
     [System.IO.File]::WriteAllText(
         $settingsFilePath,
         $settingsJson,
         (New-Object System.Text.UTF8Encoding($false)))
-    $settingsSnapshotCaptured = $true
     Write-Host '[成功] テスト中のメニューバー表示を保証（終了後に設定ファイルを原状復帰）'
 
     $process = Start-Process -FilePath $resolvedAppPath -WorkingDirectory (Split-Path -Parent $resolvedAppPath) -PassThru
