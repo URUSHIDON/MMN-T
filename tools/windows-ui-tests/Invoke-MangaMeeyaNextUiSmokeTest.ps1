@@ -620,18 +620,18 @@ try {
 
         Invoke-NestedMenuItem -MainWindow $mainWindow -TopLevelAutomationId 'NavigationMenuItem' -ParentAutomationId $level.ParentId -ChildAutomationId $level.ForwardId
         $expectedForwardPage = $beforePage + $pageDelta
-        $lastObservedStatus = '(未取得)'
+        $script:UiSmokeLastObservedStatus = '(未取得)'
         try {
             $forwardStatus = Wait-For -TimeoutSeconds 30 -Description "$($level.Name) の進む動作" -Condition {
                 $name = Get-CurrentPageStatusText -ProcessId $process.Id
-                if (-not [string]::IsNullOrWhiteSpace($name)) { $lastObservedStatus = $name }
+                if (-not [string]::IsNullOrWhiteSpace($name)) { $script:UiSmokeLastObservedStatus = $name }
                 $match = [regex]::Match([string]$name, "^ページ:\s*(\d+)")
                 if ($match.Success -and [int]$match.Groups[1].Value -eq $expectedForwardPage) { return $name }
                 return $null
             }
         }
         catch {
-            throw "$($level.Name) の進む動作を確認できませんでした。開始=$beforeStatus / 期待ページ=$expectedForwardPage / 最終観測=$lastObservedStatus。UIA操作またはページ移動処理を確認してください。原因: $($_.Exception.Message)"
+            throw "$($level.Name) の進む動作を確認できませんでした。開始=$beforeStatus / 期待ページ=$expectedForwardPage / 最終観測=$script:UiSmokeLastObservedStatus。UIA操作またはページ移動処理を確認してください。原因: $($_.Exception.Message)"
         }
 
         Invoke-NestedMenuItem -MainWindow $mainWindow -TopLevelAutomationId 'NavigationMenuItem' -ParentAutomationId $level.ParentId -ChildAutomationId $level.BackwardId
