@@ -95,6 +95,23 @@ jobs:
       - name: ソースを取得
         uses: actions/checkout@v7
 
+      - name: PowerShell構文・UI Automationメニュー契約テスト
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $scripts = Get-ChildItem "tools/windows-ui-tests" -Filter "*.ps1" -File
+          foreach ($script in $scripts) {
+            $tokens = $null
+            $parseErrors = $null
+            [System.Management.Automation.Language.Parser]::ParseFile(
+              $script.FullName, [ref]$tokens, [ref]$parseErrors) | Out-Null
+            if ($parseErrors.Count -gt 0) {
+              $parseErrors | ForEach-Object { Write-Error "$($script.Name): $($_.Message) at $($_.Extent.StartLineNumber):$($_.Extent.StartColumnNumber)" }
+              throw "PowerShell構文エラー: $($script.Name)"
+            }
+          }
+          & "tools/windows-ui-tests/Test-UiAutomationContract.ps1"
+
       - name: .NET SDKをセットアップ
         uses: actions/setup-dotnet@v6
         with:
