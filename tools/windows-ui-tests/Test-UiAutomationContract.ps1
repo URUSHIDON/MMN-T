@@ -13,8 +13,12 @@ foreach ($item in $menuItems) {
     $menuIds[$id] = $true
 }
 $script = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'Invoke-MangaMeeyaNextUiSmokeTest.ps1') -Raw
-$idMatches = [regex]::Matches($script, '\b[A-Za-z][A-Za-z0-9]*MenuItem\b')
-$references = @($idMatches | ForEach-Object { $_.Value } | Select-Object -Unique)
+$singleQuotedIds = [regex]::Matches($script, '''([A-Za-z][A-Za-z0-9]*MenuItem)''')
+$doubleQuotedIds = [regex]::Matches($script, '"([A-Za-z][A-Za-z0-9]*MenuItem)"')
+$references = @(
+    $singleQuotedIds | ForEach-Object { $_.Groups[1].Value }
+    $doubleQuotedIds | ForEach-Object { $_.Groups[1].Value }
+) | Select-Object -Unique
 if ($references.Count -eq 0) { throw 'AutomationId参照が見つかりません。' }
 foreach ($id in $references) {
     if (-not $menuIds.ContainsKey($id)) { throw "XAMLに存在しないMenuItem AutomationIdを参照: $id" }
