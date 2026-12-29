@@ -65,6 +65,16 @@ function Invoke-MenuItem {
     $item.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
 }
 
+function Ensure-MenuItemChecked {
+    param([System.Windows.Automation.AutomationElement]$MainWindow, [string]$AutomationId)
+    $item = Find-ByAutomationId -Parent $MainWindow -AutomationId $AutomationId
+    if ($null -eq $item) { throw "メニュー項目が見つかりません: $AutomationId" }
+    $pattern = $item.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern)
+    if ($pattern.Current.ToggleState -ne [System.Windows.Automation.ToggleState]::On) {
+        $pattern.Toggle()
+    }
+}
+
 function New-TestBitmapBytes {
     $stream = New-Object System.IO.MemoryStream
     $writer = New-Object System.IO.BinaryWriter($stream)
@@ -230,7 +240,7 @@ try {
 
     Expand-MenuItem -MainWindow $mainWindow -AutomationId 'ViewMenuItem'
     Expand-MenuItem -MainWindow $mainWindow -AutomationId 'PageDisplayMenuItem'
-    Invoke-MenuItem -MainWindow $mainWindow -AutomationId 'SpreadPageMenuItem'
+    Ensure-MenuItemChecked -MainWindow $mainWindow -AutomationId 'SpreadPageMenuItem'
     Start-Sleep -Milliseconds 300
 
     $slider = Find-ByAutomationId -Parent $mainWindow -AutomationId 'PageSeekSlider'
