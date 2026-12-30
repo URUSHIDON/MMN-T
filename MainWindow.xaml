@@ -265,7 +265,7 @@
             </StatusBarItem>
             <Separator/>
             <StatusBarItem>
-                <TextBlock x:Name="ZoomStatusText" Text="倍率: 100%" AutomationProperties.AutomationId="ZoomStatusText"/>
+                <TextBlock x:Name="ZoomStatusText" Text="倍率: 100%"/>
             </StatusBarItem>
             <Separator/>
             <StatusBarItem>
