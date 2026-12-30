@@ -20,15 +20,15 @@
 
 ## 2. 現行Nextのコマンド実装状況
 
-現行 `CommandCatalog` は29コマンド。定義はすべて `IsImplemented=true` で、`MainWindow.ExecuteCommand` に28種類すべてのディスパッチ分岐がある。共通カタログはキー・ポインター・ツールバーの候補供給に利用される。
+現行 `CommandCatalog` は29コマンド。定義はすべて `IsImplemented=true` で、`MainWindow.ExecuteCommand` に29種類すべてのディスパッチ分岐がある。共通カタログはキー・ポインター・ツールバーの候補供給に利用される。
 
 現行29コマンド:
 - ファイル: `OpenFile`, `OpenFolder`
 - ページ移動: `PreviousPage`, `NextPage`, `FirstPage`, `LastPage`, `FixedMoveSmallBackward/Forward`, `FixedMoveMediumBackward/Forward`, `FixedMoveLargeBackward/Forward`, `GoToPage`, `ShowThumbnails`
-- 表示倍率: `ZoomIn`, `ZoomOut`, `FitWindow`, `FitWidth`, `FitHeight`, `OriginalSize`
+- 表示倍率: `ZoomIn`, `ZoomOut`, `FitWindow`, `FitWidth`, `FitHeight`, `OriginalSize`, `FitImageToWindow`
 - ウィンドウ/ページ表示: `ToggleMenuBar`, `ToggleToolBar`, `ToggleFullScreen`, `ToggleSpreadMode`, `ToggleReadingDirection`, `ToggleCoverAlone`, `MinimizeWindow`, `MaximizeWindow`
 
-この「28種類」は原版175コマンドのうち28個を単純移植した数ではない。Next独自のID・追加操作を含む。原版機能をどの程度再現したかは以下の行単位の照合で判断する。
+この「29種類」は原版175コマンドのうち29個を単純移植した数ではない。Next独自のID・追加操作を含む。原版機能をどの程度再現したかは以下の行単位の照合で判断する。
 
 ## 3. 原版コマンド1～175 全件照合
 
