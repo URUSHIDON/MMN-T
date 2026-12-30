@@ -588,7 +588,7 @@ internal static class Program
             Equal(true, PointerCommandAvailability.CanDispatch("OpenFolder", 12));
         });
 
-        Run("画像未読込時のポインター入力は表示切替・ズームを許可しページ操作を抑止する", () =>
+        Run("画像未読込時のポインター入力は表示切替・ズーム・ウィンドウ操作を許可しページ操作を抑止する", () =>
         {
             foreach (string command in new[]
             {
@@ -2426,7 +2426,7 @@ internal static class Program
             Equal(false, ToolbarCommandAvailability.IsEnabled("ShowThumbnails", -1, 0));
         });
 
-        Run("ツールバーのズーム・表示切替は画像未読込でも有効", () =>
+        Run("ツールバーのズーム・表示切替・ウィンドウ操作は画像未読込でも有効", () =>
         {
             Equal(true, ToolbarCommandAvailability.IsEnabled("ZoomIn", -1, 0));
             Equal(true, ToolbarCommandAvailability.IsEnabled("FitWindow", -1, 0));
