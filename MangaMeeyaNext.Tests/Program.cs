@@ -2514,6 +2514,7 @@ internal static class Program
             Equal(true, ToolbarCommandAvailability.IsEnabled("ToggleSpreadMode", -1, 0));
             Equal(true, ToolbarCommandAvailability.IsEnabled("MinimizeWindow", -1, 0));
             Equal(true, ToolbarCommandAvailability.IsEnabled("MaximizeWindow", -1, 0));
+            Equal(true, ToolbarCommandAvailability.IsEnabled("FitImageToWindow", -1, 0));
             Equal(false, ToolbarCommandAvailability.IsEnabled("UnknownCommand", -1, 0));
         });
 
