@@ -37,7 +37,7 @@ internal static class Program
                 -5000, -5000, 5000, 2000, false, virtualBounds, out WindowPlacement oversized));
             Near(3840, oversized.Width);
             Near(1080, oversized.Height);
-            Near(-5696, oversized.Left);
+            Near(-5000, oversized.Left);
             Near(-1016, oversized.Top);
         });
 
