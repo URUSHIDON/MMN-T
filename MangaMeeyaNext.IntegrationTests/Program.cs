@@ -51,6 +51,19 @@ internal static class Program
         byte[] invalidImage = { 0x13, 0x37, 0x42, 0x99 };
         try
         {
+            // Seek可能な通常ストリームは一時ファイル退避・診断の対象外であることを確認する。
+            using (var seekableSource = new MemoryStream(validPng, writable: false))
+            {
+                BitmapSource seekableImage = ImageCacheService.DecodeStream(
+                    seekableSource, temporaryDirectory: privateDirectory);
+                if (seekableImage.PixelWidth != 2 ||
+                    seekableImage.PixelHeight != 2 ||
+                    !seekableImage.IsFrozen)
+                    throw new InvalidDataException("Seek可能ストリームのデコード結果が不正です。");
+            }
+            if (Directory.GetFiles(privateDirectory, "MangaMeeyaNext-decode-*.tmp").Length != 0)
+                throw new IOException("Seek可能ストリームのデコードで一時ファイルが作成されました。");
+
             using (var source = new NonSeekableReadStream(new MemoryStream(validPng)))
             {
                 BitmapSource image = ImageCacheService.DecodeStream(
