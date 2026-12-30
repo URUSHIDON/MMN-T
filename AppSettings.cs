@@ -40,6 +40,13 @@ namespace MangaMeeyaNext
         public bool DoublePrefetchInSpreadMode { get; set; } = true;
         public bool ErrorDetailsExpanded { get; set; } = false;
 
+        // 通常ウィンドウの復元情報。旧settings.jsonではnullのまま起動時既定配置を使う。
+        public double? WindowLeft { get; set; }
+        public double? WindowTop { get; set; }
+        public double? WindowWidth { get; set; }
+        public double? WindowHeight { get; set; }
+        public bool WindowMaximized { get; set; }
+
         // 非Seek可能な書庫画像ストリームを退避する一時フォルダー。空欄はOSのTEMP。
         public string DecodeTemporaryDirectory { get; set; } = "";
 

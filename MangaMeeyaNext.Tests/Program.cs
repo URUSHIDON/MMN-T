@@ -17,6 +17,63 @@ internal static class Program
     [STAThread]
     private static async Task Main()
     {
+        Run("ウィンドウ配置は仮想画面内の表示可能範囲へ正規化する", () =>
+        {
+            var virtualBounds = new Rect(-1920, 0, 3840, 1080);
+            Equal(true, WindowPlacementNormalizer.TryNormalize(
+                -1800, 100, 1200, 800, true, virtualBounds, out WindowPlacement unchanged));
+            Near(-1800, unchanged.Left);
+            Near(100, unchanged.Top);
+            Near(1200, unchanged.Width);
+            Near(800, unchanged.Height);
+            Equal(true, unchanged.IsMaximized);
+
+            Equal(true, WindowPlacementNormalizer.TryNormalize(
+                5000, 5000, 800, 600, false, virtualBounds, out WindowPlacement moved));
+            Near(1856, moved.Left);
+            Near(1016, moved.Top);
+
+            Equal(true, WindowPlacementNormalizer.TryNormalize(
+                -5000, -5000, 5000, 2000, false, virtualBounds, out WindowPlacement oversized));
+            Near(3840, oversized.Width);
+            Near(1080, oversized.Height);
+            Near(-5696, oversized.Left);
+            Near(-1016, oversized.Top);
+        });
+
+        Run("ウィンドウ配置は不正値を拒否し旧設定JSONと互換性を保つ", () =>
+        {
+            var bounds = new Rect(0, 0, 1920, 1080);
+            Equal(false, WindowPlacementNormalizer.TryNormalize(
+                double.NaN, 0, 800, 600, false, bounds, out _));
+            Equal(false, WindowPlacementNormalizer.TryNormalize(
+                0, 0, double.PositiveInfinity, 600, false, bounds, out _));
+            Equal(false, WindowPlacementNormalizer.TryNormalize(
+                0, 0, 800, 600, false, Rect.Empty, out _));
+
+            AppSettings legacy = System.Text.Json.JsonSerializer.Deserialize<AppSettings>("{}")!;
+            legacy.Normalize();
+            Equal(null, legacy.WindowLeft);
+            Equal(null, legacy.WindowTop);
+            Equal(null, legacy.WindowWidth);
+            Equal(null, legacy.WindowHeight);
+            Equal(false, legacy.WindowMaximized);
+
+            legacy.WindowLeft = -120;
+            legacy.WindowTop = 40;
+            legacy.WindowWidth = 900;
+            legacy.WindowHeight = 700;
+            legacy.WindowMaximized = true;
+            string json = System.Text.Json.JsonSerializer.Serialize(legacy);
+            AppSettings restored = System.Text.Json.JsonSerializer.Deserialize<AppSettings>(json)!;
+            restored.Normalize();
+            Equal(legacy.WindowLeft, restored.WindowLeft);
+            Equal(legacy.WindowTop, restored.WindowTop);
+            Equal(legacy.WindowWidth, restored.WindowWidth);
+            Equal(legacy.WindowHeight, restored.WindowHeight);
+            Equal(true, restored.WindowMaximized);
+        });
+
         Run("倍率計算は単ページの各フィット方式を正しく算出する", () =>
         {
             Equal(true, ImageScaleCalculator.TryCalculate(800, 600, 1600, 1200, ImageScaleMode.FitWindow, 1, out double fitWindow));
