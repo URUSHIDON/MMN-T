@@ -1,7 +1,7 @@
 # MangaMeeya v7.4b 原版コマンド対応表
 
 - 作成日: 2026-12-30
-- 基準: GitHub main `5a77189932d7095b9c1cef5b314e54f240259633`
+- 基準: GitHub main `32228539240614474b45c743e4d9e07e05bbc32f`
 - 原版根拠: ユーザー提供 `MangaMeeya v7.4b.zip` 内 `コマンド番号.txt`、標準 `MangaMeeya.ini`
 - Next根拠: `CommandCatalog.cs`、`MainWindow.xaml.cs` の `ExecuteCommand`、キー/マウス/ジェスチャー/ツールバー設定、`MangaMeeyaNext.Tests/Program.cs`
 - 目的: 原版コマンド1～175を欠落なく列挙し、Nextの現在の共通コマンドカタログ・実際の実行経路と照合する。
@@ -235,6 +235,7 @@
 ## 6. 関連する詳細監査
 
 - ページ移動コマンド1～13とNextの移動単位・調停・検証範囲: [original-page-navigation-audit.md](original-page-navigation-audit.md)
+- 拡大縮小コマンド72/106/107/167とNextの倍率計算・拡大抑制: [original-scale-mode-audit.md](original-scale-mode-audit.md)
 - 設定スロット/設定ファイル入出力（原版コマンド84～105）とNextのJSON設定保存構造: [original-settings-profile-commands-audit.md](original-settings-profile-commands-audit.md)
 
 ## 7. 今後の更新ルール
