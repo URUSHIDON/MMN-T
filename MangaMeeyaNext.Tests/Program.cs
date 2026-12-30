@@ -138,10 +138,10 @@ internal static class Program
             Near(3840, plan.Placement.Width);
             Near(1080, plan.Placement.Height);
             Equal(ImageScaleMode.FitWindow, plan.ScaleMode);
-            Equal(true, plan.Placement.Left >= screen.Left - plan.Placement.Width + 64);
-            Equal(true, plan.Placement.Left <= screen.Right - 64);
-            Equal(true, plan.Placement.Top >= screen.Top - plan.Placement.Height + 64);
-            Equal(true, plan.Placement.Top <= screen.Bottom - 64);
+            Equal(true, plan.Placement.Left >= screen.Left);
+            Equal(true, plan.Placement.Top >= screen.Top);
+            Equal(true, plan.Placement.Left + plan.Placement.Width <= screen.Right);
+            Equal(true, plan.Placement.Top + plan.Placement.Height <= screen.Bottom);
         });
 
         Run("画像サイズに合わせる計算は無効な寸法を拒否する", () =>
