@@ -120,7 +120,7 @@ internal static class Program
             await oldLoadsStarted.Task.WaitAsync(TimeSpan.FromSeconds(10));
             await uiDispatcher.InvokeAsync(() =>
             {
-                var nextButton = (Button?)pageSwitchWindow.FindName("NextButton")
+                var nextButton = (Button?)pageSwitchWindow!.FindName("NextButton")
                     ?? throw new InvalidOperationException("サムネイルの次ページボタンが見つかりません。");
                 nextButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             }).Task;
@@ -130,7 +130,7 @@ internal static class Program
 
             ThumbnailItem[] switchedItems = await uiDispatcher.InvokeAsync(() =>
             {
-                var itemsControl = (ItemsControl?)pageSwitchWindow.FindName("ThumbnailItemsControl")
+                var itemsControl = (ItemsControl?)pageSwitchWindow!.FindName("ThumbnailItemsControl")
                     ?? throw new InvalidOperationException("サムネイル一覧コントロールが見つかりません。");
                 return (itemsControl.ItemsSource as IEnumerable<ThumbnailItem>)?.ToArray()
                     ?? throw new InvalidOperationException("サムネイル一覧の項目ソースが不正です。");
@@ -181,7 +181,7 @@ internal static class Program
             await closeLoadStarted.Task.WaitAsync(TimeSpan.FromSeconds(10));
             await uiDispatcher.InvokeAsync(() =>
             {
-                closeWindow.Close();
+                closeWindow!.Close();
                 closeWindow = null;
             }).Task;
             await closeLoadCancelled.Task.WaitAsync(TimeSpan.FromSeconds(10));
