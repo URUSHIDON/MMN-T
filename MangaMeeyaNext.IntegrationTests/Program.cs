@@ -173,6 +173,8 @@ internal static class Program
                             closeLoadCancelled.TrySetResult(true);
                             throw;
                         }
+
+                        return source;
                     });
                 window.Show();
                 return window;
