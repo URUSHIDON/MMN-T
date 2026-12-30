@@ -71,5 +71,42 @@ if (-not $nestedBody.Contains('Expand-MenuItem -MainWindow $MainWindow -Automati
     -not $script.Contains("Current.Name -eq 'MangaMeeya Next'")) {
     throw '階層メニューは各階層の展開完了・子項目の操作可能状態を待ち、ページ状態は最新のUIA要素から取得する必要があります。'
 }
+
+$thumbnailXamlPath = Join-Path $root 'ThumbnailWindow.xaml'
+[xml]$thumbnailXaml = Get-Content -LiteralPath $thumbnailXamlPath -Raw
+$thumbnailIds = @(
+    'ThumbnailWindow',
+    'ThumbnailPageRangeText',
+    'ThumbnailPreviousPageButton',
+    'ThumbnailNextPageButton',
+    'ThumbnailCloseButton'
+)
+$thumbnailRootId = $thumbnailXaml.DocumentElement.GetAttribute('AutomationProperties.AutomationId')
+if ($thumbnailRootId -ne 'ThumbnailWindow') { throw 'ThumbnailWindowに安定したAutomationIdが設定されていません。' }
+$thumbnailStaticIds = @(
+    $thumbnailXaml.SelectNodes("//*[@AutomationProperties.AutomationId]") |
+        ForEach-Object { $_.GetAttribute('AutomationProperties.AutomationId') } |
+        Where-Object { -not [string]::IsNullOrWhiteSpace($_) -and $_ -ne '{Binding AutomationId}' }
+)
+foreach ($id in $thumbnailIds) {
+    if ($thumbnailStaticIds -notcontains $id) { throw "ThumbnailWindow.xamlにAutomationIdがありません: $id" }
+}
+if (($thumbnailStaticIds | Group-Object | Where-Object Count -gt 1).Count -gt 0) {
+    throw 'ThumbnailWindow.xamlの固定AutomationIdが重複しています。'
+}
+$thumbnailXamlText = Get-Content -LiteralPath $thumbnailXamlPath -Raw
+if ($thumbnailXamlText -notmatch 'AutomationProperties\.AutomationId="\{Binding AutomationId\}"' -or
+    $thumbnailXamlText -notmatch 'AutomationProperties\.Name="\{Binding Caption\}"' -or
+    $thumbnailXamlText -notmatch 'AutomationProperties\.HelpText="\{Binding StatusText\}"') {
+    throw 'サムネイル項目には安定ID・名前・読み込み状態をUI Automationへ公開する必要があります。'
+}
+if ($script -notmatch 'function Wait-ThumbnailItemsLoaded' -or
+    $script -notmatch 'function Invoke-ThumbnailSelectionSmokeTest' -or
+    $script -notmatch 'ThumbnailPageRangeText' -or
+    $script -notmatch 'ThumbnailNextPageButton' -or
+    $script -notmatch 'ThumbnailItem_0012') {
+    throw 'UIスモークテストにサムネイル一覧のページ切替・13ページ目選択検証がありません。'
+}
+
 Write-Host "[成功] MenuItem $($menuItems.Count) 件のAutomationIdが設定され、重複がありません"
 Write-Host "[成功] UIスモークテストのAutomationId $($references.Count) 件がXAMLに存在します"
