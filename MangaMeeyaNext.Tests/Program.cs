@@ -2530,6 +2530,7 @@ internal static class Program
             Equal(false, settings.Buttons.Single(x => x.CommandId == "ShowThumbnails").IsVisible);
             Equal(false, settings.Buttons.Single(x => x.CommandId == "MinimizeWindow").IsVisible);
             Equal(false, settings.Buttons.Single(x => x.CommandId == "MaximizeWindow").IsVisible);
+            Equal(false, settings.Buttons.Single(x => x.CommandId == "FitImageToWindow").IsVisible);
             Equal(true, settings.Buttons.Where(x => x.CommandId.StartsWith("Toggle", StringComparison.Ordinal))
                 .All(x => !x.IsVisible));
         });
