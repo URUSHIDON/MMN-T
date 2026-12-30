@@ -17,6 +17,48 @@ internal static class Program
     [STAThread]
     private static async Task Main()
     {
+        Run("倍率計算は単ページの各フィット方式を正しく算出する", () =>
+        {
+            Equal(true, ImageScaleCalculator.TryCalculate(800, 600, 1600, 1200, ImageScaleMode.FitWindow, 1, out double fitWindow));
+            Near(0.5, fitWindow);
+            Equal(true, ImageScaleCalculator.TryCalculate(800, 600, 1600, 1200, ImageScaleMode.FitWidth, 1, out double fitWidth));
+            Near(0.5, fitWidth);
+            Equal(true, ImageScaleCalculator.TryCalculate(800, 600, 1600, 1200, ImageScaleMode.FitHeight, 1, out double fitHeight));
+            Near(0.5, fitHeight);
+            Equal(true, ImageScaleCalculator.TryCalculate(800, 600, 400, 300, ImageScaleMode.FitWindow, 1, out double smallImage));
+            Near(2.0, smallImage);
+            Equal(true, ImageScaleCalculator.TryCalculate(800, 600, 1600, 1200, ImageScaleMode.OriginalSize, 1, out double original));
+            Near(1.0, original);
+            Equal(true, ImageScaleCalculator.TryCalculate(800, 600, 1600, 1200, ImageScaleMode.Custom, 1.75, out double custom));
+            Near(1.75, custom);
+        });
+
+        Run("倍率計算は幅・高さの制約が異なる場合に正しく算出する", () =>
+        {
+            Equal(true, ImageScaleCalculator.TryCalculate(800, 600, 1600, 400, ImageScaleMode.FitWindow, 1, out double widthLimited));
+            Near(0.5, widthLimited);
+            Equal(true, ImageScaleCalculator.TryCalculate(800, 600, 400, 1200, ImageScaleMode.FitWindow, 1, out double heightLimited));
+            Near(0.5, heightLimited);
+            Equal(true, ImageScaleCalculator.TryCalculate(800, 600, 1600, 400, ImageScaleMode.FitHeight, 1, out double fitHeight));
+            Near(1.5, fitHeight);
+        });
+
+        Run("倍率計算は見開き合成寸法を使う", () =>
+        {
+            Equal(true, ImageScaleCalculator.TryCalculate(1200, 800, 2400, 1000, ImageScaleMode.FitWindow, 1, out double spread));
+            Near(0.5, spread);
+            Equal(true, ImageScaleCalculator.TryCalculate(1200, 800, 1600, 900, ImageScaleMode.FitWindow, 1, out double blankSide));
+            Near(0.75, blankSide);
+        });
+
+        Run("倍率計算は無効な寸法・倍率を拒否する", () =>
+        {
+            Equal(false, ImageScaleCalculator.TryCalculate(0, 600, 1600, 1200, ImageScaleMode.FitWindow, 1, out _));
+            Equal(false, ImageScaleCalculator.TryCalculate(800, 600, 0, 1200, ImageScaleMode.FitWindow, 1, out _));
+            Equal(false, ImageScaleCalculator.TryCalculate(double.NaN, 600, 1600, 1200, ImageScaleMode.FitWindow, 1, out _));
+            Equal(false, ImageScaleCalculator.TryCalculate(800, 600, 1600, 1200, ImageScaleMode.Custom, double.PositiveInfinity, out _));
+        });
+
         Run("ページ移動要求は固定移動枚数を保持して合算する", () =>
         {
             Equal(5, PageMovementDelta.Accumulate(0, 5));
@@ -5110,6 +5152,13 @@ internal static class Program
     public sealed class SettingsFileTestData
     {
         public string Value { get; set; } = "";
+    }
+
+    private static void Near(double expected, double actual,
+        [System.Runtime.CompilerServices.CallerLineNumber] int callerLine = 0)
+    {
+        if (!double.IsFinite(actual) || Math.Abs(expected - actual) > 1e-10)
+            throw new InvalidOperationException($"期待値={expected} / 実際={actual} (Program.cs:{callerLine})");
     }
 
     private static void Equal<T>(

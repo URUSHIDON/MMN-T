@@ -44,7 +44,7 @@ namespace MangaMeeyaNext
         private readonly GesturePathLengthTracker _gesturePathLength = new();
         private readonly PointCollection _gestureTrailPoints = new();
         private int _lastGesturePreviewPointCount;
-        private ZoomMode _zoomMode = ZoomMode.FitWindow;
+        private ZoomMode _zoomMode = ImageScaleMode.FitWindow;
         private double _customZoom = 1.0;
         private List<string> _imageFiles = new();
         private ArchiveImageCollection? _activeArchive;
@@ -1389,26 +1389,17 @@ namespace MangaMeeyaNext
             return last;
         }
 
-        private enum ZoomMode
-        {
-            FitWindow,
-            FitWidth,
-            FitHeight,
-            OriginalSize,
-            Custom
-        }
-
         private void FitWindowMenuItem_Click(object sender, RoutedEventArgs e) =>
-            SetZoomMode(ZoomMode.FitWindow);
+            SetZoomMode(ImageScaleMode.FitWindow);
 
         private void FitWidthMenuItem_Click(object sender, RoutedEventArgs e) =>
-            SetZoomMode(ZoomMode.FitWidth);
+            SetZoomMode(ImageScaleMode.FitWidth);
 
         private void FitHeightMenuItem_Click(object sender, RoutedEventArgs e) =>
-            SetZoomMode(ZoomMode.FitHeight);
+            SetZoomMode(ImageScaleMode.FitHeight);
 
         private void OriginalSizeMenuItem_Click(object sender, RoutedEventArgs e) =>
-            SetZoomMode(ZoomMode.OriginalSize);
+            SetZoomMode(ImageScaleMode.OriginalSize);
 
         private void SetZoomMode(ZoomMode mode)
         {
@@ -1438,8 +1429,9 @@ namespace MangaMeeyaNext
                 double w = leftWidth + rightWidth;
                 double h = Math.Max(l?.Height ?? referenceHeight, r?.Height ?? referenceHeight);
                 if (w <= 0 || h <= 0) return;
-                double sx = vw / w, sy = vh / h;
-                double z = _zoomMode switch { ZoomMode.FitWindow => Math.Min(sx, sy), ZoomMode.FitWidth => sx, ZoomMode.FitHeight => sy, ZoomMode.OriginalSize => 1, ZoomMode.Custom => _customZoom, _ => 1 };
+                if (!ImageScaleCalculator.TryCalculate(
+                    vw, vh, w, h, _zoomMode, _customZoom, out double z))
+                    return;
                 // 左右どちらかが空白でも、残ったページを見開き時と同じページ幅で配置する。
                 double pageWidth = referenceWidth * z;
                 double pageHeight = referenceHeight * z;
@@ -1451,8 +1443,9 @@ namespace MangaMeeyaNext
                 return;
             }
             if (CurrentImage.Source is not BitmapSource bmp || bmp.Width <= 0 || bmp.Height <= 0) { ZoomStatusText.Text = "倍率: --"; return; }
-            double x = vw / bmp.Width, y = vh / bmp.Height;
-            double scale = _zoomMode switch { ZoomMode.FitWindow => Math.Min(x,y), ZoomMode.FitWidth => x, ZoomMode.FitHeight => y, ZoomMode.OriginalSize => 1, ZoomMode.Custom => _customZoom, _ => 1 };
+            if (!ImageScaleCalculator.TryCalculate(
+                vw, vh, bmp.Width, bmp.Height, _zoomMode, _customZoom, out double scale))
+                return;
             CurrentImage.Width = bmp.Width*scale; CurrentImage.Height = bmp.Height*scale;
             ZoomStatusText.Text = $"倍率: {scale:P0}";
         }
@@ -1727,7 +1720,7 @@ namespace MangaMeeyaNext
             double current = GetCurrentScale();
             if (double.IsNaN(current) || current <= 0) current = 1;
             double next = Math.Clamp(current * factor, 0.05, 8.0);
-            _zoomMode = ZoomMode.Custom;
+            _zoomMode = ImageScaleMode.Custom;
             _customZoom = next;
             UpdateImageScale();
         }
@@ -1958,10 +1951,10 @@ namespace MangaMeeyaNext
                 case "ShowThumbnails": ThumbnailMenuItem_Click(this, new RoutedEventArgs()); break;
                 case "ZoomIn": ZoomBy(1.1); break;
                 case "ZoomOut": ZoomBy(1.0 / 1.1); break;
-                case "FitWindow": SetZoomMode(ZoomMode.FitWindow); break;
-                case "FitWidth": SetZoomMode(ZoomMode.FitWidth); break;
-                case "FitHeight": SetZoomMode(ZoomMode.FitHeight); break;
-                case "OriginalSize": SetZoomMode(ZoomMode.OriginalSize); break;
+                case "FitWindow": SetZoomMode(ImageScaleMode.FitWindow); break;
+                case "FitWidth": SetZoomMode(ImageScaleMode.FitWidth); break;
+                case "FitHeight": SetZoomMode(ImageScaleMode.FitHeight); break;
+                case "OriginalSize": SetZoomMode(ImageScaleMode.OriginalSize); break;
                 case "ToggleMenuBar":
                     MenuBarVisibilityMenuItem.IsChecked = !MenuBarVisibilityMenuItem.IsChecked;
                     UpdateMenuBarVisibility();
