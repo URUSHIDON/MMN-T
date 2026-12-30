@@ -44,7 +44,7 @@ namespace MangaMeeyaNext
         private readonly GesturePathLengthTracker _gesturePathLength = new();
         private readonly PointCollection _gestureTrailPoints = new();
         private int _lastGesturePreviewPointCount;
-        private ZoomMode _zoomMode = ImageScaleMode.FitWindow;
+        private ImageScaleMode _zoomMode = ImageScaleMode.FitWindow;
         private double _customZoom = 1.0;
         private List<string> _imageFiles = new();
         private ArchiveImageCollection? _activeArchive;
@@ -1401,7 +1401,7 @@ namespace MangaMeeyaNext
         private void OriginalSizeMenuItem_Click(object sender, RoutedEventArgs e) =>
             SetZoomMode(ImageScaleMode.OriginalSize);
 
-        private void SetZoomMode(ZoomMode mode)
+        private void SetZoomMode(ImageScaleMode mode)
         {
             _zoomMode = mode;
             UpdateImageScale();
