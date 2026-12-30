@@ -170,6 +170,7 @@ internal static class Program
                 Equal(true, CommandCatalog.KeyboardCommands.Any(x => x.CommandId == id));
                 Equal(true, CommandCatalog.PointerCommands.Any(x => x.CommandId == id));
                 Equal(true, CommandCatalog.ToolbarCommands.Any(x => x.CommandId == id));
+                Equal(string.Empty, KeyConfigSettings.CreateDefaultBindings().Single(x => x.CommandId == id).Gestures);
                 Equal(true, PointerCommandAvailability.CanDispatch(id, 0));
                 Equal(true, ToolbarCommandAvailability.IsEnabled(id, -1, 0));
             }
