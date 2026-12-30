@@ -66,6 +66,7 @@
                 <MenuItem Header="幅に合わせる" Click="FitWidthMenuItem_Click" AutomationProperties.AutomationId="FitWidthMenuItem"/>
                 <MenuItem Header="高さに合わせる" Click="FitHeightMenuItem_Click" AutomationProperties.AutomationId="FitHeightMenuItem"/>
                 <MenuItem Header="原寸表示" Click="OriginalSizeMenuItem_Click" AutomationProperties.AutomationId="OriginalSizeMenuItem"/>
+                <MenuItem Header="画像サイズに合わせる" Click="FitImageToWindowSizeMenuItem_Click" AutomationProperties.AutomationId="FitImageToWindowSizeMenuItem"/>
             </MenuItem>
 
             <MenuItem Header="_移動" AutomationProperties.AutomationId="NavigationMenuItem">
