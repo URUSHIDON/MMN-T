@@ -20,9 +20,9 @@
 
 ## 2. 現行Nextのコマンド実装状況
 
-現行 `CommandCatalog` は28コマンド。定義はすべて `IsImplemented=true` で、`MainWindow.ExecuteCommand` に28種類すべてのディスパッチ分岐がある。共通カタログはキー・ポインター・ツールバーの候補供給に利用される。
+現行 `CommandCatalog` は29コマンド。定義はすべて `IsImplemented=true` で、`MainWindow.ExecuteCommand` に28種類すべてのディスパッチ分岐がある。共通カタログはキー・ポインター・ツールバーの候補供給に利用される。
 
-現行26コマンド:
+現行29コマンド:
 - ファイル: `OpenFile`, `OpenFolder`
 - ページ移動: `PreviousPage`, `NextPage`, `FirstPage`, `LastPage`, `FixedMoveSmallBackward/Forward`, `FixedMoveMediumBackward/Forward`, `FixedMoveLargeBackward/Forward`, `GoToPage`, `ShowThumbnails`
 - 表示倍率: `ZoomIn`, `ZoomOut`, `FitWindow`, `FitWidth`, `FitHeight`, `OriginalSize`
@@ -213,7 +213,7 @@
 ## 4. 現行入力・UI経路で確認できたこと
 
 - `CommandCatalog.KeyboardCommands`、`PointerCommands`、`ToolbarCommands` は、実装済みフラグの付いたカタログ項目から生成される。
-- `MainWindow.ExecuteCommand` は26コマンドを処理し、メニュー、キー割り当て、マウス/ジェスチャー、ツールバーから共通処理へ到達する。
+- `MainWindow.ExecuteCommand` は29コマンドを処理し、メニュー、キー割り当て、マウス/ジェスチャー、ツールバーから共通処理へ到達する。
 - キー設定はコマンドごとにジェスチャー文字列を持ち、既定割当と競合検出を行う。原版の175個のCMDスロットと互換な全件割当ではない。
 - ポインター設定は左右/中/サイドボタン、ホイール上下、Ctrl+ホイールを個別に設定する。原版の7グループ×8枠、ダブルクリック、長押し、ドラッグ閾値などをそのまま再現するものではない。
 - ジェスチャー設定は共通カタログからコマンドを選択するが、原版の入力体系すべてを再現するものではない。
