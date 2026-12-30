@@ -44,8 +44,14 @@ public static class WindowImageSizingCalculator
         double targetHeight = Math.Min(requestedHeight, availableScreenBounds.Height);
         double centerX = currentWindowBounds.Left + currentWindowBounds.Width / 2;
         double centerY = currentWindowBounds.Top + currentWindowBounds.Height / 2;
-        double targetLeft = centerX - targetWidth / 2;
-        double targetTop = centerY - targetHeight / 2;
+        double targetLeft = Math.Clamp(
+            centerX - targetWidth / 2,
+            availableScreenBounds.Left,
+            availableScreenBounds.Right - targetWidth);
+        double targetTop = Math.Clamp(
+            centerY - targetHeight / 2,
+            availableScreenBounds.Top,
+            availableScreenBounds.Bottom - targetHeight);
 
         if (!WindowPlacementNormalizer.TryNormalize(
                 targetLeft, targetTop, targetWidth, targetHeight, false,
