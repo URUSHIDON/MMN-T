@@ -396,9 +396,9 @@ function Get-CurrentZoomPercent {
 
     $status = Get-CurrentZoomStatusText -ProcessId $ProcessId
     if ($null -eq $status) { return $null }
-    $match = [regex]::Match($status, '^倍率:\s*([0-9]+)%$')
+    $match = [regex]::Match($status, '^倍率:\s*([0-9,]+)%$')
     if (-not $match.Success) { return $null }
-    return [int]$match.Groups[1].Value
+    return [int]$match.Groups[1].Value.Replace(',', '')
 }
 
 function Get-CurrentWindowBounds {
@@ -1009,8 +1009,8 @@ try {
     )) {
         Expand-MenuItem -MainWindow $mainWindow -AutomationId 'ZoomMenuItem'
         Invoke-MenuItem -MainWindow $mainWindow -AutomationId $resizeCase.Id
-        $beforeStatus = Wait-ForZoomStatus -ProcessId $process.Id -Pattern '^倍率:\s*[0-9]+%$' -Description "$($resizeCase.Name)のリサイズ前倍率"
-        $beforePercent = [int]([regex]::Match($beforeStatus, '[0-9]+(?=%$)').Value)
+        $beforeStatus = Wait-ForZoomStatus -ProcessId $process.Id -Pattern '^倍率:\s*[0-9,]+%$' -Description "$($resizeCase.Name)のリサイズ前倍率"
+        $beforePercent = [int]([regex]::Match($beforeStatus, '[0-9,]+(?=%$)').Value.Replace(',', ''))
 
         $resizedBounds = Set-ProcessWindowSize -ProcessId $process.Id -Width $resizeCase.Width -Height $resizeCase.Height
         $afterPercent = Wait-ForZoomChange -ProcessId $process.Id -PreviousPercent $beforePercent -Description "$($resizeCase.Name)のリサイズ後倍率再計算"
