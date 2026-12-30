@@ -91,8 +91,14 @@ $thumbnailStaticIds = @(
 foreach ($id in $thumbnailIds) {
     if ($thumbnailStaticIds -notcontains $id) { throw "ThumbnailWindow.xamlにAutomationIdがありません: $id" }
 }
-if (($thumbnailStaticIds | Group-Object | Where-Object Count -gt 1).Count -gt 0) {
+if (($thumbnailStaticIds | Group-Object | Where-Object { $_.Count -gt 1 }).Count -gt 0) {
     throw 'ThumbnailWindow.xamlの固定AutomationIdが重複しています。'
+}
+$thumbnailCodePath = Join-Path $root 'ThumbnailWindow.xaml.cs'
+$thumbnailCode = Get-Content -LiteralPath $thumbnailCodePath -Raw
+if ($thumbnailCode -notmatch 'public string AutomationStatusText' -or
+    -not $thumbnailCode.Contains('OnPropertyChanged(nameof(AutomationStatusText))')) {
+    throw 'サムネイル項目の読み込み状態は変更通知付きでUI Automationへ公開する必要があります。'
 }
 $thumbnailXamlText = Get-Content -LiteralPath $thumbnailXamlPath -Raw
 if ($thumbnailXamlText -notmatch 'AutomationProperties\.AutomationId="\{Binding AutomationId\}"' -or
