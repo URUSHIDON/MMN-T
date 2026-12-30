@@ -2919,6 +2919,43 @@ internal static class Program
             }
         });
 
+        Run("固定移動・小中大は混在見開きの表示単位数で移動する", () =>
+        {
+            const int pageCount = 12;
+            bool IsWide(int page) => page is 4 or 8;
+            var settings = new AppSettings();
+
+            int Move(int startIndex, int units, int direction)
+            {
+                int current = startIndex;
+                for (int i = 0; i < units; i++)
+                {
+                    int next = direction > 0
+                        ? DisplayLayoutPlanner.FindNextStartIndex(
+                            pageCount, current, true, true, IsWide)
+                        : DisplayLayoutPlanner.FindPreviousStartIndex(
+                            pageCount, current, true, true, IsWide);
+                    if (next < 0)
+                        break;
+                    current = next;
+                }
+
+                return current;
+            }
+
+            // 表示開始位置は 0(表紙), 1, 3, 4(横長), 5, 7, 8(横長), 9, 11(奇数末尾)。
+            Equal(1, Move(0, settings.FixedMoveSmallPages, 1));
+            Equal(7, Move(0, settings.FixedMoveMediumPages, 1));
+            Equal(11, Move(0, settings.FixedMoveLargePages, 1));
+            Equal(9, Move(11, settings.FixedMoveSmallPages, -1));
+            Equal(4, Move(11, settings.FixedMoveMediumPages, -1));
+            Equal(0, Move(11, settings.FixedMoveLargePages, -1));
+
+            // 先頭/末尾では残りの移動量を消費せず、その場で停止する。
+            Equal(0, Move(0, settings.FixedMoveSmallPages, -1));
+            Equal(11, Move(11, settings.FixedMoveSmallPages, 1));
+        });
+
         Run("最後の表示単位を検索", () =>
             Equal(4, DisplayLayoutPlanner.FindLastStartIndex(5, true, false, _ => false)));
 
