@@ -16,7 +16,8 @@ namespace MangaMeeyaNext
                 "ZoomIn" or "ZoomOut" or "FitWindow" or "FitWidth" or
                     "FitHeight" or "OriginalSize" => true,
                 "ToggleMenuBar" or "ToggleToolBar" or "ToggleFullScreen" or
-                    "ToggleSpreadMode" or "ToggleReadingDirection" or "ToggleCoverAlone" => true,
+                    "ToggleSpreadMode" or "ToggleReadingDirection" or "ToggleCoverAlone" or
+                    "MinimizeWindow" or "MaximizeWindow" => true,
                 "PreviousPage" => hasImages && currentIndex > 0,
                 "NextPage" => hasImages && currentIndex < imageCount - 1,
                 "FirstPage" => hasImages && currentIndex > 0,

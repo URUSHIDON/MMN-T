@@ -64,6 +64,7 @@ namespace MangaMeeyaNext
             ArchiveImageEntry Entry);
         private int _currentIndex = -1;
         private bool _isFullScreen;
+        private readonly WindowStateHistory _windowStateHistory = new();
         private Rect _windowedBounds;
         private WindowState _windowedState;
         private WindowStyle _windowedStyle;
@@ -76,6 +77,7 @@ namespace MangaMeeyaNext
         public MainWindow()
         {
             InitializeComponent();
+            StateChanged += MainWindow_StateChanged;
             GestureTrail.Points = _gestureTrailPoints;
             // 保存済み設定を読み込む
             _settings = AppSettings.Load();
@@ -159,6 +161,13 @@ namespace MangaMeeyaNext
             Width = placement.Width;
             Height = placement.Height;
             WindowState = placement.IsMaximized ? WindowState.Maximized : WindowState.Normal;
+            _windowStateHistory.SetLastNonMinimizedState(WindowState);
+        }
+
+        private void MainWindow_StateChanged(object? sender, EventArgs e)
+        {
+            if (_isFullScreen) return;
+            _windowStateHistory.Observe(WindowState);
         }
 
         private void CaptureWindowPlacement()
@@ -172,7 +181,7 @@ namespace MangaMeeyaNext
             }
             else
             {
-                maximized = WindowState == WindowState.Maximized;
+                maximized = _windowStateHistory.ShouldPersistAsMaximized(WindowState);
                 bounds = WindowState == WindowState.Normal
                     ? new Rect(Left, Top,
                         ActualWidth > 0 ? ActualWidth : Width,
@@ -2027,6 +2036,14 @@ namespace MangaMeeyaNext
                     UpdateToolBarVisibility();
                     break;
                 case "ToggleFullScreen": ToggleFullScreen(); break;
+                case "MinimizeWindow":
+                case "MaximizeWindow":
+                {
+                    if (WindowStateCommandPolicy.TryGetTargetState(
+                            command, _isFullScreen, out WindowState targetState))
+                        WindowState = targetState;
+                    break;
+                }
                 case "ToggleSpreadMode": _spreadMode = !_spreadMode; ApplyPageSettings(); break;
                 case "ToggleReadingDirection": _rightToLeft = !_rightToLeft; ApplyPageSettings(); break;
                 case "ToggleCoverAlone": _coverAlone = !_coverAlone; ApplyPageSettings(); break;
@@ -2160,6 +2177,7 @@ namespace MangaMeeyaNext
 
             _isFullScreen = enabled;
             FullScreenMenuItem.IsChecked = enabled;
+            _windowStateHistory.SetLastNonMinimizedState(_windowedState);
             UpdateImageScale();
         }
 
