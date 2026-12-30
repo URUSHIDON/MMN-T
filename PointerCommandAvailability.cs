@@ -22,7 +22,7 @@ namespace MangaMeeyaNext
             return commandId is
                 "OpenFile" or "OpenFolder" or
                 "ZoomIn" or "ZoomOut" or "FitWindow" or "FitWidth" or
-                "FitHeight" or "OriginalSize" or
+                "FitHeight" or "OriginalSize" or "FitImageToWindow" or
                 "ToggleMenuBar" or "ToggleToolBar" or "ToggleFullScreen" or
                 "ToggleSpreadMode" or "ToggleReadingDirection" or "ToggleCoverAlone" or
                 "MinimizeWindow" or "MaximizeWindow";

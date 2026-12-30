@@ -44,6 +44,7 @@ namespace MangaMeeyaNext
                 new CommandDefinition("FitWidth", "幅に合わせる", "表示倍率", "↔", "", true, true, true, true),
                 new CommandDefinition("FitHeight", "高さに合わせる", "表示倍率", "↕", "", true, true, true, true),
                 new CommandDefinition("OriginalSize", "原寸表示", "表示倍率", "1:1", "", true, true, true, true),
+                new CommandDefinition("FitImageToWindow", "画像サイズに合わせる", "表示倍率", "▣", "", true, true, true, true),
                 new CommandDefinition("ToggleMenuBar", "メニューバー表示切替", "ウィンドウ", "☰", "", true, true, true, true),
                 new CommandDefinition("ToggleToolBar", "ツールバー表示切替", "ウィンドウ", "▤", "", true, true, true, true),
                 new CommandDefinition("ToggleFullScreen", "全画面表示切替", "ウィンドウ", "⛶", "", true, true, true, true),

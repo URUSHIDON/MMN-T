@@ -116,6 +116,46 @@ internal static class Program
             Equal(false, ImageScaleCalculator.TryCalculate(800, 600, 1600, 1200, ImageScaleMode.Custom, double.PositiveInfinity, out _));
         });
 
+        Run("画像サイズに合わせる計算は枠寸法を加えて中央配置する", () =>
+        {
+            var current = new Rect(100, 100, 1000, 800);
+            var screen = new Rect(0, 0, 1920, 1080);
+            Equal(true, WindowImageSizingCalculator.TryCalculate(
+                current, 980, 700, 800, 600, screen, out WindowImageSizingPlan plan));
+            Near(190, plan.Placement.Left);
+            Near(150, plan.Placement.Top);
+            Near(820, plan.Placement.Width);
+            Near(700, plan.Placement.Height);
+            Equal(ImageScaleMode.OriginalSize, plan.ScaleMode);
+        });
+
+        Run("画面より大きい画像は画面内へ制限してFitWindowにする", () =>
+        {
+            var current = new Rect(-800, 100, 1200, 800);
+            var screen = new Rect(-1920, 0, 3840, 1080);
+            Equal(true, WindowImageSizingCalculator.TryCalculate(
+                current, 1180, 700, 5000, 3000, screen, out WindowImageSizingPlan plan));
+            Near(3840, plan.Placement.Width);
+            Near(1080, plan.Placement.Height);
+            Equal(ImageScaleMode.FitWindow, plan.ScaleMode);
+            Equal(true, plan.Placement.Left >= screen.Left);
+            Equal(true, plan.Placement.Top >= screen.Top);
+            Equal(true, plan.Placement.Left + plan.Placement.Width <= screen.Right);
+            Equal(true, plan.Placement.Top + plan.Placement.Height <= screen.Bottom);
+        });
+
+        Run("画像サイズに合わせる計算は無効な寸法を拒否する", () =>
+        {
+            var current = new Rect(0, 0, 1000, 800);
+            var screen = new Rect(0, 0, 1920, 1080);
+            Equal(false, WindowImageSizingCalculator.TryCalculate(
+                current, 980, 700, 0, 600, screen, out _));
+            Equal(false, WindowImageSizingCalculator.TryCalculate(
+                current, double.NaN, 700, 800, 600, screen, out _));
+            Equal(false, WindowImageSizingCalculator.TryCalculate(
+                current, 1100, 700, 800, 600, screen, out _));
+        });
+
         Run("ページ移動要求は固定移動枚数を保持して合算する", () =>
         {
             Equal(5, PageMovementDelta.Accumulate(0, 5));
@@ -630,7 +670,7 @@ internal static class Program
         {
             foreach (string command in new[]
             {
-                "ZoomIn", "ZoomOut", "FitWindow", "FitWidth", "FitHeight", "OriginalSize",
+                "ZoomIn", "ZoomOut", "FitWindow", "FitWidth", "FitHeight", "OriginalSize", "FitImageToWindow",
                 "ToggleMenuBar", "ToggleToolBar", "ToggleFullScreen",
                 "ToggleSpreadMode", "ToggleReadingDirection", "ToggleCoverAlone",
                 "MinimizeWindow", "MaximizeWindow"
@@ -2223,11 +2263,11 @@ internal static class Program
             Equal(true, CommandCatalog.KeyboardCommands.All(x => x.CanAssignToKeyboard && x.IsImplemented));
             Equal(true, CommandCatalog.PointerCommands.All(x => x.CanAssignToPointer && x.IsImplemented));
             Equal(true, CommandCatalog.ToolbarCommands.All(x => x.CanShowInToolbar && x.IsImplemented));
-            Equal(28, CommandCatalog.KeyboardCommands.Count);
-            Equal(28, CommandCatalog.PointerCommands.Count);
-            Equal(28, CommandCatalog.ToolbarCommands.Count);
+            Equal(29, CommandCatalog.KeyboardCommands.Count);
+            Equal(29, CommandCatalog.PointerCommands.Count);
+            Equal(29, CommandCatalog.ToolbarCommands.Count);
             Equal(true, CommandCatalog.All.All(x => CommandCatalog.Find(x.CommandId) == x));
-            Equal(28, CommandCatalog.All.Count);
+            Equal(29, CommandCatalog.All.Count);
             Equal(true, CommandCatalog.All.Where(x => x.CommandId.StartsWith("Toggle", StringComparison.Ordinal))
                 .All(x => x.IsImplemented && x.CanAssignToKeyboard && x.CanAssignToPointer && x.CanShowInToolbar));
             Equal(true, CommandCatalog.Find("GoToPage") is { IsImplemented: true, CanAssignToKeyboard: true, CanAssignToPointer: true, CanShowInToolbar: true });
@@ -2474,14 +2514,15 @@ internal static class Program
             Equal(true, ToolbarCommandAvailability.IsEnabled("ToggleSpreadMode", -1, 0));
             Equal(true, ToolbarCommandAvailability.IsEnabled("MinimizeWindow", -1, 0));
             Equal(true, ToolbarCommandAvailability.IsEnabled("MaximizeWindow", -1, 0));
+            Equal(true, ToolbarCommandAvailability.IsEnabled("FitImageToWindow", -1, 0));
             Equal(false, ToolbarCommandAvailability.IsEnabled("UnknownCommand", -1, 0));
         });
 
-        Run("ツールバーは実装済み28コマンドを候補として保持できる", () =>
+        Run("ツールバーは実装済み29コマンドを候補として保持できる", () =>
         {
             var settings = new ToolbarSettings();
             settings.Normalize();
-            Equal(28, settings.Buttons.Count);
+            Equal(29, settings.Buttons.Count);
             Equal(true, settings.Buttons.All(x => CommandCatalog.Find(x.CommandId)?.CanShowInToolbar == true));
             Equal(true, settings.Buttons.Where(x => x.CommandId is "FirstPage" or "LastPage" or "FitHeight" or "OriginalSize")
                 .All(x => !x.IsVisible));
@@ -2489,6 +2530,7 @@ internal static class Program
             Equal(false, settings.Buttons.Single(x => x.CommandId == "ShowThumbnails").IsVisible);
             Equal(false, settings.Buttons.Single(x => x.CommandId == "MinimizeWindow").IsVisible);
             Equal(false, settings.Buttons.Single(x => x.CommandId == "MaximizeWindow").IsVisible);
+            Equal(false, settings.Buttons.Single(x => x.CommandId == "FitImageToWindow").IsVisible);
             Equal(true, settings.Buttons.Where(x => x.CommandId.StartsWith("Toggle", StringComparison.Ordinal))
                 .All(x => !x.IsVisible));
         });

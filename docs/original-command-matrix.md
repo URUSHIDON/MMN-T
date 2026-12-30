@@ -20,15 +20,15 @@
 
 ## 2. 現行Nextのコマンド実装状況
 
-現行 `CommandCatalog` は28コマンド。定義はすべて `IsImplemented=true` で、`MainWindow.ExecuteCommand` に28種類すべてのディスパッチ分岐がある。共通カタログはキー・ポインター・ツールバーの候補供給に利用される。
+現行 `CommandCatalog` は29コマンド。定義はすべて `IsImplemented=true` で、`MainWindow.ExecuteCommand` に29種類すべてのディスパッチ分岐がある。共通カタログはキー・ポインター・ツールバーの候補供給に利用される。
 
-現行26コマンド:
+現行29コマンド:
 - ファイル: `OpenFile`, `OpenFolder`
 - ページ移動: `PreviousPage`, `NextPage`, `FirstPage`, `LastPage`, `FixedMoveSmallBackward/Forward`, `FixedMoveMediumBackward/Forward`, `FixedMoveLargeBackward/Forward`, `GoToPage`, `ShowThumbnails`
-- 表示倍率: `ZoomIn`, `ZoomOut`, `FitWindow`, `FitWidth`, `FitHeight`, `OriginalSize`
+- 表示倍率: `ZoomIn`, `ZoomOut`, `FitWindow`, `FitWidth`, `FitHeight`, `OriginalSize`, `FitImageToWindow`
 - ウィンドウ/ページ表示: `ToggleMenuBar`, `ToggleToolBar`, `ToggleFullScreen`, `ToggleSpreadMode`, `ToggleReadingDirection`, `ToggleCoverAlone`, `MinimizeWindow`, `MaximizeWindow`
 
-この「28種類」は原版175コマンドのうち28個を単純移植した数ではない。Next独自のID・追加操作を含む。原版機能をどの程度再現したかは以下の行単位の照合で判断する。
+この「29種類」は原版175コマンドのうち29個を単純移植した数ではない。Next独自のID・追加操作を含む。原版機能をどの程度再現したかは以下の行単位の照合で判断する。
 
 ## 3. 原版コマンド1～175 全件照合
 
@@ -105,7 +105,7 @@
 | 69 | ページ設定 | — | 未対応／個別調査 | 現行CommandCatalogに直接対応する専用コマンドは確認できない。必要性・仕様・実装可否を個別に調査する。 |
 | 70 | 終了 | — | 未対応／個別調査 | 現行CommandCatalogに直接対応する専用コマンドは確認できない。必要性・仕様・実装可否を個別に調査する。 |
 | 71 | 画像情報表示 | — | 未対応／個別調査 | 現行CommandCatalogに直接対応する専用コマンドは確認できない。必要性・仕様・実装可否を個別に調査する。 |
-| 72 | 画像サイズに合わせる | — | 未対応／意味の根拠あり・実装仕様未確定 | AtWikiの説明では画像寸法に合わせてウィンドウサイズを変更し、全画面時は原寸表示と同じ挙動。Nextの `FitWindow` は画像倍率を変えるだけでウィンドウ寸法を変えないため代替にならない。DPI/複数モニター/画面外防止/見開き時の扱いを決めるまで未実装。ID 22とは別コマンド。詳細は `original-window-sizing-command-audit.md`。 |
+| 72 | 画像サイズに合わせる | FitImageToWindow | 実装済み（CI検証待ち） | 画像の自然寸法＋現在の非画像領域で通常ウィンドウを一度だけリサイズする。見開きは左右合成寸法。仮想画面より大きい場合は画面寸法へ制限してFitWindowへ切替。全画面中は原寸表示のみ。画像切替ごとの自動追従はしない。原版v7.4bの細部は未確認。ID 22とは別コマンド。詳細は `original-window-sizing-command-audit.md`。 |
 | 73 | フォルダツリー表示 | — | 未対応／個別調査 | 現行CommandCatalogに直接対応する専用コマンドは確認できない。必要性・仕様・実装可否を個別に調査する。 |
 | 74 | 次のフォルダへ移動 | — | 未対応／個別調査 | 現行CommandCatalogに直接対応する専用コマンドは確認できない。必要性・仕様・実装可否を個別に調査する。 |
 | 75 | 前のフォルダへ移動 | — | 未対応／個別調査 | 現行CommandCatalogに直接対応する専用コマンドは確認できない。必要性・仕様・実装可否を個別に調査する。 |
@@ -213,7 +213,7 @@
 ## 4. 現行入力・UI経路で確認できたこと
 
 - `CommandCatalog.KeyboardCommands`、`PointerCommands`、`ToolbarCommands` は、実装済みフラグの付いたカタログ項目から生成される。
-- `MainWindow.ExecuteCommand` は26コマンドを処理し、メニュー、キー割り当て、マウス/ジェスチャー、ツールバーから共通処理へ到達する。
+- `MainWindow.ExecuteCommand` は29コマンドを処理し、メニュー、キー割り当て、マウス/ジェスチャー、ツールバーから共通処理へ到達する。
 - キー設定はコマンドごとにジェスチャー文字列を持ち、既定割当と競合検出を行う。原版の175個のCMDスロットと互換な全件割当ではない。
 - ポインター設定は左右/中/サイドボタン、ホイール上下、Ctrl+ホイールを個別に設定する。原版の7グループ×8枠、ダブルクリック、長押し、ドラッグ閾値などをそのまま再現するものではない。
 - ジェスチャー設定は共通カタログからコマンドを選択するが、原版の入力体系すべてを再現するものではない。

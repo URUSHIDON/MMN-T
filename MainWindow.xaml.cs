@@ -1473,6 +1473,74 @@ namespace MangaMeeyaNext
         private void OriginalSizeMenuItem_Click(object sender, RoutedEventArgs e) =>
             SetZoomMode(ImageScaleMode.OriginalSize);
 
+        private void FitImageToWindowSizeMenuItem_Click(object sender, RoutedEventArgs e) =>
+            FitImageToWindowSize();
+
+        private async void FitImageToWindowSize()
+        {
+            if (_isFullScreen)
+            {
+                SetZoomMode(ImageScaleMode.OriginalSize);
+                return;
+            }
+
+            double imageWidth;
+            double imageHeight;
+            if (_spreadMode && SpreadImagePanel.Visibility == Visibility.Visible &&
+                (LeftPageImage.Source is BitmapSource || RightPageImage.Source is BitmapSource))
+            {
+                BitmapSource? left = LeftPageImage.Source as BitmapSource;
+                BitmapSource? right = RightPageImage.Source as BitmapSource;
+                double referenceWidth = left?.Width ?? right?.Width ?? 0;
+                if (referenceWidth <= 0) return;
+                imageWidth = (left?.Width ?? referenceWidth) + (right?.Width ?? referenceWidth);
+                imageHeight = Math.Max(left?.Height ?? 0, right?.Height ?? 0);
+            }
+            else if (CurrentImage.Source is BitmapSource bitmap)
+            {
+                imageWidth = bitmap.Width;
+                imageHeight = bitmap.Height;
+            }
+            else
+            {
+                return;
+            }
+
+            // 最大化中は復元矩形へ戻してから、通常ウィンドウの表示領域寸法を測る。
+            if (WindowState != WindowState.Normal)
+            {
+                WindowState = WindowState.Normal;
+                await Dispatcher.InvokeAsync(() => { }, System.Windows.Threading.DispatcherPriority.Loaded);
+            }
+
+            if (ActualWidth <= 0 || ActualHeight <= 0 ||
+                ImageViewport.ActualWidth <= 0 || ImageViewport.ActualHeight <= 0)
+                return;
+
+            var currentBounds = new Rect(Left, Top, ActualWidth, ActualHeight);
+            var availableBounds = new Rect(
+                SystemParameters.VirtualScreenLeft,
+                SystemParameters.VirtualScreenTop,
+                SystemParameters.VirtualScreenWidth,
+                SystemParameters.VirtualScreenHeight);
+            if (!WindowImageSizingCalculator.TryCalculate(
+                    currentBounds,
+                    ImageViewport.ActualWidth,
+                    ImageViewport.ActualHeight,
+                    imageWidth,
+                    imageHeight,
+                    availableBounds,
+                    out WindowImageSizingPlan plan))
+                return;
+
+            _zoomMode = plan.ScaleMode;
+            Left = plan.Placement.Left;
+            Top = plan.Placement.Top;
+            Width = plan.Placement.Width;
+            Height = plan.Placement.Height;
+            UpdateImageScale();
+        }
+
         private void SetZoomMode(ImageScaleMode mode)
         {
             _zoomMode = mode;
@@ -2027,6 +2095,7 @@ namespace MangaMeeyaNext
                 case "FitWidth": SetZoomMode(ImageScaleMode.FitWidth); break;
                 case "FitHeight": SetZoomMode(ImageScaleMode.FitHeight); break;
                 case "OriginalSize": SetZoomMode(ImageScaleMode.OriginalSize); break;
+                case "FitImageToWindow": FitImageToWindowSize(); break;
                 case "ToggleMenuBar":
                     MenuBarVisibilityMenuItem.IsChecked = !MenuBarVisibilityMenuItem.IsChecked;
                     UpdateMenuBarVisibility();
@@ -2252,7 +2321,7 @@ namespace MangaMeeyaNext
                 bool isPageNavigation =
                     setting.CommandId is "PreviousPage" or "NextPage";
                 bool isZoomCommand =
-                    setting.CommandId is "ZoomIn" or "ZoomOut" or "FitWidth" or "FitHeight" or "FitWindow" or "OriginalSize";
+                    setting.CommandId is "ZoomIn" or "ZoomOut" or "FitWidth" or "FitHeight" or "FitWindow" or "OriginalSize" or "FitImageToWindow";
                 bool isFirstOrLastPage =
                     setting.CommandId is "FirstPage" or "LastPage";
                 bool isGoToPageCommand = setting.CommandId == "GoToPage";
