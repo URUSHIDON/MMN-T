@@ -164,13 +164,14 @@ internal static class Program
         });
         Run("ウィンドウ最小化・最大化はキー・マウス・ツールバー共通コマンドへ登録される", () =>
         {
+            var defaultKeyBindings = KeyConfigSettings.CreateDefaultBindings();
             foreach (string id in new[] { "MinimizeWindow", "MaximizeWindow" })
             {
                 Equal(true, CommandCatalog.IsImplemented(id));
                 Equal(true, CommandCatalog.KeyboardCommands.Any(x => x.CommandId == id));
                 Equal(true, CommandCatalog.PointerCommands.Any(x => x.CommandId == id));
                 Equal(true, CommandCatalog.ToolbarCommands.Any(x => x.CommandId == id));
-                Equal(string.Empty, KeyConfigSettings.CreateDefaultBindings().Single(x => x.CommandId == id).Gestures);
+                Equal(string.Empty, defaultKeyBindings.Single(x => x.CommandId == id).Gestures);
                 Equal(true, PointerCommandAvailability.CanDispatch(id, 0));
                 Equal(true, ToolbarCommandAvailability.IsEnabled(id, -1, 0));
             }
