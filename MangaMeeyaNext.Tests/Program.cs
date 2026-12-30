@@ -203,6 +203,8 @@ internal static class Program
             Equal(System.Windows.WindowState.Normal, history.LastNonMinimizedState);
             history.SetLastNonMinimizedState(System.Windows.WindowState.Minimized);
             Equal(System.Windows.WindowState.Normal, history.LastNonMinimizedState);
+            history.SetLastNonMinimizedState(System.Windows.WindowState.Maximized);
+            Equal(System.Windows.WindowState.Maximized, history.LastNonMinimizedState);
         });
 
         Run("一時保存先エラーは複合例外内でも主原因として案内する", () =>
