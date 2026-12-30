@@ -2321,7 +2321,7 @@ namespace MangaMeeyaNext
                 bool isPageNavigation =
                     setting.CommandId is "PreviousPage" or "NextPage";
                 bool isZoomCommand =
-                    setting.CommandId is "ZoomIn" or "ZoomOut" or "FitWidth" or "FitHeight" or "FitWindow" or "OriginalSize";
+                    setting.CommandId is "ZoomIn" or "ZoomOut" or "FitWidth" or "FitHeight" or "FitWindow" or "OriginalSize" or "FitImageToWindow";
                 bool isFirstOrLastPage =
                     setting.CommandId is "FirstPage" or "LastPage";
                 bool isGoToPageCommand = setting.CommandId == "GoToPage";
