@@ -2,6 +2,9 @@ using System;
 using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Threading;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using MangaMeeyaNext;
@@ -19,6 +22,7 @@ internal static class Program
                 File.Delete(diagnosticsPath);
             Environment.SetEnvironmentVariable("MMN_DECODE_TEMP_TRACE", "1");
             await VerifyTemporaryDecodeDiagnosticsAsync(diagnosticsPath);
+            await VerifyThumbnailWindowLifecycleAsync();
 
             string fixtureDirectory = RequireEnvironmentPath("MMN_REAL_RAR_FIXTURE_DIR");
             await RunArchitectureAsync(
@@ -39,6 +43,163 @@ internal static class Program
         {
             Console.Error.WriteLine($"統合テスト失敗: {exception}");
             return 1;
+        }
+    }
+
+    private static async Task VerifyThumbnailWindowLifecycleAsync()
+    {
+        var dispatcherReady = new TaskCompletionSource<Dispatcher>(
+            TaskCreationOptions.RunContinuationsAsynchronously);
+        var dispatcherThread = new Thread(() =>
+        {
+            Dispatcher dispatcher = Dispatcher.CurrentDispatcher;
+            dispatcherReady.TrySetResult(dispatcher);
+            Dispatcher.Run();
+        })
+        {
+            IsBackground = true,
+            Name = "MMN thumbnail integration test UI"
+        };
+        dispatcherThread.SetApartmentState(ApartmentState.STA);
+        dispatcherThread.Start();
+
+        Dispatcher uiDispatcher = await dispatcherReady.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        ThumbnailWindow? pageSwitchWindow = null;
+        ThumbnailWindow? closeWindow = null;
+        try
+        {
+            var oldLoadsStarted = new TaskCompletionSource<bool>(
+                TaskCreationOptions.RunContinuationsAsynchronously);
+            var newLoadsStarted = new TaskCompletionSource<bool>(
+                TaskCreationOptions.RunContinuationsAsynchronously);
+            var releaseNewLoads = new TaskCompletionSource<bool>(
+                TaskCreationOptions.RunContinuationsAsynchronously);
+            var oldLoadCancelled = new TaskCompletionSource<bool>(
+                TaskCreationOptions.RunContinuationsAsynchronously);
+            int oldLoadCount = 0;
+            int newLoadCount = 0;
+            BitmapSource source = await uiDispatcher.InvokeAsync(() =>
+            {
+                BitmapSource image = BitmapSource.Create(
+                    2, 2, 96, 96, PixelFormats.Bgra32, null, new byte[16], 8);
+                image.Freeze();
+                return image;
+            }).Task;
+
+            pageSwitchWindow = await uiDispatcher.InvokeAsync(() =>
+            {
+                var window = new ThumbnailWindow(
+                    Enumerable.Range(0, 24).Select(index => $"page-{index:D2}.png").ToArray(),
+                    0,
+                    async (index, token) =>
+                    {
+                        if (index < 12)
+                        {
+                            if (Interlocked.Increment(ref oldLoadCount) == 2)
+                                oldLoadsStarted.TrySetResult(true);
+                            try
+                            {
+                                await Task.Delay(Timeout.InfiniteTimeSpan, token);
+                            }
+                            catch (OperationCanceledException) when (token.IsCancellationRequested)
+                            {
+                                oldLoadCancelled.TrySetResult(true);
+                                throw;
+                            }
+                        }
+
+                        if (Interlocked.Increment(ref newLoadCount) == 2)
+                            newLoadsStarted.TrySetResult(true);
+                        await releaseNewLoads.Task.WaitAsync(token);
+                        return source;
+                    });
+                window.Show();
+                return window;
+            }).Task;
+
+            await oldLoadsStarted.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            await uiDispatcher.InvokeAsync(() =>
+            {
+                var nextButton = (Button?)pageSwitchWindow!.FindName("NextButton")
+                    ?? throw new InvalidOperationException("サムネイルの次ページボタンが見つかりません。");
+                nextButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            }).Task;
+
+            await oldLoadCancelled.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            await newLoadsStarted.Task.WaitAsync(TimeSpan.FromSeconds(10));
+
+            ThumbnailItem[] switchedItems = await uiDispatcher.InvokeAsync(() =>
+            {
+                var itemsControl = (ItemsControl?)pageSwitchWindow!.FindName("ThumbnailItemsControl")
+                    ?? throw new InvalidOperationException("サムネイル一覧コントロールが見つかりません。");
+                return (itemsControl.ItemsSource as IEnumerable<ThumbnailItem>)?.ToArray()
+                    ?? throw new InvalidOperationException("サムネイル一覧の項目ソースが不正です。");
+            }).Task;
+            if (switchedItems.Length != 12 || switchedItems[0].Index != 12 ||
+                switchedItems[^1].Index != 23)
+                throw new InvalidDataException("一覧切替後に新しいページ範囲へ更新されていません。");
+
+            releaseNewLoads.TrySetResult(true);
+            DateTime loadDeadline = DateTime.UtcNow.AddSeconds(10);
+            while (DateTime.UtcNow < loadDeadline)
+            {
+                bool allLoaded = await uiDispatcher.InvokeAsync(
+                    () => switchedItems.All(item => item.Thumbnail is { IsFrozen: true })).Task;
+                if (allLoaded)
+                    break;
+                await Task.Delay(20);
+            }
+            if (switchedItems.Any(item => item.Thumbnail is not { IsFrozen: true }))
+                throw new TimeoutException("切替後のサムネイル画像がすべて読み込まれませんでした。");
+
+            var closeLoadStarted = new TaskCompletionSource<bool>(
+                TaskCreationOptions.RunContinuationsAsynchronously);
+            var closeLoadCancelled = new TaskCompletionSource<bool>(
+                TaskCreationOptions.RunContinuationsAsynchronously);
+            closeWindow = await uiDispatcher.InvokeAsync(() =>
+            {
+                var window = new ThumbnailWindow(
+                    Enumerable.Range(0, 12).Select(index => $"close-{index:D2}.png").ToArray(),
+                    0,
+                    async (_, token) =>
+                    {
+                        closeLoadStarted.TrySetResult(true);
+                        try
+                        {
+                            await Task.Delay(Timeout.InfiniteTimeSpan, token);
+                        }
+                        catch (OperationCanceledException) when (token.IsCancellationRequested)
+                        {
+                            closeLoadCancelled.TrySetResult(true);
+                            throw;
+                        }
+
+                        return source;
+                    });
+                window.Show();
+                return window;
+            }).Task;
+
+            await closeLoadStarted.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            await uiDispatcher.InvokeAsync(() =>
+            {
+                closeWindow!.Close();
+                closeWindow = null;
+            }).Task;
+            await closeLoadCancelled.Task.WaitAsync(TimeSpan.FromSeconds(10));
+
+            Console.WriteLine("成功: サムネイル一覧のページ切替・旧要求キャンセル・閉じる時の読み込みキャンセル");
+        }
+        finally
+        {
+            await uiDispatcher.InvokeAsync(() =>
+            {
+                pageSwitchWindow?.Close();
+                closeWindow?.Close();
+            }).Task;
+            uiDispatcher.BeginInvokeShutdown(DispatcherPriority.Background);
+            if (!dispatcherThread.Join(TimeSpan.FromSeconds(10)))
+                throw new TimeoutException("サムネイル統合テスト用Dispatcherが終了しませんでした。");
         }
     }
 
