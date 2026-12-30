@@ -1,6 +1,6 @@
 namespace MangaMeeyaNext;
 
-internal enum ImageScaleMode
+public enum ImageScaleMode
 {
     FitWindow,
     FitWidth,
@@ -9,7 +9,7 @@ internal enum ImageScaleMode
     Custom
 }
 
-internal static class ImageScaleCalculator
+public static class ImageScaleCalculator
 {
     public static bool TryCalculate(
         double viewportWidth,
