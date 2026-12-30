@@ -96,7 +96,8 @@ if (($thumbnailStaticIds | Group-Object | Where-Object { $_.Count -gt 1 }).Count
 }
 $thumbnailCodePath = Join-Path $root 'ThumbnailWindow.xaml.cs'
 $thumbnailCode = Get-Content -LiteralPath $thumbnailCodePath -Raw
-if ($thumbnailCode -notmatch 'public string AutomationStatusText' -or
+if (-not $thumbnailCode.Contains('public string AutomationId => $"ThumbnailItem_{Index:D4}";') -or
+    $thumbnailCode -notmatch 'public string AutomationStatusText' -or
     -not $thumbnailCode.Contains('OnPropertyChanged(nameof(AutomationStatusText))')) {
     throw 'サムネイル項目の読み込み状態は変更通知付きでUI Automationへ公開する必要があります。'
 }
