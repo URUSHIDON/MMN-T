@@ -2040,10 +2040,12 @@ namespace MangaMeeyaNext
                 case "ToggleFullScreen": ToggleFullScreen(); break;
                 case "MinimizeWindow":
                 case "MaximizeWindow":
+                {
                     if (WindowStateCommandPolicy.TryGetTargetState(
                             command, _isFullScreen, out WindowState targetState))
                         WindowState = targetState;
                     break;
+                }
                 case "ToggleSpreadMode": _spreadMode = !_spreadMode; ApplyPageSettings(); break;
                 case "ToggleReadingDirection": _rightToLeft = !_rightToLeft; ApplyPageSettings(); break;
                 case "ToggleCoverAlone": _coverAlone = !_coverAlone; ApplyPageSettings(); break;
