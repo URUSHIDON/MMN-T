@@ -44,7 +44,7 @@
                         <Button Tag="{Binding}"
                                 AutomationProperties.AutomationId="{Binding AutomationId}"
                                 AutomationProperties.Name="{Binding Caption}"
-                                AutomationProperties.HelpText="{Binding StatusText}"
+                                AutomationProperties.HelpText="{Binding AutomationStatusText}"
                                 Click="ThumbnailButton_Click"
                                 Margin="5"
                                 Padding="6"
