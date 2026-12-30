@@ -181,9 +181,7 @@ namespace MangaMeeyaNext
             }
             else
             {
-                maximized = WindowState == WindowState.Maximized ||
-                    (WindowState == WindowState.Minimized &&
-                     _windowStateHistory.LastNonMinimizedState == WindowState.Maximized);
+                maximized = _windowStateHistory.ShouldPersistAsMaximized(WindowState);
                 bounds = WindowState == WindowState.Normal
                     ? new Rect(Left, Top,
                         ActualWidth > 0 ? ActualWidth : Width,
