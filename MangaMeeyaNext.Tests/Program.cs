@@ -834,22 +834,38 @@ internal static class Program
                     await cache.GetAsync(key, blocking, token).ConfigureAwait(false);
                 });
 
-            await bothStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
-            seekCancellation.Cancel();
-
             bool cancelledAsExpected = false;
             try
             {
-                await ensureLandscape.WaitAsync(TimeSpan.FromSeconds(5));
+                await bothStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+                seekCancellation.Cancel();
+
+                try
+                {
+                    await ensureLandscape.WaitAsync(TimeSpan.FromSeconds(5));
+                }
+                catch (OperationCanceledException) when (seekCancellation.IsCancellationRequested)
+                {
+                    cancelledAsExpected = true;
+                }
+
+                Equal(true, cancelledAsExpected);
             }
-            catch (OperationCanceledException) when (seekCancellation.IsCancellationRequested)
+            finally
             {
-                cancelledAsExpected = true;
+                seekCancellation.Cancel();
+                release.TrySetResult();
+                try
+                {
+                    await ensureLandscape.WaitAsync(TimeSpan.FromSeconds(5));
+                }
+                catch (OperationCanceledException)
+                {
+                    // 期待したキャンセル後の後始末。読み取り本体は解放してから排出する。
+                }
+                await cache.ClearAndWaitForPendingReadsAsync().WaitAsync(TimeSpan.FromSeconds(5));
             }
 
-            Equal(true, cancelledAsExpected);
-            release.TrySetResult();
-            await cache.ClearAndWaitForPendingReadsAsync().WaitAsync(TimeSpan.FromSeconds(5));
             Equal(0, cache.PendingReadCount);
         });
 
