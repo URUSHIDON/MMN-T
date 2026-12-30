@@ -606,7 +606,7 @@ function Assert-NoErrorDialog {
 
 function Wait-ThumbnailItemsLoaded {
     param([int]$ProcessId, [int]$FirstIndex, [int]$Count)
-    Wait-For -TimeoutSeconds 45 -Description "サムネイル画像の読み込み（$FirstIndex～$FirstIndex 件）" -Condition {
+    Wait-For -TimeoutSeconds 45 -Description "サムネイル画像の読み込み（$FirstIndex～$($FirstIndex + $Count - 1)）" -Condition {
         try {
             $window = Find-ProcessWindowByName -ProcessId $ProcessId -Name 'サムネイル一覧'
             if ($null -eq $window) { return $null }
