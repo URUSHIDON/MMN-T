@@ -24,7 +24,8 @@ namespace MangaMeeyaNext
                 "ZoomIn" or "ZoomOut" or "FitWindow" or "FitWidth" or
                 "FitHeight" or "OriginalSize" or
                 "ToggleMenuBar" or "ToggleToolBar" or "ToggleFullScreen" or
-                "ToggleSpreadMode" or "ToggleReadingDirection" or "ToggleCoverAlone";
+                "ToggleSpreadMode" or "ToggleReadingDirection" or "ToggleCoverAlone" or
+                "MinimizeWindow" or "MaximizeWindow";
         }
     }
 }
