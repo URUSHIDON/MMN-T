@@ -89,8 +89,8 @@ Nextでは以下を確認した。
 
 | 原版キー | Next側 | 判定 |
 |---|---|---|
-| `StartUpLeft` / `StartUpTop` | `AppSettings` に対応プロパティなし | 未対応を確認。ウィンドウ位置の保存・復元経路は別途全体監査する |
-| `StartUpWidth` / `StartUpHeight` | `AppSettings` に対応プロパティなし | 未対応を確認。ウィンドウサイズの保存・復元経路は別途全体監査する |
+| `StartUpLeft` / `StartUpTop` | `AppSettings` に対応プロパティなし | 設定モデル上の直接対応は未確認。ウィンドウ位置の保存・復元経路は別途全体監査する |
+| `StartUpWidth` / `StartUpHeight` | `AppSettings` に対応プロパティなし | 設定モデル上の直接対応は未確認。ウィンドウサイズの保存・復元経路は別途全体監査する |
 | `PrepageForwardNum` / `PrepageBackwardNum` | `PrefetchForwardPages` / `PrefetchBackwardPages` | 目的は対応。数値単位・既定値は異なる |
 | `PrepageFileCacheRate` | 直接対応する設定なし | 未対応または設計差 |
 | `GCLimitSize` | バイト容量上限を持つ `ImageCacheService` | 目的は一部対応。対象メモリ・保護対象・単位が異なる |
