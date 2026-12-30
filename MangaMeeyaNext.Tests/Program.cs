@@ -805,6 +805,54 @@ internal static class Program
             Equal(0, coordinator.PendingDelta);
         });
 
+        await RunAsync("横長画像の並列判定はページシーク時のキャンセルを通常終了として扱う", async () =>
+        {
+            var cache = new ImageLandscapeCache();
+            var bothStarted = new TaskCompletionSource(
+                TaskCreationOptions.RunContinuationsAsynchronously);
+            var release = new TaskCompletionSource(
+                TaskCreationOptions.RunContinuationsAsynchronously);
+            int opened = 0;
+            Func<CancellationToken, Stream> blocking = _ =>
+            {
+                if (Interlocked.Increment(ref opened) == 2)
+                    bothStarted.TrySetResult();
+                release.Task.GetAwaiter().GetResult();
+                return new MemoryStream(Array.Empty<byte>());
+            };
+
+            using var seekCancellation = new CancellationTokenSource();
+            Task ensureLandscape = Parallel.ForEachAsync(
+                new[] { "seek-image-1", "seek-image-2", "seek-image-3" },
+                new ParallelOptions
+                {
+                    CancellationToken = seekCancellation.Token,
+                    MaxDegreeOfParallelism = 2
+                },
+                async (key, token) =>
+                {
+                    await cache.GetAsync(key, blocking, token).ConfigureAwait(false);
+                });
+
+            await bothStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            seekCancellation.Cancel();
+
+            bool cancelledAsExpected = false;
+            try
+            {
+                await ensureLandscape.WaitAsync(TimeSpan.FromSeconds(5));
+            }
+            catch (OperationCanceledException) when (seekCancellation.IsCancellationRequested)
+            {
+                cancelledAsExpected = true;
+            }
+
+            Equal(true, cancelledAsExpected);
+            release.TrySetResult();
+            await cache.ClearAndWaitForPendingReadsAsync().WaitAsync(TimeSpan.FromSeconds(5));
+            Equal(0, cache.PendingReadCount);
+        });
+
         await RunAsync("横長画像ヘッダー判定は共有され、待機キャンセルとソース切替を分離する", async () =>
         {
             var cache = new ImageLandscapeCache();
