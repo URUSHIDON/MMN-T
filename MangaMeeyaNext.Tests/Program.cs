@@ -175,6 +175,23 @@ internal static class Program
                 Equal(true, ToolbarCommandAvailability.IsEnabled(id, -1, 0));
             }
         });
+        Run("ウィンドウ状態コマンドは全画面中の最大化要求で通常状態を変更しない", () =>
+        {
+            Equal(true, WindowStateCommandPolicy.TryGetTargetState(
+                "MinimizeWindow", false, out var normalMinimize));
+            Equal(System.Windows.WindowState.Minimized, normalMinimize);
+            Equal(true, WindowStateCommandPolicy.TryGetTargetState(
+                "MinimizeWindow", true, out var fullScreenMinimize));
+            Equal(System.Windows.WindowState.Minimized, fullScreenMinimize);
+            Equal(true, WindowStateCommandPolicy.TryGetTargetState(
+                "MaximizeWindow", false, out var normalMaximize));
+            Equal(System.Windows.WindowState.Maximized, normalMaximize);
+            Equal(false, WindowStateCommandPolicy.TryGetTargetState(
+                "MaximizeWindow", true, out _));
+            Equal(false, WindowStateCommandPolicy.TryGetTargetState(
+                "UnknownCommand", false, out _));
+        });
+
         Run("一時保存先エラーは複合例外内でも主原因として案内する", () =>
         {
             var storageError = new DecodeTemporaryStorageException(
