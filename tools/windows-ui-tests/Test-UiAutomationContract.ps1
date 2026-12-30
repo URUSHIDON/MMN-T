@@ -107,8 +107,10 @@ if ($thumbnailXamlText -notmatch 'AutomationProperties\.AutomationId="\{Binding 
     $thumbnailXamlText -notmatch 'AutomationProperties\.HelpText="\{Binding AutomationStatusText\}"') {
     throw 'サムネイル項目には安定ID・名前・読み込み状態をUI Automationへ公開する必要があります。'
 }
-if ($script -notmatch 'function Wait-ThumbnailItemsLoaded' -or
+if ($script -notmatch 'function Find-ThumbnailWindow' -or
+    $script -notmatch 'function Wait-ThumbnailItemsLoaded' -or
     $script -notmatch 'function Invoke-ThumbnailSelectionSmokeTest' -or
+    $script -notmatch 'Find-ThumbnailWindow -ProcessId \$ProcessId' -or
     $script -notmatch 'ThumbnailPageRangeText' -or
     $script -notmatch 'ThumbnailNextPageButton' -or
     $script -notmatch 'ThumbnailItem_0012') {
