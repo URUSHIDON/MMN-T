@@ -14,6 +14,34 @@ Add-Type -AssemblyName UIAutomationTypes
 Add-Type -AssemblyName System.IO.Compression
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 
+# Win32のウィンドウ外形を取得・変更し、WPFのSizeChangedイベントを実際に発生させる。
+if (-not ('MangaMeeyaNextUiSmokeNative' -as [type])) {
+    Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+
+public static class MangaMeeyaNextUiSmokeNative
+{
+    [StructLayout(LayoutKind.Sequential)]
+    public struct RECT
+    {
+        public int Left;
+        public int Top;
+        public int Right;
+        public int Bottom;
+    }
+
+    [DllImport("user32.dll", SetLastError = true)]
+    public static extern bool GetWindowRect(IntPtr hWnd, out RECT lpRect);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    public static extern bool SetWindowPos(
+        IntPtr hWnd, IntPtr hWndInsertAfter,
+        int X, int Y, int cx, int cy, uint uFlags);
+}
+'@
+}
+
 function Wait-For {
     param([scriptblock]$Condition, [int]$TimeoutSeconds = 20, [string]$Description = 'UI condition')
     $timer = [System.Diagnostics.Stopwatch]::StartNew()
@@ -359,6 +387,104 @@ function Wait-ForZoomStatus {
     return Wait-For -TimeoutSeconds 10 -Description $Description -Condition {
         $status = Get-CurrentZoomStatusText -ProcessId $ProcessId
         if ($null -ne $status -and $status -match $Pattern) { return $status }
+        return $null
+    }
+}
+
+function Get-CurrentZoomPercent {
+    param([int]$ProcessId)
+
+    $status = Get-CurrentZoomStatusText -ProcessId $ProcessId
+    if ($null -eq $status) { return $null }
+    $match = [regex]::Match($status, '^倍率:\s*([0-9,]+)%$')
+    if (-not $match.Success) { return $null }
+    return [int]$match.Groups[1].Value.Replace(',', '')
+}
+
+function Get-CurrentWindowBounds {
+    param([int]$ProcessId)
+
+    $window = $null
+    foreach ($candidate in (Get-ProcessWindows -ProcessId $ProcessId)) {
+        if ($candidate.Current.Name -eq 'MangaMeeya Next') {
+            $window = $candidate
+            break
+        }
+    }
+    if ($null -eq $window) { throw 'リサイズ対象のメインウィンドウが見つかりません。' }
+
+    $handle = [IntPtr]$window.Current.NativeWindowHandle
+    if ($handle -eq [IntPtr]::Zero) { throw 'メインウィンドウのHWNDを取得できません。' }
+    $rect = New-Object MangaMeeyaNextUiSmokeNative+RECT
+    if (-not [MangaMeeyaNextUiSmokeNative]::GetWindowRect($handle, [ref]$rect)) {
+        $code = [Runtime.InteropServices.Marshal]::GetLastWin32Error()
+        throw "GetWindowRectに失敗しました。Win32Error=$code"
+    }
+
+    return [pscustomobject]@{
+        Handle = $handle
+        Left = $rect.Left
+        Top = $rect.Top
+        Width = $rect.Right - $rect.Left
+        Height = $rect.Bottom - $rect.Top
+    }
+}
+
+function Set-ProcessWindowSize {
+    param([int]$ProcessId, [int]$Width, [int]$Height)
+
+    $window = Wait-For -TimeoutSeconds 8 -Description 'リサイズ対象ウィンドウ' -Condition {
+        foreach ($candidate in (Get-ProcessWindows -ProcessId $ProcessId)) {
+            if ($candidate.Current.Name -eq 'MangaMeeya Next') { return $candidate }
+        }
+        return $null
+    }
+    $windowPattern = $window.GetCurrentPattern([System.Windows.Automation.WindowPattern]::Pattern)
+    if ($windowPattern.Current.WindowVisualState -ne [System.Windows.Automation.WindowVisualState]::Normal) {
+        $windowPattern.SetWindowVisualState([System.Windows.Automation.WindowVisualState]::Normal)
+        Wait-For -TimeoutSeconds 8 -Description '通常ウィンドウへの復帰' -Condition {
+            foreach ($candidate in (Get-ProcessWindows -ProcessId $ProcessId)) {
+                try {
+                    $pattern = $candidate.GetCurrentPattern([System.Windows.Automation.WindowPattern]::Pattern)
+                    if ($candidate.Current.Name -eq 'MangaMeeya Next' -and
+                        $pattern.Current.WindowVisualState -eq [System.Windows.Automation.WindowVisualState]::Normal) {
+                        return $true
+                    }
+                }
+                catch { }
+            }
+            return $null
+        } | Out-Null
+    }
+
+    $bounds = Get-CurrentWindowBounds -ProcessId $ProcessId
+    # SWP_NOZORDER | SWP_NOACTIVATE。既存の位置・Z順・フォーカスを変えず外形だけ変更する。
+    $flags = [uint32](0x0004 -bor 0x0010)
+    if (-not [MangaMeeyaNextUiSmokeNative]::SetWindowPos(
+            $bounds.Handle, [IntPtr]::Zero,
+            $bounds.Left, $bounds.Top, $Width, $Height, $flags)) {
+        $code = [Runtime.InteropServices.Marshal]::GetLastWin32Error()
+        throw "SetWindowPosに失敗しました。Win32Error=$code"
+    }
+
+    return Wait-For -TimeoutSeconds 8 -Description ("ウィンドウサイズ {0}x{1}" -f $Width, $Height) -Condition {
+        try {
+            $current = Get-CurrentWindowBounds -ProcessId $ProcessId
+            if ($current.Width -eq $Width -and $current.Height -eq $Height) { return $current }
+        }
+        catch { }
+        return $null
+    }
+}
+
+function Wait-ForZoomChange {
+    param([int]$ProcessId, [int]$PreviousPercent, [string]$Description)
+
+    return Wait-For -TimeoutSeconds 10 -Description $Description -Condition {
+        $current = Get-CurrentZoomPercent -ProcessId $ProcessId
+        if ($null -ne $current -and [Math]::Abs($current - $PreviousPercent) -ge 2) {
+            return $current
+        }
         return $null
     }
 }
@@ -837,6 +963,91 @@ try {
         $zoomStatus = Wait-ForZoomStatus -ProcessId $process.Id -Pattern $zoomCase.Pattern -Description "$($zoomCase.Name)の倍率表示更新"
         Write-Host "[成功] $($zoomCase.Name): $zoomStatus"
     }
+
+    # A-10: 実ウィンドウ外形を変更し、ImageViewport_SizeChanged経由で倍率が再計算されることを確認する。
+    # 2x3テスト画像を使い、フィット3方式は十分なサイズ差で倍率表示が変化することを検証する。
+    $initialWindow = Wait-For -TimeoutSeconds 8 -Description 'A-10の初期ウィンドウ状態' -Condition {
+        foreach ($candidate in (Get-ProcessWindows -ProcessId $process.Id)) {
+            if ($candidate.Current.Name -eq 'MangaMeeya Next') { return $candidate }
+        }
+        return $null
+    }
+    $initialWindowPattern = $initialWindow.GetCurrentPattern([System.Windows.Automation.WindowPattern]::Pattern)
+    $initialWindowVisualState = $initialWindowPattern.Current.WindowVisualState
+    if ($initialWindowVisualState -eq [System.Windows.Automation.WindowVisualState]::Minimized) {
+        throw 'A-10の自動テスト開始時にメインウィンドウが最小化されています。通常表示で起動してください。'
+    }
+    if ($initialWindowVisualState -ne [System.Windows.Automation.WindowVisualState]::Normal) {
+        $initialWindowPattern.SetWindowVisualState([System.Windows.Automation.WindowVisualState]::Normal)
+        Wait-For -TimeoutSeconds 8 -Description 'A-10の通常ウィンドウ復帰' -Condition {
+            foreach ($candidate in (Get-ProcessWindows -ProcessId $process.Id)) {
+                try {
+                    $pattern = $candidate.GetCurrentPattern([System.Windows.Automation.WindowPattern]::Pattern)
+                    if ($candidate.Current.Name -eq 'MangaMeeya Next' -and
+                        $pattern.Current.WindowVisualState -eq [System.Windows.Automation.WindowVisualState]::Normal) {
+                        return $true
+                    }
+                }
+                catch { }
+            }
+            return $null
+        } | Out-Null
+    }
+    # 最大化状態からの復帰後に取得した通常矩形を基準とし、最後に元の表示状態へ戻す。
+    $initialWindowBounds = Get-CurrentWindowBounds -ProcessId $process.Id
+    $smallerWindowWidth = [Math]::Max(240, [int][Math]::Floor($initialWindowBounds.Width * 0.70))
+    $smallerWindowHeight = [Math]::Max(240, [int][Math]::Floor($initialWindowBounds.Height * 0.70))
+    if ($smallerWindowWidth -ge $initialWindowBounds.Width -or
+        $smallerWindowHeight -ge $initialWindowBounds.Height) {
+        throw "A-10のリサイズ幅を確保できません。初期サイズ=$($initialWindowBounds.Width)x$($initialWindowBounds.Height)"
+    }
+
+    foreach ($resizeCase in @(
+        [pscustomobject]@{ Name = 'ウィンドウに合わせる'; Id = 'FitWindowMenuItem'; Width = $smallerWindowWidth; Height = $smallerWindowHeight },
+        [pscustomobject]@{ Name = '幅に合わせる'; Id = 'FitWidthMenuItem'; Width = $initialWindowBounds.Width; Height = $initialWindowBounds.Height },
+        [pscustomobject]@{ Name = '高さに合わせる'; Id = 'FitHeightMenuItem'; Width = $smallerWindowWidth; Height = $smallerWindowHeight }
+    )) {
+        Expand-MenuItem -MainWindow $mainWindow -AutomationId 'ZoomMenuItem'
+        Invoke-MenuItem -MainWindow $mainWindow -AutomationId $resizeCase.Id
+        $beforeStatus = Wait-ForZoomStatus -ProcessId $process.Id -Pattern '^倍率:\s*[0-9,]+%$' -Description "$($resizeCase.Name)のリサイズ前倍率"
+        $beforePercent = [int]([regex]::Match($beforeStatus, '[0-9,]+(?=%$)').Value.Replace(',', ''))
+
+        $resizedBounds = Set-ProcessWindowSize -ProcessId $process.Id -Width $resizeCase.Width -Height $resizeCase.Height
+        $afterPercent = Wait-ForZoomChange -ProcessId $process.Id -PreviousPercent $beforePercent -Description "$($resizeCase.Name)のリサイズ後倍率再計算"
+        Write-Host "[成功] A-10 $($resizeCase.Name): $beforePercent% → $afterPercent% ($($resizedBounds.Width)x$($resizedBounds.Height))"
+    }
+
+    # 原寸表示はウィンドウサイズを変えても100%を維持し、最後に初期サイズへ戻す。
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'ZoomMenuItem'
+    Invoke-MenuItem -MainWindow $mainWindow -AutomationId 'OriginalSizeMenuItem'
+    Wait-ForZoomStatus -ProcessId $process.Id -Pattern '^倍率:\s*100%$' -Description '原寸表示のリサイズ前倍率' | Out-Null
+    Set-ProcessWindowSize -ProcessId $process.Id -Width $initialWindowBounds.Width -Height $initialWindowBounds.Height | Out-Null
+    Wait-ForZoomStatus -ProcessId $process.Id -Pattern '^倍率:\s*100%$' -Description '原寸表示のリサイズ後倍率' | Out-Null
+    if ($initialWindowVisualState -eq [System.Windows.Automation.WindowVisualState]::Maximized) {
+        $restoreWindow = Wait-For -TimeoutSeconds 8 -Description 'A-10の表示状態復元対象' -Condition {
+            foreach ($candidate in (Get-ProcessWindows -ProcessId $process.Id)) {
+                if ($candidate.Current.Name -eq 'MangaMeeya Next') { return $candidate }
+            }
+            return $null
+        }
+        $restoreWindow.GetCurrentPattern([System.Windows.Automation.WindowPattern]::Pattern).SetWindowVisualState(
+            [System.Windows.Automation.WindowVisualState]::Maximized)
+        Wait-For -TimeoutSeconds 8 -Description 'A-10の最大化状態復元' -Condition {
+            foreach ($candidate in (Get-ProcessWindows -ProcessId $process.Id)) {
+                try {
+                    $pattern = $candidate.GetCurrentPattern([System.Windows.Automation.WindowPattern]::Pattern)
+                    if ($candidate.Current.Name -eq 'MangaMeeya Next' -and
+                        $pattern.Current.WindowVisualState -eq [System.Windows.Automation.WindowVisualState]::Maximized) {
+                        return $true
+                    }
+                }
+                catch { }
+            }
+            return $null
+        } | Out-Null
+    }
+    Write-Host '[成功] A-10 原寸表示はリサイズ後も100%を維持'
+    Write-Host '[成功] A-10 初期ウィンドウサイズ・表示状態へ復元'
 
     $thumbnailSelectionStatus = Invoke-ThumbnailSelectionSmokeTest -MainWindow $mainWindow -ProcessId $process.Id -PageCount $PageCount
     Write-Host "[成功] MainWindow/GetImageAsync経由のサムネイル一覧・2ページ目選択: $thumbnailSelectionStatus"
