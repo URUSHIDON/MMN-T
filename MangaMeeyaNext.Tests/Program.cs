@@ -199,12 +199,17 @@ internal static class Program
             history.Observe(System.Windows.WindowState.Maximized);
             history.Observe(System.Windows.WindowState.Minimized);
             Equal(System.Windows.WindowState.Maximized, history.LastNonMinimizedState);
+            Equal(true, history.ShouldPersistAsMaximized(System.Windows.WindowState.Minimized));
             history.Observe(System.Windows.WindowState.Normal);
             Equal(System.Windows.WindowState.Normal, history.LastNonMinimizedState);
+            Equal(false, history.ShouldPersistAsMaximized(System.Windows.WindowState.Minimized));
+            Equal(false, history.ShouldPersistAsMaximized(System.Windows.WindowState.Normal));
+            Equal(true, history.ShouldPersistAsMaximized(System.Windows.WindowState.Maximized));
             history.SetLastNonMinimizedState(System.Windows.WindowState.Minimized);
             Equal(System.Windows.WindowState.Normal, history.LastNonMinimizedState);
             history.SetLastNonMinimizedState(System.Windows.WindowState.Maximized);
             Equal(System.Windows.WindowState.Maximized, history.LastNonMinimizedState);
+            Equal(true, history.ShouldPersistAsMaximized(System.Windows.WindowState.Minimized));
         });
 
         Run("一時保存先エラーは複合例外内でも主原因として案内する", () =>
