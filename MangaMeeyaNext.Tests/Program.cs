@@ -2223,6 +2223,9 @@ internal static class Program
             Equal(true, CommandCatalog.KeyboardCommands.All(x => x.CanAssignToKeyboard && x.IsImplemented));
             Equal(true, CommandCatalog.PointerCommands.All(x => x.CanAssignToPointer && x.IsImplemented));
             Equal(true, CommandCatalog.ToolbarCommands.All(x => x.CanShowInToolbar && x.IsImplemented));
+            Equal(28, CommandCatalog.KeyboardCommands.Count);
+            Equal(28, CommandCatalog.PointerCommands.Count);
+            Equal(28, CommandCatalog.ToolbarCommands.Count);
             Equal(true, CommandCatalog.All.All(x => CommandCatalog.Find(x.CommandId) == x));
             Equal(28, CommandCatalog.All.Count);
             Equal(true, CommandCatalog.All.Where(x => x.CommandId.StartsWith("Toggle", StringComparison.Ordinal))
