@@ -47,6 +47,8 @@ namespace MangaMeeyaNext
                 new CommandDefinition("ToggleMenuBar", "メニューバー表示切替", "ウィンドウ", "☰", "", true, true, true, true),
                 new CommandDefinition("ToggleToolBar", "ツールバー表示切替", "ウィンドウ", "▤", "", true, true, true, true),
                 new CommandDefinition("ToggleFullScreen", "全画面表示切替", "ウィンドウ", "⛶", "", true, true, true, true),
+                new CommandDefinition("MinimizeWindow", "ウィンドウを最小化", "ウィンドウ", "－", "", true, true, true, true),
+                new CommandDefinition("MaximizeWindow", "ウィンドウを最大化", "ウィンドウ", "□", "", true, true, true, true),
                 new CommandDefinition("ToggleSpreadMode", "単ページ・見開き切替", "ページ表示", "▥", "", true, true, true, true),
                 new CommandDefinition("ToggleReadingDirection", "綴じ方向切替", "ページ表示", "⇄", "", true, true, true, true),
                 new CommandDefinition("ToggleCoverAlone", "表紙単独表示切替", "ページ表示", "▣", "", true, true, true, true)
