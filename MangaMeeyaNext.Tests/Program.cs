@@ -162,6 +162,18 @@ internal static class Program
                 Equal(true, CommandCatalog.ToolbarCommands.Any(x => x.CommandId == id));
             }
         });
+        Run("ウィンドウ最小化・最大化はキー・マウス・ツールバー共通コマンドへ登録される", () =>
+        {
+            foreach (string id in new[] { "MinimizeWindow", "MaximizeWindow" })
+            {
+                Equal(true, CommandCatalog.IsImplemented(id));
+                Equal(true, CommandCatalog.KeyboardCommands.Any(x => x.CommandId == id));
+                Equal(true, CommandCatalog.PointerCommands.Any(x => x.CommandId == id));
+                Equal(true, CommandCatalog.ToolbarCommands.Any(x => x.CommandId == id));
+                Equal(true, PointerCommandAvailability.CanDispatch(id, 0));
+                Equal(true, ToolbarCommandAvailability.IsEnabled(id, -1, 0));
+            }
+        });
         Run("一時保存先エラーは複合例外内でも主原因として案内する", () =>
         {
             var storageError = new DecodeTemporaryStorageException(
@@ -581,7 +593,8 @@ internal static class Program
             {
                 "ZoomIn", "ZoomOut", "FitWindow", "FitWidth", "FitHeight", "OriginalSize",
                 "ToggleMenuBar", "ToggleToolBar", "ToggleFullScreen",
-                "ToggleSpreadMode", "ToggleReadingDirection", "ToggleCoverAlone"
+                "ToggleSpreadMode", "ToggleReadingDirection", "ToggleCoverAlone",
+                "MinimizeWindow", "MaximizeWindow"
             }) Equal(true, PointerCommandAvailability.CanDispatch(command, 0));
             foreach (string command in new[]
             {
@@ -2172,7 +2185,7 @@ internal static class Program
             Equal(true, CommandCatalog.PointerCommands.All(x => x.CanAssignToPointer && x.IsImplemented));
             Equal(true, CommandCatalog.ToolbarCommands.All(x => x.CanShowInToolbar && x.IsImplemented));
             Equal(true, CommandCatalog.All.All(x => CommandCatalog.Find(x.CommandId) == x));
-            Equal(26, CommandCatalog.All.Count);
+            Equal(28, CommandCatalog.All.Count);
             Equal(true, CommandCatalog.All.Where(x => x.CommandId.StartsWith("Toggle", StringComparison.Ordinal))
                 .All(x => x.IsImplemented && x.CanAssignToKeyboard && x.CanAssignToPointer && x.CanShowInToolbar));
             Equal(true, CommandCatalog.Find("GoToPage") is { IsImplemented: true, CanAssignToKeyboard: true, CanAssignToPointer: true, CanShowInToolbar: true });
@@ -2417,19 +2430,23 @@ internal static class Program
             Equal(true, ToolbarCommandAvailability.IsEnabled("ZoomIn", -1, 0));
             Equal(true, ToolbarCommandAvailability.IsEnabled("FitWindow", -1, 0));
             Equal(true, ToolbarCommandAvailability.IsEnabled("ToggleSpreadMode", -1, 0));
+            Equal(true, ToolbarCommandAvailability.IsEnabled("MinimizeWindow", -1, 0));
+            Equal(true, ToolbarCommandAvailability.IsEnabled("MaximizeWindow", -1, 0));
             Equal(false, ToolbarCommandAvailability.IsEnabled("UnknownCommand", -1, 0));
         });
 
-        Run("ツールバーは実装済み26コマンドを候補として保持できる", () =>
+        Run("ツールバーは実装済み28コマンドを候補として保持できる", () =>
         {
             var settings = new ToolbarSettings();
             settings.Normalize();
-            Equal(26, settings.Buttons.Count);
+            Equal(28, settings.Buttons.Count);
             Equal(true, settings.Buttons.All(x => CommandCatalog.Find(x.CommandId)?.CanShowInToolbar == true));
             Equal(true, settings.Buttons.Where(x => x.CommandId is "FirstPage" or "LastPage" or "FitHeight" or "OriginalSize")
                 .All(x => !x.IsVisible));
             Equal(false, settings.Buttons.Single(x => x.CommandId == "GoToPage").IsVisible);
             Equal(false, settings.Buttons.Single(x => x.CommandId == "ShowThumbnails").IsVisible);
+            Equal(false, settings.Buttons.Single(x => x.CommandId == "MinimizeWindow").IsVisible);
+            Equal(false, settings.Buttons.Single(x => x.CommandId == "MaximizeWindow").IsVisible);
             Equal(true, settings.Buttons.Where(x => x.CommandId.StartsWith("Toggle", StringComparison.Ordinal))
                 .All(x => !x.IsVisible));
         });
