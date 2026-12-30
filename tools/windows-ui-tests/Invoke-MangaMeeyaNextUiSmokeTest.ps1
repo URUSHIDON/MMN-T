@@ -616,7 +616,7 @@ function Wait-ThumbnailItemsLoaded {
                 if ($null -eq $item) { return $null }
                 $status = [string]$item.Current.HelpText
                 if ($status -eq '読み込み失敗') { throw "サムネイルの読み込みに失敗しました: $automationId" }
-                if ($status -eq '読み込み中...') { return $null }
+                if ($status -ne '読み込み完了') { return $null }
             }
             return $true
         }
