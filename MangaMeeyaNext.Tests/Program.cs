@@ -192,6 +192,19 @@ internal static class Program
                 "UnknownCommand", false, out _));
         });
 
+        Run("最小化中も直前の通常・最大化状態を保持する", () =>
+        {
+            var history = new WindowStateHistory();
+            Equal(System.Windows.WindowState.Normal, history.LastNonMinimizedState);
+            history.Observe(System.Windows.WindowState.Maximized);
+            history.Observe(System.Windows.WindowState.Minimized);
+            Equal(System.Windows.WindowState.Maximized, history.LastNonMinimizedState);
+            history.Observe(System.Windows.WindowState.Normal);
+            Equal(System.Windows.WindowState.Normal, history.LastNonMinimizedState);
+            history.SetLastNonMinimizedState(System.Windows.WindowState.Minimized);
+            Equal(System.Windows.WindowState.Normal, history.LastNonMinimizedState);
+        });
+
         Run("一時保存先エラーは複合例外内でも主原因として案内する", () =>
         {
             var storageError = new DecodeTemporaryStorageException(
