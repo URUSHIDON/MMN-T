@@ -22,7 +22,7 @@
 | 画像処理 | AvisynthPluginに20プロファイル例。定義ファイルには回転/反転/補正角、クロップ/自動クリップ、リサイズ方式、複数枚表示、テキスト/ページ番号重畳、トーンカーブ、減色等 | 内蔵処理・拡張APIを検討 | 未実装 | まず回転/反転/色調/クリップ等の内蔵機能を優先。旧Avisynth完全互換は別判断。4枚表示やテキスト重畳も見落とさない |
 | ローダー | jpg/png/gif/jp2/pdf DLL、arc.dll。Susie設定 | ZIP/RARとSusieを優先 | WPF主要ラスター＋ZIP/RAR。Susie管理UI、x86/x64 Bridge・IF API・GetPicture DIB転送、SusieImageLoaderService、通常ディスク/書庫画像のMainWindow・ImageCacheService統合、4方式の選択UIまで実装。4方式の設定・画像読み込みはWindows実機確認済み（2026-12-22） | 第三者製実プラグイン全般との互換性は未確認。JP2/PDF/LZH/入れ子書庫等も未対応または未検証。ARM64 Bridgeは未実装 |
 | ファイル操作 | 保存、印刷、コピー/貼付、切取/削除、Undo/Redo、白紙挿入、クイックセーブ | 安全な編集・保存を検討 | 未実装 | 元ファイル非破壊を原則に、外部編集情報方式を設計 |
-| 外部連携 | `Http`設定、URL、外部プログラム、起動引数、タスクトレイ | ExprogramExe/ExprogramParam、URL/外部起動コマンドと標準値を監査済み | 未実装 | 引数安全性、URL許可スキーム、HTTP設定の用途を個別調査 |
+| 外部連携 | `Http` 13項目、コマンド165「URL開く」、同梱IEMenuEx.htm | ExprogramExe/ExprogramParamとURL起動を監査済み。HTTP設定の値を棚卸し | 未実装 | `[Http]` の各値・列挙・単位、コマンド165との接続、LinkTag=15の意味は未確定。詳細は original-http-settings-audit.md |
 | 印刷/複数窓/テキスト | Print、ViewWindow、Text設定、画像情報/ページ番号のAvisynthテキスト重畳 | 設定値・関連コマンド・スクリプト例を監査済み | 未実装 | 印刷レイアウト、別窓同期、テキスト重畳の表示/保存境界を個別設計 |
 | ゲームパッド | PadDevice_1、最大48ボタン・軸・POV等 | 拡張候補 | 未実装 | 優先度はキー/マウスより低い。API・複数機器・デッドゾーンを調査 |
 
