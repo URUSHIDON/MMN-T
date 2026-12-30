@@ -341,6 +341,28 @@ function Get-CurrentPageStatusText {
     return [string]$status.Current.Name
 }
 
+function Get-CurrentZoomStatusText {
+    param([int]$ProcessId)
+
+    # ページ状態と同様、画面遷移後の古いUIA要素を使い回さず毎回取得する。
+    foreach ($window in (Get-ProcessWindows -ProcessId $ProcessId)) {
+        if ($window.Current.Name -ne 'MangaMeeya Next') { continue }
+        $status = Find-ByAutomationId -Parent $window -AutomationId 'ZoomStatusText'
+        if ($null -ne $status) { return [string]$status.Current.Name }
+    }
+    return $null
+}
+
+function Wait-ForZoomStatus {
+    param([int]$ProcessId, [string]$Pattern, [string]$Description)
+
+    return Wait-For -TimeoutSeconds 10 -Description $Description -Condition {
+        $status = Get-CurrentZoomStatusText -ProcessId $ProcessId
+        if ($null -ne $status -and $status -match $Pattern) { return $status }
+        return $null
+    }
+}
+
 function Get-PageStartNumber {
     param([string]$StatusText)
     $match = [regex]::Match($StatusText, "^ページ:\s*(\d+)")
@@ -799,6 +821,22 @@ try {
         return $null
     }
     Write-Host "[成功] 書庫読み込み: $loadedStatus"
+
+    # ズームメニューの実コマンド経路をUIAから実行し、倍率表示がモードに応じて更新されることを確認する。
+    # テスト画像は2x3 BMPのため、FitWindow/FitWidth/FitHeightはいずれも100%を超える。
+    $zoomStatusElement = Find-ByAutomationId -Parent $mainWindow -AutomationId 'ZoomStatusText'
+    if ($null -eq $zoomStatusElement) { throw '倍率状態表示(ZoomStatusText)が見つかりません。' }
+    foreach ($zoomCase in @(
+        [pscustomobject]@{ Name = 'ウィンドウに合わせる'; Id = 'FitWindowMenuItem'; Pattern = '^倍率:\s*(?!100%$).+%$' },
+        [pscustomobject]@{ Name = '幅に合わせる'; Id = 'FitWidthMenuItem'; Pattern = '^倍率:\s*(?!100%$).+%$' },
+        [pscustomobject]@{ Name = '高さに合わせる'; Id = 'FitHeightMenuItem'; Pattern = '^倍率:\s*(?!100%$).+%$' },
+        [pscustomobject]@{ Name = '原寸表示'; Id = 'OriginalSizeMenuItem'; Pattern = '^倍率:\s*100%$' }
+    )) {
+        Expand-MenuItem -MainWindow $mainWindow -AutomationId 'ZoomMenuItem'
+        Invoke-MenuItem -MainWindow $mainWindow -AutomationId $zoomCase.Id
+        $zoomStatus = Wait-ForZoomStatus -ProcessId $process.Id -Pattern $zoomCase.Pattern -Description "$($zoomCase.Name)の倍率表示更新"
+        Write-Host "[成功] $($zoomCase.Name): $zoomStatus"
+    }
 
     $thumbnailSelectionStatus = Invoke-ThumbnailSelectionSmokeTest -MainWindow $mainWindow -ProcessId $process.Id -PageCount $PageCount
     Write-Host "[成功] MainWindow/GetImageAsync経由のサムネイル一覧・2ページ目選択: $thumbnailSelectionStatus"
