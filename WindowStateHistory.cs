@@ -20,5 +20,10 @@ namespace MangaMeeyaNext
             if (state != WindowState.Minimized)
                 LastNonMinimizedState = state;
         }
+
+        public bool ShouldPersistAsMaximized(WindowState currentState) =>
+            currentState == WindowState.Maximized ||
+            (currentState == WindowState.Minimized &&
+             LastNonMinimizedState == WindowState.Maximized);
     }
 }
