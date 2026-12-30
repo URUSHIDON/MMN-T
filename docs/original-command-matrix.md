@@ -1,7 +1,7 @@
 # MangaMeeya v7.4b 原版コマンド対応表
 
 - 作成日: 2026-12-30
-- 基準: GitHub main `32228539240614474b45c743e4d9e07e05bbc32f`
+- 基準: GitHub main `241ad65bf73d33f39da14aa4cf3b8340903cef04`
 - 原版根拠: ユーザー提供 `MangaMeeya v7.4b.zip` 内 `コマンド番号.txt`、標準 `MangaMeeya.ini`
 - Next根拠: `CommandCatalog.cs`、`MainWindow.xaml.cs` の `ExecuteCommand`、キー/マウス/ジェスチャー/ツールバー設定、`MangaMeeyaNext.Tests/Program.cs`
 - 目的: 原版コマンド1～175を欠落なく列挙し、Nextの現在の共通コマンドカタログ・実際の実行経路と照合する。
@@ -20,15 +20,15 @@
 
 ## 2. 現行Nextのコマンド実装状況
 
-現行 `CommandCatalog` は26コマンド。定義はすべて `IsImplemented=true` で、`MainWindow.ExecuteCommand` に26種類すべてのディスパッチ分岐がある。共通カタログはキー・ポインター・ツールバーの候補供給に利用される。
+現行 `CommandCatalog` は28コマンド。定義はすべて `IsImplemented=true` で、`MainWindow.ExecuteCommand` に28種類すべてのディスパッチ分岐がある。共通カタログはキー・ポインター・ツールバーの候補供給に利用される。
 
 現行26コマンド:
 - ファイル: `OpenFile`, `OpenFolder`
 - ページ移動: `PreviousPage`, `NextPage`, `FirstPage`, `LastPage`, `FixedMoveSmallBackward/Forward`, `FixedMoveMediumBackward/Forward`, `FixedMoveLargeBackward/Forward`, `GoToPage`, `ShowThumbnails`
 - 表示倍率: `ZoomIn`, `ZoomOut`, `FitWindow`, `FitWidth`, `FitHeight`, `OriginalSize`
-- ウィンドウ/ページ表示: `ToggleMenuBar`, `ToggleToolBar`, `ToggleFullScreen`, `ToggleSpreadMode`, `ToggleReadingDirection`, `ToggleCoverAlone`
+- ウィンドウ/ページ表示: `ToggleMenuBar`, `ToggleToolBar`, `ToggleFullScreen`, `ToggleSpreadMode`, `ToggleReadingDirection`, `ToggleCoverAlone`, `MinimizeWindow`, `MaximizeWindow`
 
-この「26種類」は原版175コマンドのうち26個を単純移植した数ではない。Next独自のID・追加操作を含む。原版機能をどの程度再現したかは以下の行単位の照合で判断する。
+この「28種類」は原版175コマンドのうち28個を単純移植した数ではない。Next独自のID・追加操作を含む。原版機能をどの程度再現したかは以下の行単位の照合で判断する。
 
 ## 3. 原版コマンド1～175 全件照合
 
@@ -55,11 +55,11 @@
 | 19 | スクロール↓ | — | 未対応／個別調査 | 現行CommandCatalogに直接対応する専用コマンドは確認できない。必要性・仕様・実装可否を個別に調査する。 |
 | 20 | 拡大 | ZoomIn | 近似対応 | 倍率段階・増分は原版と未照合。 |
 | 21 | 縮小 | ZoomOut | 近似対応 | 倍率段階・減分は原版と未照合。 |
-| 22 | 画面サイズに合わせてウインドウサイズ変更 | — | 未対応／原版実機確認待ち | 提供ZIPの `コマンド番号.txt` に名称のみ記載。対象画面領域、外形/クライアント領域、縦横比、画像倍率との連動は未確認。ID 72「画像サイズに合わせる」とは別コマンド。通常ウィンドウ状態の保存・復元は別途実装済み。詳細は `original-window-state-tray-audit.md`。 |
+| 22 | 画面サイズに合わせてウインドウサイズ変更 | — | 未対応／意味未確定 | 提供ZIPの `コマンド番号.txt` に名称のみ記載。画面サイズに対してウィンドウを最大化相当にするのか、作業領域へ収めるのか、画像倍率も連動するのか、外形/クライアント領域のどちらを基準にするのかを示す一次資料が見つかっていない。ID 72とは別コマンドであり、最大化コマンドとも同一視しない。詳細は `original-window-sizing-command-audit.md`。 |
 | 23 | フルスクリーン切り替え | ToggleFullScreen | 同一候補 | 全画面切替。 |
 | 24 | 倍率固定表示 | — | 未対応／個別調査 | 現行CommandCatalogに直接対応する専用コマンドは確認できない。必要性・仕様・実装可否を個別に調査する。 |
 | 25 | 縦横どちらか合わせる | — | 未対応／個別調査 | 現行CommandCatalogに直接対応する専用コマンドは確認できない。必要性・仕様・実装可否を個別に調査する。 |
-| 26 | ウインドウサイズに合わせる | FitWindow | 近似対応 | 適用対象・ウィンドウサイズ変更の意味は原版実機で照合する。 |
+| 26 | ウインドウサイズに合わせる | FitWindow | 近似対応 | Nextの `FitWindow` は表示領域内に画像全体が収まる倍率へ変更する。AtWikiのスケールモード説明も同じ意味を示す。ただし原版v7.4b実機での細部・既定割り当ては未確認。Next側でウィンドウ自体のサイズは変更しない。詳細は `original-window-sizing-command-audit.md`。 |
 | 27 | 原寸サイズで表示 | OriginalSize | 同一候補 | 原寸表示。 |
 | 28 | スケール指定 | — | 未対応／個別調査 | 現行CommandCatalogに直接対応する専用コマンドは確認できない。必要性・仕様・実装可否を個別に調査する。 |
 | 29 | ルーペ切り替え | — | 未対応／個別調査 | 現行CommandCatalogに直接対応する専用コマンドは確認できない。必要性・仕様・実装可否を個別に調査する。 |
@@ -105,7 +105,7 @@
 | 69 | ページ設定 | — | 未対応／個別調査 | 現行CommandCatalogに直接対応する専用コマンドは確認できない。必要性・仕様・実装可否を個別に調査する。 |
 | 70 | 終了 | — | 未対応／個別調査 | 現行CommandCatalogに直接対応する専用コマンドは確認できない。必要性・仕様・実装可否を個別に調査する。 |
 | 71 | 画像情報表示 | — | 未対応／個別調査 | 現行CommandCatalogに直接対応する専用コマンドは確認できない。必要性・仕様・実装可否を個別に調査する。 |
-| 72 | 画像サイズに合わせる | — | 未対応／個別調査 | 現行CommandCatalogに直接対応する専用コマンドは確認できない。第三者Wikiでは画像寸法に合わせてウィンドウサイズを変更するスケールモードとして説明されるが、原版v7.4bでの実機挙動は未確認。ID 22「画面サイズに合わせてウインドウサイズ変更」とは別コマンド。 |
+| 72 | 画像サイズに合わせる | — | 未対応／意味の根拠あり・実装仕様未確定 | AtWikiの説明では画像寸法に合わせてウィンドウサイズを変更し、全画面時は原寸表示と同じ挙動。Nextの `FitWindow` は画像倍率を変えるだけでウィンドウ寸法を変えないため代替にならない。DPI/複数モニター/画面外防止/見開き時の扱いを決めるまで未実装。ID 22とは別コマンド。詳細は `original-window-sizing-command-audit.md`。 |
 | 73 | フォルダツリー表示 | — | 未対応／個別調査 | 現行CommandCatalogに直接対応する専用コマンドは確認できない。必要性・仕様・実装可否を個別に調査する。 |
 | 74 | 次のフォルダへ移動 | — | 未対応／個別調査 | 現行CommandCatalogに直接対応する専用コマンドは確認できない。必要性・仕様・実装可否を個別に調査する。 |
 | 75 | 前のフォルダへ移動 | — | 未対応／個別調査 | 現行CommandCatalogに直接対応する専用コマンドは確認できない。必要性・仕様・実装可否を個別に調査する。 |
