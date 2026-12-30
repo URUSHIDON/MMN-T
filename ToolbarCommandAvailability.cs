@@ -14,7 +14,7 @@ namespace MangaMeeyaNext
             {
                 "OpenFile" or "OpenFolder" => true,
                 "ZoomIn" or "ZoomOut" or "FitWindow" or "FitWidth" or
-                    "FitHeight" or "OriginalSize" => true,
+                    "FitHeight" or "OriginalSize" or "FitImageToWindow" => true,
                 "ToggleMenuBar" or "ToggleToolBar" or "ToggleFullScreen" or
                     "ToggleSpreadMode" or "ToggleReadingDirection" or "ToggleCoverAlone" or
                     "MinimizeWindow" or "MaximizeWindow" => true,
