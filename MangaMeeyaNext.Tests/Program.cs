@@ -162,6 +162,57 @@ internal static class Program
                 Equal(true, CommandCatalog.ToolbarCommands.Any(x => x.CommandId == id));
             }
         });
+        Run("ウィンドウ最小化・最大化はキー・マウス・ツールバー共通コマンドへ登録される", () =>
+        {
+            var defaultKeyBindings = KeyConfigSettings.CreateDefaultBindings();
+            foreach (string id in new[] { "MinimizeWindow", "MaximizeWindow" })
+            {
+                Equal(true, CommandCatalog.IsImplemented(id));
+                Equal(true, CommandCatalog.KeyboardCommands.Any(x => x.CommandId == id));
+                Equal(true, CommandCatalog.PointerCommands.Any(x => x.CommandId == id));
+                Equal(true, CommandCatalog.ToolbarCommands.Any(x => x.CommandId == id));
+                Equal(string.Empty, defaultKeyBindings.Single(x => x.CommandId == id).Gestures);
+                Equal(true, PointerCommandAvailability.CanDispatch(id, 0));
+                Equal(true, ToolbarCommandAvailability.IsEnabled(id, -1, 0));
+            }
+        });
+        Run("ウィンドウ状態コマンドは全画面中の最大化要求で通常状態を変更しない", () =>
+        {
+            Equal(true, WindowStateCommandPolicy.TryGetTargetState(
+                "MinimizeWindow", false, out var normalMinimize));
+            Equal(System.Windows.WindowState.Minimized, normalMinimize);
+            Equal(true, WindowStateCommandPolicy.TryGetTargetState(
+                "MinimizeWindow", true, out var fullScreenMinimize));
+            Equal(System.Windows.WindowState.Minimized, fullScreenMinimize);
+            Equal(true, WindowStateCommandPolicy.TryGetTargetState(
+                "MaximizeWindow", false, out var normalMaximize));
+            Equal(System.Windows.WindowState.Maximized, normalMaximize);
+            Equal(false, WindowStateCommandPolicy.TryGetTargetState(
+                "MaximizeWindow", true, out _));
+            Equal(false, WindowStateCommandPolicy.TryGetTargetState(
+                "UnknownCommand", false, out _));
+        });
+
+        Run("最小化中も直前の通常・最大化状態を保持する", () =>
+        {
+            var history = new WindowStateHistory();
+            Equal(System.Windows.WindowState.Normal, history.LastNonMinimizedState);
+            history.Observe(System.Windows.WindowState.Maximized);
+            history.Observe(System.Windows.WindowState.Minimized);
+            Equal(System.Windows.WindowState.Maximized, history.LastNonMinimizedState);
+            Equal(true, history.ShouldPersistAsMaximized(System.Windows.WindowState.Minimized));
+            history.Observe(System.Windows.WindowState.Normal);
+            Equal(System.Windows.WindowState.Normal, history.LastNonMinimizedState);
+            Equal(false, history.ShouldPersistAsMaximized(System.Windows.WindowState.Minimized));
+            Equal(false, history.ShouldPersistAsMaximized(System.Windows.WindowState.Normal));
+            Equal(true, history.ShouldPersistAsMaximized(System.Windows.WindowState.Maximized));
+            history.SetLastNonMinimizedState(System.Windows.WindowState.Minimized);
+            Equal(System.Windows.WindowState.Normal, history.LastNonMinimizedState);
+            history.SetLastNonMinimizedState(System.Windows.WindowState.Maximized);
+            Equal(System.Windows.WindowState.Maximized, history.LastNonMinimizedState);
+            Equal(true, history.ShouldPersistAsMaximized(System.Windows.WindowState.Minimized));
+        });
+
         Run("一時保存先エラーは複合例外内でも主原因として案内する", () =>
         {
             var storageError = new DecodeTemporaryStorageException(
@@ -575,13 +626,14 @@ internal static class Program
             Equal(true, PointerCommandAvailability.CanDispatch("OpenFolder", 12));
         });
 
-        Run("画像未読込時のポインター入力は表示切替・ズームを許可しページ操作を抑止する", () =>
+        Run("画像未読込時のポインター入力は表示切替・ズーム・ウィンドウ操作を許可しページ操作を抑止する", () =>
         {
             foreach (string command in new[]
             {
                 "ZoomIn", "ZoomOut", "FitWindow", "FitWidth", "FitHeight", "OriginalSize",
                 "ToggleMenuBar", "ToggleToolBar", "ToggleFullScreen",
-                "ToggleSpreadMode", "ToggleReadingDirection", "ToggleCoverAlone"
+                "ToggleSpreadMode", "ToggleReadingDirection", "ToggleCoverAlone",
+                "MinimizeWindow", "MaximizeWindow"
             }) Equal(true, PointerCommandAvailability.CanDispatch(command, 0));
             foreach (string command in new[]
             {
@@ -2171,8 +2223,11 @@ internal static class Program
             Equal(true, CommandCatalog.KeyboardCommands.All(x => x.CanAssignToKeyboard && x.IsImplemented));
             Equal(true, CommandCatalog.PointerCommands.All(x => x.CanAssignToPointer && x.IsImplemented));
             Equal(true, CommandCatalog.ToolbarCommands.All(x => x.CanShowInToolbar && x.IsImplemented));
+            Equal(28, CommandCatalog.KeyboardCommands.Count);
+            Equal(28, CommandCatalog.PointerCommands.Count);
+            Equal(28, CommandCatalog.ToolbarCommands.Count);
             Equal(true, CommandCatalog.All.All(x => CommandCatalog.Find(x.CommandId) == x));
-            Equal(26, CommandCatalog.All.Count);
+            Equal(28, CommandCatalog.All.Count);
             Equal(true, CommandCatalog.All.Where(x => x.CommandId.StartsWith("Toggle", StringComparison.Ordinal))
                 .All(x => x.IsImplemented && x.CanAssignToKeyboard && x.CanAssignToPointer && x.CanShowInToolbar));
             Equal(true, CommandCatalog.Find("GoToPage") is { IsImplemented: true, CanAssignToKeyboard: true, CanAssignToPointer: true, CanShowInToolbar: true });
@@ -2412,24 +2467,28 @@ internal static class Program
             Equal(false, ToolbarCommandAvailability.IsEnabled("ShowThumbnails", -1, 0));
         });
 
-        Run("ツールバーのズーム・表示切替は画像未読込でも有効", () =>
+        Run("ツールバーのズーム・表示切替・ウィンドウ操作は画像未読込でも有効", () =>
         {
             Equal(true, ToolbarCommandAvailability.IsEnabled("ZoomIn", -1, 0));
             Equal(true, ToolbarCommandAvailability.IsEnabled("FitWindow", -1, 0));
             Equal(true, ToolbarCommandAvailability.IsEnabled("ToggleSpreadMode", -1, 0));
+            Equal(true, ToolbarCommandAvailability.IsEnabled("MinimizeWindow", -1, 0));
+            Equal(true, ToolbarCommandAvailability.IsEnabled("MaximizeWindow", -1, 0));
             Equal(false, ToolbarCommandAvailability.IsEnabled("UnknownCommand", -1, 0));
         });
 
-        Run("ツールバーは実装済み26コマンドを候補として保持できる", () =>
+        Run("ツールバーは実装済み28コマンドを候補として保持できる", () =>
         {
             var settings = new ToolbarSettings();
             settings.Normalize();
-            Equal(26, settings.Buttons.Count);
+            Equal(28, settings.Buttons.Count);
             Equal(true, settings.Buttons.All(x => CommandCatalog.Find(x.CommandId)?.CanShowInToolbar == true));
             Equal(true, settings.Buttons.Where(x => x.CommandId is "FirstPage" or "LastPage" or "FitHeight" or "OriginalSize")
                 .All(x => !x.IsVisible));
             Equal(false, settings.Buttons.Single(x => x.CommandId == "GoToPage").IsVisible);
             Equal(false, settings.Buttons.Single(x => x.CommandId == "ShowThumbnails").IsVisible);
+            Equal(false, settings.Buttons.Single(x => x.CommandId == "MinimizeWindow").IsVisible);
+            Equal(false, settings.Buttons.Single(x => x.CommandId == "MaximizeWindow").IsVisible);
             Equal(true, settings.Buttons.Where(x => x.CommandId.StartsWith("Toggle", StringComparison.Ordinal))
                 .All(x => !x.IsVisible));
         });
