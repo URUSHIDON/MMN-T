@@ -604,11 +604,26 @@ function Assert-NoErrorDialog {
 }
 
 
+function Find-ThumbnailWindow {
+    param([int]$ProcessId)
+    $typeCondition = New-Object System.Windows.Automation.PropertyCondition(
+        [System.Windows.Automation.AutomationElement]::ControlTypeProperty,
+        [System.Windows.Automation.ControlType]::Window)
+    $processCondition = New-Object System.Windows.Automation.PropertyCondition(
+        [System.Windows.Automation.AutomationElement]::ProcessIdProperty, $ProcessId)
+    $idCondition = New-Object System.Windows.Automation.PropertyCondition(
+        [System.Windows.Automation.AutomationElement]::AutomationIdProperty, 'ThumbnailWindow')
+    $processAndId = New-Object System.Windows.Automation.AndCondition($processCondition, $idCondition)
+    $condition = New-Object System.Windows.Automation.AndCondition($typeCondition, $processAndId)
+    return [System.Windows.Automation.AutomationElement]::RootElement.FindFirst(
+        [System.Windows.Automation.TreeScope]::Descendants, $condition)
+}
+
 function Wait-ThumbnailItemsLoaded {
     param([int]$ProcessId, [int]$FirstIndex, [int]$Count)
     Wait-For -TimeoutSeconds 45 -Description "サムネイル画像の読み込み（$FirstIndex～$($FirstIndex + $Count - 1)）" -Condition {
         try {
-            $window = Find-ProcessWindowByName -ProcessId $ProcessId -Name 'サムネイル一覧'
+            $window = Find-ThumbnailWindow -ProcessId $ProcessId
             if ($null -eq $window) { return $null }
             for ($index = $FirstIndex; $index -lt ($FirstIndex + $Count); $index++) {
                 $automationId = 'ThumbnailItem_{0:D4}' -f $index
@@ -640,13 +655,13 @@ function Invoke-ThumbnailSelectionSmokeTest {
     Invoke-MenuItem -MainWindow $MainWindow -AutomationId 'ThumbnailMenuItem'
 
     Wait-For -TimeoutSeconds 15 -Description 'サムネイル一覧ウィンドウ' -Condition {
-        return Find-ProcessWindowByName -ProcessId $ProcessId -Name 'サムネイル一覧'
+        return Find-ThumbnailWindow -ProcessId $ProcessId
     } | Out-Null
 
     $expectedFirstRange = "1～12 / $PageCount枚"
     Wait-For -TimeoutSeconds 15 -Description 'サムネイル一覧の先頭12件' -Condition {
         try {
-            $window = Find-ProcessWindowByName -ProcessId $ProcessId -Name 'サムネイル一覧'
+            $window = Find-ThumbnailWindow -ProcessId $ProcessId
             if ($null -eq $window) { return $null }
             $range = Find-ByAutomationId -Parent $window -AutomationId 'ThumbnailPageRangeText'
             if ($null -ne $range -and $range.Current.Name -eq $expectedFirstRange) { return $true }
@@ -656,7 +671,7 @@ function Invoke-ThumbnailSelectionSmokeTest {
     } | Out-Null
     Wait-ThumbnailItemsLoaded -ProcessId $ProcessId -FirstIndex 0 -Count 12
 
-    $window = Find-ProcessWindowByName -ProcessId $ProcessId -Name 'サムネイル一覧'
+    $window = Find-ThumbnailWindow -ProcessId $ProcessId
     $nextButton = Find-ByAutomationId -Parent $window -AutomationId 'ThumbnailNextPageButton'
     if ($null -eq $nextButton -or -not $nextButton.Current.IsEnabled) {
         throw 'サムネイル一覧の次ページボタンが有効ではありません。'
@@ -666,7 +681,7 @@ function Invoke-ThumbnailSelectionSmokeTest {
     $expectedSecondRange = "13～24 / $PageCount枚"
     Wait-For -TimeoutSeconds 15 -Description 'サムネイル一覧の2ページ目' -Condition {
         try {
-            $window = Find-ProcessWindowByName -ProcessId $ProcessId -Name 'サムネイル一覧'
+            $window = Find-ThumbnailWindow -ProcessId $ProcessId
             if ($null -eq $window) { return $null }
             $range = Find-ByAutomationId -Parent $window -AutomationId 'ThumbnailPageRangeText'
             if ($null -ne $range -and $range.Current.Name -eq $expectedSecondRange) { return $true }
@@ -676,7 +691,7 @@ function Invoke-ThumbnailSelectionSmokeTest {
     } | Out-Null
     Wait-ThumbnailItemsLoaded -ProcessId $ProcessId -FirstIndex 12 -Count 12
 
-    $window = Find-ProcessWindowByName -ProcessId $ProcessId -Name 'サムネイル一覧'
+    $window = Find-ThumbnailWindow -ProcessId $ProcessId
     $target = Find-ByAutomationId -Parent $window -AutomationId 'ThumbnailItem_0012'
     if ($null -eq $target -or -not $target.Current.IsEnabled) {
         throw '13ページ目のサムネイル項目が見つからないか、操作できません。'
@@ -684,7 +699,7 @@ function Invoke-ThumbnailSelectionSmokeTest {
     $target.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
 
     Wait-For -TimeoutSeconds 15 -Description 'サムネイル選択後の一覧ウィンドウ終了' -Condition {
-        if ($null -eq (Find-ProcessWindowByName -ProcessId $ProcessId -Name 'サムネイル一覧')) {
+        if ($null -eq (Find-ThumbnailWindow -ProcessId $ProcessId)) {
             return $true
         }
         return $null
