@@ -97,7 +97,7 @@ if (($thumbnailStaticIds | Group-Object | Where-Object Count -gt 1).Count -gt 0)
 $thumbnailXamlText = Get-Content -LiteralPath $thumbnailXamlPath -Raw
 if ($thumbnailXamlText -notmatch 'AutomationProperties\.AutomationId="\{Binding AutomationId\}"' -or
     $thumbnailXamlText -notmatch 'AutomationProperties\.Name="\{Binding Caption\}"' -or
-    $thumbnailXamlText -notmatch 'AutomationProperties\.HelpText="\{Binding StatusText\}"') {
+    $thumbnailXamlText -notmatch 'AutomationProperties\.HelpText="\{Binding AutomationStatusText\}"') {
     throw 'サムネイル項目には安定ID・名前・読み込み状態をUI Automationへ公開する必要があります。'
 }
 if ($script -notmatch 'function Wait-ThumbnailItemsLoaded' -or
