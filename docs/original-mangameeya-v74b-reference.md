@@ -312,7 +312,7 @@ AutoDispの式は、変数・演算子・評価順・条件が同時成立した
 このリファレンスを総合目次とし、全件データは次の独立文書へ分離する。
 
 - `docs/original-ini-dictionary.md`: 697キーの全件辞書。標準値、意味、値域、関連キー、Next対応、根拠、確度。
-- `docs/original-command-matrix.md`: 175コマンドの全件対応表。原版名、状態条件、入力/出力、NextコマンドID、実装状態、自動テスト、Windows確認。
+- `docs/original-command-matrix.md`: **作成済み**。原版175コマンドを全件列挙し、現行Nextの26コマンドカタログ・実行経路と照合。対応候補と未対応/要調査を区別し、優先調査領域を整理。
 - `docs/original-input-behavior.md`: マウス7×8、キー、ゲームパッド、ジェスチャー、複合入力。
 - `docs/original-page-layout.md`: AutoDisp、見開き/分割、表紙/扉/白紙、綴じ方向、横長画像。
 - `docs/original-library-data.md`: プレイリスト、ブックリスト、お気に入り、履歴、本棚、目次、しおり、マーカー、ZIPコメント、編集差分。
