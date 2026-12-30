@@ -82,6 +82,7 @@ namespace MangaMeeyaNext
             _keyConfig = KeyConfigSettings.Load();
             _gestureSettings = GestureSettings.Load();
             _settings.Normalize();
+            RestoreWindowPlacement();
             _activeSusieLoaderMode = _settings.SusieLoaderMode;
             _imageCache = new ImageCacheService(CacheBudgetCalculator.ResolveBytes(_settings));
             _pluginCatalogSettings = PluginCatalogSettings.Load();
@@ -132,6 +133,68 @@ namespace MangaMeeyaNext
                     MessageBoxButton.OK,
                     MessageBoxImage.Warning);
             }
+        }
+
+        private void RestoreWindowPlacement()
+        {
+            if (_settings.WindowLeft is not double left ||
+                _settings.WindowTop is not double top ||
+                _settings.WindowWidth is not double width ||
+                _settings.WindowHeight is not double height)
+                return;
+
+            var virtualBounds = new Rect(
+                SystemParameters.VirtualScreenLeft,
+                SystemParameters.VirtualScreenTop,
+                SystemParameters.VirtualScreenWidth,
+                SystemParameters.VirtualScreenHeight);
+            if (!WindowPlacementNormalizer.TryNormalize(
+                    left, top, width, height, _settings.WindowMaximized,
+                    virtualBounds, out WindowPlacement placement))
+                return;
+
+            WindowStartupLocation = WindowStartupLocation.Manual;
+            Left = placement.Left;
+            Top = placement.Top;
+            Width = placement.Width;
+            Height = placement.Height;
+            WindowState = placement.IsMaximized ? WindowState.Maximized : WindowState.Normal;
+        }
+
+        private void CaptureWindowPlacement()
+        {
+            Rect bounds;
+            bool maximized;
+            if (_isFullScreen)
+            {
+                bounds = _windowedBounds;
+                maximized = _windowedState == WindowState.Maximized;
+            }
+            else
+            {
+                maximized = WindowState == WindowState.Maximized;
+                bounds = WindowState == WindowState.Normal
+                    ? new Rect(Left, Top,
+                        ActualWidth > 0 ? ActualWidth : Width,
+                        ActualHeight > 0 ? ActualHeight : Height)
+                    : RestoreBounds;
+            }
+
+            var virtualBounds = new Rect(
+                SystemParameters.VirtualScreenLeft,
+                SystemParameters.VirtualScreenTop,
+                SystemParameters.VirtualScreenWidth,
+                SystemParameters.VirtualScreenHeight);
+            if (!WindowPlacementNormalizer.TryNormalize(
+                    bounds.Left, bounds.Top, bounds.Width, bounds.Height,
+                    maximized, virtualBounds, out WindowPlacement placement))
+                return;
+
+            _settings.WindowLeft = placement.Left;
+            _settings.WindowTop = placement.Top;
+            _settings.WindowWidth = placement.Width;
+            _settings.WindowHeight = placement.Height;
+            _settings.WindowMaximized = placement.IsMaximized;
         }
 
         private void Window_DragOver(object sender, DragEventArgs e)
@@ -2458,6 +2521,7 @@ namespace MangaMeeyaNext
             {
                 try
                 {
+                    CaptureWindowPlacement();
                     _settings.Save();
                     _keyConfig.Save();
                     _gestureSettings.Save();
