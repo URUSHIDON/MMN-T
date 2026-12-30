@@ -142,6 +142,7 @@ public sealed class ThumbnailItem : INotifyPropertyChanged
 
     public int Index { get; }
     public string DisplayName { get; }
+    public string AutomationId => $"ThumbnailItem_{Index:D4}";
     public string Caption => $"{Index + 1:0000}  {DisplayName}";
 
     public BitmapSource? Thumbnail
