@@ -142,6 +142,8 @@ public sealed class ThumbnailItem : INotifyPropertyChanged
 
     public int Index { get; }
     public string DisplayName { get; }
+    public string AutomationId => $"ThumbnailItem_{Index:D4}";
+    public string AutomationStatusText => Thumbnail is not null ? "読み込み完了" : StatusText;
     public string Caption => $"{Index + 1:0000}  {DisplayName}";
 
     public BitmapSource? Thumbnail
@@ -152,6 +154,7 @@ public sealed class ThumbnailItem : INotifyPropertyChanged
             if (ReferenceEquals(_thumbnail, value)) return;
             _thumbnail = value;
             OnPropertyChanged();
+            OnPropertyChanged(nameof(AutomationStatusText));
         }
     }
 
@@ -163,6 +166,7 @@ public sealed class ThumbnailItem : INotifyPropertyChanged
             if (_statusText == value) return;
             _statusText = value;
             OnPropertyChanged();
+            OnPropertyChanged(nameof(AutomationStatusText));
         }
     }
 

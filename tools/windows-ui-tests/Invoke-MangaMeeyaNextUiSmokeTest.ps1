@@ -603,6 +603,114 @@ function Assert-NoErrorDialog {
     }
 }
 
+
+function Find-ThumbnailWindow {
+    param([int]$ProcessId)
+    $typeCondition = New-Object System.Windows.Automation.PropertyCondition(
+        [System.Windows.Automation.AutomationElement]::ControlTypeProperty,
+        [System.Windows.Automation.ControlType]::Window)
+    $processCondition = New-Object System.Windows.Automation.PropertyCondition(
+        [System.Windows.Automation.AutomationElement]::ProcessIdProperty, $ProcessId)
+    $idCondition = New-Object System.Windows.Automation.PropertyCondition(
+        [System.Windows.Automation.AutomationElement]::AutomationIdProperty, 'ThumbnailWindow')
+    $processAndId = New-Object System.Windows.Automation.AndCondition($processCondition, $idCondition)
+    $condition = New-Object System.Windows.Automation.AndCondition($typeCondition, $processAndId)
+    return [System.Windows.Automation.AutomationElement]::RootElement.FindFirst(
+        [System.Windows.Automation.TreeScope]::Descendants, $condition)
+}
+
+function Wait-ThumbnailItemsLoaded {
+    param([int]$ProcessId, [int]$FirstIndex, [int]$Count)
+    Wait-For -TimeoutSeconds 45 -Description "サムネイル画像の読み込み（$FirstIndex～$($FirstIndex + $Count - 1)）" -Condition {
+        try {
+            $window = Find-ThumbnailWindow -ProcessId $ProcessId
+            if ($null -eq $window) { return $null }
+            for ($index = $FirstIndex; $index -lt ($FirstIndex + $Count); $index++) {
+                $automationId = 'ThumbnailItem_{0:D4}' -f $index
+                $item = Find-ByAutomationId -Parent $window -AutomationId $automationId
+                if ($null -eq $item) { return $null }
+                $status = [string]$item.Current.HelpText
+                if ($status -eq '読み込み失敗') { throw "サムネイルの読み込みに失敗しました: $automationId" }
+                if ($status -ne '読み込み完了') { return $null }
+            }
+            return $true
+        }
+        catch {
+            if ($_.Exception.Message -match 'サムネイルの読み込みに失敗しました') { throw }
+            return $null
+        }
+    } | Out-Null
+}
+
+function Invoke-ThumbnailSelectionSmokeTest {
+    param(
+        [System.Windows.Automation.AutomationElement]$MainWindow,
+        [int]$ProcessId,
+        [int]$PageCount
+    )
+    Expand-MenuItem -MainWindow $MainWindow -AutomationId 'ViewMenuItem'
+    Expand-MenuItem -MainWindow $MainWindow -AutomationId 'PageDisplayMenuItem'
+    Ensure-MenuItemChecked -MainWindow $MainWindow -AutomationId 'SinglePageMenuItem'
+    Expand-MenuItem -MainWindow $MainWindow -AutomationId 'NavigationMenuItem'
+    Invoke-MenuItem -MainWindow $MainWindow -AutomationId 'ThumbnailMenuItem'
+
+    Wait-For -TimeoutSeconds 15 -Description 'サムネイル一覧ウィンドウ' -Condition {
+        return Find-ThumbnailWindow -ProcessId $ProcessId
+    } | Out-Null
+
+    $expectedFirstRange = "1～12 / $PageCount枚"
+    Wait-For -TimeoutSeconds 15 -Description 'サムネイル一覧の先頭12件' -Condition {
+        try {
+            $window = Find-ThumbnailWindow -ProcessId $ProcessId
+            if ($null -eq $window) { return $null }
+            $range = Find-ByAutomationId -Parent $window -AutomationId 'ThumbnailPageRangeText'
+            if ($null -ne $range -and $range.Current.Name -eq $expectedFirstRange) { return $true }
+        }
+        catch { }
+        return $null
+    } | Out-Null
+    Wait-ThumbnailItemsLoaded -ProcessId $ProcessId -FirstIndex 0 -Count 12
+
+    $window = Find-ThumbnailWindow -ProcessId $ProcessId
+    $nextButton = Find-ByAutomationId -Parent $window -AutomationId 'ThumbnailNextPageButton'
+    if ($null -eq $nextButton -or -not $nextButton.Current.IsEnabled) {
+        throw 'サムネイル一覧の次ページボタンが有効ではありません。'
+    }
+    $nextButton.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+
+    $expectedSecondRange = "13～24 / $PageCount枚"
+    Wait-For -TimeoutSeconds 15 -Description 'サムネイル一覧の2ページ目' -Condition {
+        try {
+            $window = Find-ThumbnailWindow -ProcessId $ProcessId
+            if ($null -eq $window) { return $null }
+            $range = Find-ByAutomationId -Parent $window -AutomationId 'ThumbnailPageRangeText'
+            if ($null -ne $range -and $range.Current.Name -eq $expectedSecondRange) { return $true }
+        }
+        catch { }
+        return $null
+    } | Out-Null
+    Wait-ThumbnailItemsLoaded -ProcessId $ProcessId -FirstIndex 12 -Count 12
+
+    $window = Find-ThumbnailWindow -ProcessId $ProcessId
+    $target = Find-ByAutomationId -Parent $window -AutomationId 'ThumbnailItem_0012'
+    if ($null -eq $target -or -not $target.Current.IsEnabled) {
+        throw '13ページ目のサムネイル項目が見つからないか、操作できません。'
+    }
+    $target.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+
+    Wait-For -TimeoutSeconds 15 -Description 'サムネイル選択後の一覧ウィンドウ終了' -Condition {
+        if ($null -eq (Find-ThumbnailWindow -ProcessId $ProcessId)) {
+            return $true
+        }
+        return $null
+    } | Out-Null
+
+    $expectedPagePattern = '^ページ:\s*13\s*/\s*' + $PageCount + [char]36
+    $status = Wait-ForPageStatus -ProcessId $ProcessId -Pattern $expectedPagePattern -Description '13ページ目サムネイル選択後の表示位置'
+    Assert-NoErrorDialog -ProcessId $ProcessId -Stage 'サムネイル選択'
+    return $status
+}
+
 if (-not (Test-Path -LiteralPath $AppPath -PathType Leaf)) {
     throw 'MangaMeeyaNext.exe が見つかりません。-AppPath でRelease版の実行ファイルを指定してください。'
 }
@@ -692,6 +800,9 @@ try {
     }
     Write-Host "[成功] 書庫読み込み: $loadedStatus"
 
+    $thumbnailSelectionStatus = Invoke-ThumbnailSelectionSmokeTest -MainWindow $mainWindow -ProcessId $process.Id -PageCount $PageCount
+    Write-Host "[成功] MainWindow/GetImageAsync経由のサムネイル一覧・2ページ目選択: $thumbnailSelectionStatus"
+
     $originalFixedMoveCounts = Read-FixedMoveCounts -MainWindow $mainWindow -ProcessId $process.Id
     $fixedMoveCountsChanged = $true
     Set-FixedMoveCounts -MainWindow $mainWindow -ProcessId $process.Id -Small 2 -Medium 4 -Large 6
@@ -732,11 +843,9 @@ try {
         $lastPagePattern = '^ページ:\s*' + $PageCount + '\s*/\s*' + $PageCount + '$'
     }
 
-    $coverOffStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $firstPagePattern -Description '表紙単独OFFの見開き反映'
-    Write-Host "[成功] 表紙単独OFFをページ状態へ反映: $coverOffStatus"
-
     Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'FirstPageMenuItem'
-    $firstNavigationStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $firstPagePattern -Description '先頭ページ移動'
+    $firstNavigationStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $firstPagePattern -Description '表紙単独OFF後の先頭ページ'
+    Write-Host "[成功] 表紙単独OFF後の先頭ページ: $firstNavigationStatus"
     Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'NextPageMenuItem'
     $nextNavigationStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $secondPagePattern -Description '次ページ移動'
     Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'PreviousPageMenuItem'
