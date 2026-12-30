@@ -78,9 +78,13 @@ internal static class Program
                 TaskCreationOptions.RunContinuationsAsynchronously);
             int oldLoadCount = 0;
             int newLoadCount = 0;
-            BitmapSource source = BitmapSource.Create(
-                2, 2, 96, 96, PixelFormats.Bgra32, null, new byte[16], 8);
-            source.Freeze();
+            BitmapSource source = await uiDispatcher.InvokeAsync(() =>
+            {
+                BitmapSource image = BitmapSource.Create(
+                    2, 2, 96, 96, PixelFormats.Bgra32, null, new byte[16], 8);
+                image.Freeze();
+                return image;
+            }).Task;
 
             pageSwitchWindow = await uiDispatcher.InvokeAsync(() =>
             {
@@ -175,7 +179,11 @@ internal static class Program
             }).Task;
 
             await closeLoadStarted.Task.WaitAsync(TimeSpan.FromSeconds(10));
-            await uiDispatcher.InvokeAsync(() => closeWindow.Close()).Task;
+            await uiDispatcher.InvokeAsync(() =>
+            {
+                closeWindow.Close();
+                closeWindow = null;
+            }).Task;
             await closeLoadCancelled.Task.WaitAsync(TimeSpan.FromSeconds(10));
 
             Console.WriteLine("成功: サムネイル一覧のページ切替・旧要求キャンセル・閉じる時の読み込みキャンセル");
