@@ -2,7 +2,7 @@
 
 - 調査日: 2026-12-30
 - 原版基準: ユーザー提供 MangaMeeya v7.4b.zip 内のコマンド番号.txt と標準 MangaMeeya.ini
-- Next基準: main 32228539240614474b45c743e4d9e07e05bbc32f（PR #162 Merge後）
+- Next基準: main 241ad65bf73d33f39da14aa4cf3b8340903cef04（PR #162 Merge後）
 - 目的: 原版ID 22/26/72の名称が似ていることによる誤実装・誤統合を防ぎ、Nextの実装範囲を明確にする。
 
 ## 結論
