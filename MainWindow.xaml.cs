@@ -2027,10 +2027,11 @@ namespace MangaMeeyaNext
                     UpdateToolBarVisibility();
                     break;
                 case "ToggleFullScreen": ToggleFullScreen(); break;
-                case "MinimizeWindow": WindowState = WindowState.Minimized; break;
+                case "MinimizeWindow":
                 case "MaximizeWindow":
-                    // 全画面表示は最大化より広い表示状態のため、全画面中は通常状態を変更しない。
-                    if (!_isFullScreen) WindowState = WindowState.Maximized;
+                    if (WindowStateCommandPolicy.TryGetTargetState(
+                            command, _isFullScreen, out WindowState targetState))
+                        WindowState = targetState;
                     break;
                 case "ToggleSpreadMode": _spreadMode = !_spreadMode; ApplyPageSettings(); break;
                 case "ToggleReadingDirection": _rightToLeft = !_rightToLeft; ApplyPageSettings(); break;
