@@ -92,7 +92,7 @@
 
 単体テストに加え、`MangaMeeyaNext.IntegrationTests/Program.cs` にWPF Dispatcher専用STAスレッド上で実際の `ThumbnailWindow` を表示する決定的な統合テストを追加した。制御可能な読み込みデリゲートを使い、次ページ切替時に旧ページの進行中要求へキャンセルが届くこと、新しいページ範囲の画像だけが反映されること、ウィンドウ終了時に進行中要求へキャンセルが届くことを確認する。テストは固定SleepではなくTaskCompletionSourceとCancellationTokenで同期する。
 
-この統合テストは `ThumbnailWindow` のUI・キャンセル契約を検証するが、`MainWindow.GetImageAsync` と実フォルダー/書庫を通したアプリ全体のE2Eや、同時読み込み数の最大値そのものは直接検証しない。これらを確認済みと扱わない。
+この統合テストは `ThumbnailWindow` のUI・キャンセル契約を検証する。別の決定的なWPF統合テストで、12件の読み込みをゲートで停止させた状態から、デコード要求の最大同時実行数が2件であることも確認する。一方、`MainWindow.GetImageAsync` と実フォルダー/書庫を通したアプリ全体のE2Eは直接検証しない。これらを確認済みと扱わない。
 
 ### チェックリストとの対応
 

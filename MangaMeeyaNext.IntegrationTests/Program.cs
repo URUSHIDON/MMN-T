@@ -23,6 +23,7 @@ internal static class Program
             Environment.SetEnvironmentVariable("MMN_DECODE_TEMP_TRACE", "1");
             await VerifyTemporaryDecodeDiagnosticsAsync(diagnosticsPath);
             await VerifyThumbnailWindowLifecycleAsync();
+            await VerifyThumbnailWindowConcurrencyAsync();
 
             string fixtureDirectory = RequireEnvironmentPath("MMN_REAL_RAR_FIXTURE_DIR");
             await RunArchitectureAsync(
@@ -200,6 +201,122 @@ internal static class Program
             uiDispatcher.BeginInvokeShutdown(DispatcherPriority.Background);
             if (!dispatcherThread.Join(TimeSpan.FromSeconds(10)))
                 throw new TimeoutException("サムネイル統合テスト用Dispatcherが終了しませんでした。");
+        }
+    }
+
+    private static async Task VerifyThumbnailWindowConcurrencyAsync()
+    {
+        var dispatcherReady = new TaskCompletionSource<Dispatcher>(
+            TaskCreationOptions.RunContinuationsAsynchronously);
+        var dispatcherThread = new Thread(() =>
+        {
+            Dispatcher dispatcher = Dispatcher.CurrentDispatcher;
+            dispatcherReady.TrySetResult(dispatcher);
+            Dispatcher.Run();
+        })
+        {
+            IsBackground = true,
+            Name = "MMN thumbnail concurrency test UI"
+        };
+        dispatcherThread.SetApartmentState(ApartmentState.STA);
+        dispatcherThread.Start();
+
+        Dispatcher uiDispatcher = await dispatcherReady.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        ThumbnailWindow? window = null;
+        var twoLoadsStarted = new TaskCompletionSource<bool>(
+            TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseLoads = new TaskCompletionSource<bool>(
+            TaskCreationOptions.RunContinuationsAsynchronously);
+        var allLoadsCompleted = new TaskCompletionSource<bool>(
+            TaskCreationOptions.RunContinuationsAsynchronously);
+        int activeLoads = 0;
+        int maximumConcurrentLoads = 0;
+        int startedLoads = 0;
+        int completedLoads = 0;
+
+        try
+        {
+            BitmapSource source = await uiDispatcher.InvokeAsync(() =>
+            {
+                BitmapSource image = BitmapSource.Create(
+                    2, 2, 96, 96, PixelFormats.Bgra32, null, new byte[16], 8);
+                image.Freeze();
+                return image;
+            }).Task;
+
+            window = await uiDispatcher.InvokeAsync(() =>
+            {
+                var thumbnailWindow = new ThumbnailWindow(
+                    Enumerable.Range(0, 12).Select(index => $"concurrency-{index:D2}.png").ToArray(),
+                    0,
+                    async (_, token) =>
+                    {
+                        int active = Interlocked.Increment(ref activeLoads);
+                        int observed;
+                        while (active > (observed = Volatile.Read(ref maximumConcurrentLoads)) &&
+                               Interlocked.CompareExchange(
+                                   ref maximumConcurrentLoads, active, observed) != observed)
+                        {
+                        }
+
+                        if (Interlocked.Increment(ref startedLoads) == 2)
+                            twoLoadsStarted.TrySetResult(true);
+
+                        try
+                        {
+                            await releaseLoads.Task.WaitAsync(token);
+                            return source;
+                        }
+                        finally
+                        {
+                            Interlocked.Decrement(ref activeLoads);
+                            if (Interlocked.Increment(ref completedLoads) == 12)
+                                allLoadsCompleted.TrySetResult(true);
+                        }
+                    });
+                thumbnailWindow.Show();
+                return thumbnailWindow;
+            }).Task;
+
+            await twoLoadsStarted.Task.WaitAsync(TimeSpan.FromSeconds(10));
+
+            // Loadedイベント内のページ読み込み列挙が終わった後に確認する。
+            // 2件をゲートで保持しているため、3件目が開始していれば上限違反を確定できる。
+            int startedBeforeRelease = await uiDispatcher.InvokeAsync(
+                () => Volatile.Read(ref startedLoads)).Task;
+            int activeBeforeRelease = Volatile.Read(ref activeLoads);
+            int maximumBeforeRelease = Volatile.Read(ref maximumConcurrentLoads);
+            if (startedBeforeRelease != 2 || activeBeforeRelease != 2 || maximumBeforeRelease != 2)
+            {
+                throw new InvalidDataException(
+                    $"サムネイル読み込み並列数が2件に制限されていません。" +
+                    $"開始={startedBeforeRelease}, 実行中={activeBeforeRelease}, 最大={maximumBeforeRelease}");
+            }
+
+            releaseLoads.TrySetResult(true);
+            await allLoadsCompleted.Task.WaitAsync(TimeSpan.FromSeconds(10));
+
+            if (Volatile.Read(ref startedLoads) != 12 ||
+                Volatile.Read(ref maximumConcurrentLoads) != 2 ||
+                Volatile.Read(ref activeLoads) != 0)
+            {
+                throw new InvalidDataException(
+                    $"サムネイル読み込み完了後の並列数集計が不正です。" +
+                    $"開始={startedLoads}, 最大={maximumConcurrentLoads}, 実行中={activeLoads}");
+            }
+
+            Console.WriteLine("成功: サムネイル画像読み込みの最大同時実行数2件");
+        }
+        finally
+        {
+            releaseLoads.TrySetResult(true);
+            await uiDispatcher.InvokeAsync(() =>
+            {
+                window?.Close();
+            }).Task;
+            uiDispatcher.BeginInvokeShutdown(DispatcherPriority.Background);
+            if (!dispatcherThread.Join(TimeSpan.FromSeconds(10)))
+                throw new TimeoutException("サムネイル並列数テスト用Dispatcherが終了しませんでした。");
         }
     }
 
