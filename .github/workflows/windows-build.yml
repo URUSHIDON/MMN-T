@@ -181,6 +181,7 @@ jobs:
             }
           }
           & "tools/windows-ui-tests/Test-UiAutomationContract.ps1"
+          & "tools/windows-ui-tests/Test-GestureAutomationContract.ps1"
 
       - name: .NET SDKをセットアップ
         uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6

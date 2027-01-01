@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Automation;
 
 namespace MangaMeeyaNext
 {
@@ -34,6 +35,7 @@ namespace MangaMeeyaNext
             foreach (var command in CommandCatalog.PointerCommands)
             {
                 var row = new Grid { Margin = new Thickness(0, 4, 0, 4) };
+                AutomationProperties.SetAutomationId(row, $"GestureBinding_{command.CommandId}_Row");
                 row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(170) });
                 row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
                 row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -51,6 +53,8 @@ namespace MangaMeeyaNext
                     Margin = new Thickness(0, 0, 6, 0),
                     ToolTip = "実際に動かして登録します"
                 };
+                AutomationProperties.SetAutomationId(field, $"GestureBinding_{command.CommandId}_TextBox");
+                AutomationProperties.SetName(field, command.DisplayName);
                 var registerButton = new Button
                 {
                     Content = "動きを登録",
@@ -58,6 +62,8 @@ namespace MangaMeeyaNext
                     Padding = new Thickness(6, 3, 6, 3),
                     Margin = new Thickness(0, 0, 4, 0)
                 };
+                AutomationProperties.SetAutomationId(registerButton, $"GestureBinding_{command.CommandId}_RegisterButton");
+                AutomationProperties.SetName(registerButton, $"{command.DisplayName}の動きを登録");
                 registerButton.Click += (sender, e) => RegisterGesture(command.CommandId, field);
                 var clearButton = new Button
                 {
@@ -65,6 +71,8 @@ namespace MangaMeeyaNext
                     MinWidth = 48,
                     Padding = new Thickness(5, 3, 5, 3)
                 };
+                AutomationProperties.SetAutomationId(clearButton, $"GestureBinding_{command.CommandId}_ClearButton");
+                AutomationProperties.SetName(clearButton, $"{command.DisplayName}の割り当てを消去");
                 clearButton.Click += (sender, e) => field.Text = "";
                 Grid.SetColumn(field, 1);
                 Grid.SetColumn(registerButton, 2);
