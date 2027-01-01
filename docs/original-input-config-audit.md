@@ -1,7 +1,7 @@
 # MangaMeeya v7.4b 標準入力設定の監査（第1段階）
 
 - 対象: ユーザー提供 `MangaMeeya v7.4b.zip` 内の標準 `MangaMeeya.ini` と `コマンド番号.txt`
-- Next側の基準: このPR作成時点の `main`（PR #135マージ後）
+- Next側の基準: GitHub main `cd680a37bf833896c555d0562f46a12fc8fe4ebf`（2027-01-01）
 - 目的: 標準キーボード・マウス・ゲームパッド設定の生データとNextの現行入力機構を照合する。
 - 注意: INIの数値をキー名や一般的な慣例だけで解読しない。原版実機・追加資料で確認できない符号化値は未確定として残す。
 
@@ -27,7 +27,7 @@
 
 ### Next
 
-- `CommandCatalog.KeyboardCommands` は、実装済みかつキーボード割り当て可能な共通コマンドを列挙する。現行カタログは26コマンド。
+- `CommandCatalog.KeyboardCommands` は、実装済みかつキーボード割り当て可能な共通コマンドを列挙する。現行カタログは29コマンド（2027-01-01時点の `CommandCatalog.cs` をソース照合）。
 - `KeyConfigSettings` は `keyconfig.json` にコマンドIDと最大3つのキー操作文字列を保存し、競合検出を行う。
 - `KeyConfigWindow` はカタログ内コマンドのキー割り当てUIを構築する。
 - 現行方式は原版の175コマンド分のスロット・符号化をそのまま再現していない。設定UIの存在だけで原版キー割り当て互換と判定しない。
