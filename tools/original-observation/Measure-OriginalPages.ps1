@@ -3,11 +3,14 @@ param(
     [Parameter(Mandatory,ParameterSetName='Observe')][string]$ZipPath,
     [Parameter(ParameterSetName='Observe')][switch]$LayoutSweep,
     [Parameter(ParameterSetName='Observe')][switch]$WheelSweep,
+    [Parameter(ParameterSetName='Observe')][switch]$GestureSweep,
+    [Parameter(ParameterSetName='Observe')][switch]$AllStudies,
     [Parameter(Mandatory,ParameterSetName='SelfTest')][switch]$SelfTest
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
-if ($WheelSweep -and $LayoutSweep) { throw 'Choose only one sweep' }
+$selected = @($WheelSweep,$LayoutSweep,$GestureSweep,$AllStudies) | Where-Object { $_ }
+if (@($selected).Count -gt 1) { throw 'Choose one sweep or AllStudies' }
 Add-Type -AssemblyName System.Drawing
 Add-Type -AssemblyName System.IO.Compression
 Add-Type -AssemblyName System.IO.Compression.FileSystem
@@ -31,6 +34,50 @@ public static class OriginalProbe {
         int point = (x & 65535) | (y << 16);
         if (!PostMessage(window, 0x020A, (IntPtr)(delta << 16), (IntPtr)point))
             throw new InvalidOperationException("Wheel message failed");
+    }
+    [StructLayout(LayoutKind.Sequential)]
+    private struct Point { public int X, Y; }
+    [DllImport("user32.dll")] private static extern IntPtr WindowFromPoint(Point point);
+    [DllImport("user32.dll")] private static extern IntPtr GetAncestor(IntPtr w, uint flag);
+    [DllImport("user32.dll")] private static extern bool ScreenToClient(IntPtr w, ref Point point);
+    private static IntPtr Pack(Point point) {
+        return (IntPtr)((point.X & 65535) | (point.Y << 16));
+    }
+    // Report the measured interval between the middle two move messages.
+    // No global mouse injection or cursor repositioning.
+    public static int DelayBeforeMove(int step, int pauseMs) {
+        return step == 11 && pauseMs > 0 ? pauseMs : 10;
+    }
+    public static double DragRight(IntPtr window, int pauseMs) {
+        Rect rect;
+        if (GetForegroundWindow() != window || !GetWindowRect(window, out rect))
+            throw new InvalidOperationException("Viewer lost focus");
+        Point point = new Point { X = (rect.Left + rect.Right) / 2 - 80, Y = (rect.Top + rect.Bottom) / 2 };
+        IntPtr target = WindowFromPoint(point);
+        Point end = new Point { X = point.X + 160, Y = point.Y };
+        if (target == IntPtr.Zero || GetAncestor(target, 2) != window ||
+            WindowFromPoint(end) != target || !ScreenToClient(target, ref point))
+            throw new InvalidOperationException("Drag must stay inside the viewer");
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        double middle = 0, gap = 0;
+        if (!PostMessage(target, 0x204, (IntPtr)2, Pack(point)))
+            throw new InvalidOperationException("Right press failed");
+        try {
+            for (int step = 1; step <= 20; step++) {
+                System.Threading.Thread.Sleep(DelayBeforeMove(step, pauseMs));
+                if (GetForegroundWindow() != window || GetAncestor(target, 2) != window)
+                    throw new InvalidOperationException("Drag target changed");
+                point.X += 8;
+                if (!PostMessage(target, 0x200, (IntPtr)2, Pack(point)))
+                    throw new InvalidOperationException("Mouse move failed");
+                if (step == 10) middle = clock.Elapsed.TotalMilliseconds;
+                if (step == 11) gap = clock.Elapsed.TotalMilliseconds - middle;
+            }
+        } finally {
+            if (GetAncestor(target, 2) == window && !PostMessage(target, 0x205, IntPtr.Zero, Pack(point)))
+                throw new InvalidOperationException("Right release failed");
+        }
+        return Math.Round(gap, 2);
     }
     public static void Press(IntPtr window, int key) {
         int data = 1 | ((int)MapVirtualKey((uint)key, 0) << 16);
@@ -138,11 +185,15 @@ function Get-WheelPosition([Drawing.Bitmap]$Image) {
 
 function Set-WheelProfile([string]$Path, [string]$Mode) {
     if ($Mode -eq 'standard') { return }
+    $changes = @{Button_3_1=@(17,130); Button_4_1=@(19,128)}
+    if ($Mode -in 'spool2','reverse') { $changes.ScrollSpool = @(0,2) }
+    Set-ProbeValues $Path $changes
+}
+
+function Set-ProbeValues([string]$Path, [hashtable]$Changes) {
     # Keep every unrelated byte, including CP932 text, intact.
     $encoding = [Text.Encoding]::GetEncoding(28591)
     $data = $encoding.GetString([IO.File]::ReadAllBytes($Path))
-    $changes = @{Button_3_1=@(17,130); Button_4_1=@(19,128)}
-    if ($Mode -in 'spool2','reverse') { $changes.ScrollSpool = @(0,2) }
     foreach ($k in $changes.Keys) {
         $pattern = "(?m)^$k=" + $changes[$k][0] + '(?=\r?$)'
         if ([regex]::Matches($data,$pattern).Count -ne 1) { throw "Unexpected setting: $k" }
@@ -235,6 +286,114 @@ function Test-WheelProbe([string]$Directory) {
     }
 }
 
+function Set-GestureProfile([string]$Path,[string]$Mode) {
+    # Test-only bindings: R -> Next, R>R -> Last. All trials start at 02.
+    $changes = @{Gesture_3=@(4210,4097); Gesture_5=@(8199,8203)}
+    if ($Mode -eq 'short') { $changes.GestureSplitTime = @(200,100) }
+    if ($Mode -eq 'ignore') { $changes.GestureIgnoreSame = @(0,1) }
+    Set-ProbeValues $Path $changes
+}
+
+function Get-DragHint([string]$Before,[string]$After) {
+    if ($Before -ne '2') { return 'Review' }
+    switch ($After) {
+        '3' { return 'NextCandidate' }
+        '7' { return 'LastCandidate' }
+        '2' { return 'Unchanged' }
+        '1' { return 'PreviousCandidate' }
+        default { return 'Review' }
+    }
+}
+
+function Invoke-GestureTrial([IntPtr]$Window,[string]$Directory,[string]$Mode,[string]$Report) {
+    $gaps = 0,50,100,150,200,250,400
+    foreach ($pass in 1,2) {
+        if ($pass -eq 2) { [Array]::Reverse($gaps) }
+        foreach ($gap in $gaps) {
+            $id = "$pass-$gap"
+            foreach ($key in 36,39) {
+                if ([OriginalProbe]::GetForegroundWindow() -ne $Window) { throw 'Viewer lost focus' }
+                [OriginalProbe]::Press($Window,$key)
+                Start-Sleep -Milliseconds 450
+            }
+            $before = Save-Frame $Window (Join-Path $Directory "$id-before.png")
+            $measured = $null
+            $after = ''
+            if ($before -eq '2') {
+                $measured = [OriginalProbe]::DragRight($Window,$gap)
+                Start-Sleep -Milliseconds 800
+                $after = Save-Frame $Window (Join-Path $Directory "$id-after.png")
+            }
+            $hint = Get-DragHint $before $after
+            [pscustomobject]@{
+                Mode=$Mode; Pass=$pass; PauseMs=$gap; GapMs=$measured
+                Before=$before; After=$after; Hint=$hint
+                Dpi=[OriginalProbe]::GetDpiForWindow($Window)
+            } | Export-Csv $Report -NoTypeInformation -Append -Encoding UTF8
+            if ($before -ne '2') { return }
+        }
+    }
+}
+
+# Never archive the working directories: they contain original files and screen captures.
+function New-ObservationReport([string]$Directory) {
+    $sources = [ordered]@{
+        'standard.csv'='basic\standard\frames.csv'
+        'manga.csv'='basic\manga\frames.csv'
+        'layout.csv'='layout\layout.csv'
+        'wheel.csv'='wheel\wheel.csv'
+        'gesture.csv'='gesture\gesture.csv'
+    }
+    $report = Join-Path $Directory 'observations.zip'
+    $archive = [IO.Compression.ZipFile]::Open($report,[IO.Compression.ZipArchiveMode]::Create)
+    try {
+        foreach ($name in $sources.Keys) {
+            $file = Join-Path $Directory $sources[$name]
+            if (Test-Path -LiteralPath $file -PathType Leaf) {
+                [void][IO.Compression.ZipFileExtensions]::CreateEntryFromFile($archive,$file,$name)
+            } else { Write-Warning "Missing $name" }
+        }
+    } finally { $archive.Dispose() }
+    Write-Host "CSV report: $report"
+}
+
+function Test-GestureProbe([string]$Directory) {
+    foreach ($step in 1..20) {
+        $expectedGap = if ($step -eq 11) { 250 } else { 10 }
+        if ([OriginalProbe]::DelayBeforeMove($step,250) -ne $expectedGap -or
+            [OriginalProbe]::DelayBeforeMove($step,0) -ne 10) { throw 'Drag pause' }
+    }
+    $file = Join-Path $Directory 'sample.ini'
+    $sample = "Gesture_3=4210`r`nGesture_5=8199`r`nGestureSplitTime=200`r`nGestureIgnoreSame=0`r`n"
+    foreach ($mode in 'base','short','ignore') {
+        [IO.File]::WriteAllText($file,$sample,[Text.Encoding]::ASCII)
+        Set-GestureProfile $file $mode
+        $expected = $sample.Replace('4210','4097').Replace('8199','8203')
+        if ($mode -eq 'short') { $expected = $expected.Replace('Time=200','Time=100') }
+        if ($mode -eq 'ignore') { $expected = $expected.Replace('Same=0','Same=1') }
+        if ([IO.File]::ReadAllText($file) -cne $expected) { throw "Gesture profile $mode" }
+    }
+    if ((Get-DragHint '2' '3') -ne 'NextCandidate' -or
+        (Get-DragHint '2' '7') -ne 'LastCandidate' -or
+        (Get-DragHint '2' '1') -ne 'PreviousCandidate' -or
+        (Get-DragHint '2' '2') -ne 'Unchanged' -or
+        (Get-DragHint '1' '3') -ne 'Review' -or
+        (Get-DragHint '2' '3,4') -ne 'Review') { throw 'Gesture hint' }
+
+    foreach ($path in 'basic\standard\frames.csv','basic\manga\frames.csv','layout\layout.csv',
+                       'wheel\wheel.csv','gesture\gesture.csv','gesture\extra.csv','gesture\screen.png','basic\app\viewer.exe') {
+        $target = Join-Path $Directory $path
+        [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($target))
+        [IO.File]::WriteAllText($target,'fixture')
+    }
+    New-ObservationReport $Directory
+    $archive = [IO.Compression.ZipFile]::OpenRead((Join-Path $Directory 'observations.zip'))
+    try {
+        $entries = ($archive.Entries | ForEach-Object { $_.FullName } | Sort-Object) -join ','
+        if ($entries -ne 'gesture.csv,layout.csv,manga.csv,standard.csv,wheel.csv') { throw 'Report allowlist' }
+    } finally { $archive.Dispose() }
+}
+
 # Each hint is one frame, in left-to-right screen order. Never sort the pair.
 function Get-SweepAction([string]$Key, [string]$Hint, [string]$Previous) {
     if ($Hint -notmatch '^[1-7](,[1-7])?$') { return 'Review' }
@@ -303,6 +462,7 @@ if ($SelfTest) {
             (Get-SweepResult $fwd @('7','2,1')) -ne 'Different' -or
             (Get-SweepResult @('1','7') @('7','1')) -ne 'Review') { throw 'Sweep results' }
         Test-WheelProbe (Join-Path $root 'wheel')
+        Test-GestureProbe $root
         Write-Host 'PASS'
     } finally { if (Test-Path $root) { Remove-Item -LiteralPath $root -Recurse -Force } }
     return
@@ -313,120 +473,149 @@ if ($root -match '[^\x00-\x7f]') { throw 'Use an ASCII TEMP path in the VM' }
 $zip = (Get-Item -LiteralPath $ZipPath).FullName
 $expected = '0be3202b20b0f2930d98efe3f716ecc5215012dc24e9c24b345824a89a44b2de'
 if ((Get-FileHash -LiteralPath $zip).Hash -ne $expected) { throw 'Unexpected original ZIP' }
-if ($WheelSweep) { New-WheelPages $pages }
-elseif (!$LayoutSweep) { New-ProbePages $pages }
-$keys = @{Start=0; Right=39; Left=37; Home=36; End=35; Space=32; Down=40; Up=38; PgDn=34; PgUp=33}
-$steps = 'Start','Right','Right','Left','Home','Down','Up','Home','PgDn','PgUp','Home','Space','Right','Right','Right','Left','End','Home'
-$cases = if ($WheelSweep) {
-    foreach ($mode in 'standard','combined','spool2','reverse') {
-        [pscustomobject]@{Name='standard'; Mode=$mode}
-    }
-} else {
-    foreach ($name in 'standard','manga') {
-        if ($LayoutSweep) {
-            foreach ($w in 359,360,361) { [pscustomobject]@{Name=$name; Width=$w} }
-        } else { [pscustomobject]@{Name=$name; Width=360} }
-    }
-}
-foreach ($case in $cases) {
-    $profile = $case.Name
-    $out = Join-Path $root $profile
-    if ($WheelSweep) { $out = Join-Path $root $case.Mode }
-    if ($LayoutSweep) {
-        $out = Join-Path $out ([string]$case.Width)
-        $pages = Join-Path $out 'pages'
-        New-ProbePages $pages $case.Width
-        $forward = @()
-        $backward = @()
-        $previous = ''
-        $result = 'Review'
-        $action = 'Start'
-        $limit = 14 # Start, Space, at most six moves each way
-    } else { $limit = $steps.Length }
-    $app = Join-Path $out 'app'
-    [void][IO.Directory]::CreateDirectory($app)
-    $archive = [IO.Compression.ZipFile]::Open($zip,[IO.Compression.ZipArchiveMode]::Read,[Text.Encoding]::GetEncoding(932))
-    try {
-        foreach ($entry in $archive.Entries) {
-            if (!$entry.FullName.StartsWith('MangaMeeya v7.4b/') -or !$entry.Name) { continue }
-            $relative = $entry.FullName.Substring('MangaMeeya v7.4b/'.Length)
-            if ($relative -like '*.ini') {
-                if (($relative -eq 'MangaMeeya.ini') -ne ($profile -eq 'standard')) { continue }
-                $relative = 'MangaMeeya.ini'
-            } elseif ($relative -like '*.txt') { continue }
-            $target = Join-Path $app $relative
-            [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($target))
-            [IO.Compression.ZipFileExtensions]::ExtractToFile($entry,$target)
+
+function Invoke-OriginalStudy([string]$Root,[bool]$LayoutSweep,[bool]$WheelSweep,[bool]$GestureSweep) {
+    $pages = Join-Path $Root 'pages'
+    if ($WheelSweep) { New-WheelPages $pages }
+    elseif (!$LayoutSweep) { New-ProbePages $pages }
+    $keys = @{Start=0; Right=39; Left=37; Home=36; End=35; Space=32; Down=40; Up=38; PgDn=34; PgUp=33}
+    $steps = 'Start','Right','Right','Left','Home','Down','Up','Home','PgDn','PgUp','Home','Space','Right','Right','Right','Left','End','Home'
+    $cases = if ($GestureSweep) {
+        foreach ($mode in 'base','short','ignore') {
+            [pscustomobject]@{Name='standard'; Mode=$mode}
         }
-    } finally { $archive.Dispose() }
-    $ini = Join-Path $app 'MangaMeeya.ini'
-    Copy-Item $ini (Join-Path $out 'before.ini')
-    $exe = Join-Path $app 'MangaMeeya.exe'
-    $iniHash = (Get-FileHash $ini).Hash
-    $expectedIni = if ($profile -eq 'standard') {
-        '4114dedef971fb6925958debed5e8f4d5ebcf92d67d35ee162be0a3ca728411a'
+    } elseif ($WheelSweep) {
+        foreach ($mode in 'standard','combined','spool2','reverse') {
+            [pscustomobject]@{Name='standard'; Mode=$mode}
+        }
     } else {
-        '7526fc184980f412131ad476d1a89a77d1b1384e27c64736631fa8e9ebc1938e'
-    }
-    if ($iniHash -ne $expectedIni) { throw 'Wrong profile' }
-    if ($WheelSweep) {
-        Set-WheelProfile $ini $case.Mode
-        Copy-Item $ini (Join-Path $out 'trial.ini')
-    }
-    $process = Start-Process -FilePath $exe -WorkingDirectory $app -ArgumentList ('"' + (Join-Path $pages '01.bmp') + '"') -PassThru
-    try {
-        for ($n=0; $n -lt 100; $n++) {
-            Start-Sleep -Milliseconds 100
-            $process.Refresh()
-            if ($process.HasExited) { throw 'Viewer exited' }
-            if ($process.MainWindowHandle -ne [IntPtr]::Zero) { break }
+        foreach ($name in 'standard','manga') {
+            if ($LayoutSweep) {
+                foreach ($w in 359,360,361) { [pscustomobject]@{Name=$name; Width=$w} }
+            } else { [pscustomobject]@{Name=$name; Width=360} }
         }
-        $window = $process.MainWindowHandle
-        if ($window -eq [IntPtr]::Zero) { throw 'Viewer did not open' }
-        Start-Sleep -Milliseconds 1500
-        if ($WheelSweep) {
-            Invoke-WheelTrial $window $out $case.Mode (Join-Path $root 'wheel.csv')
+    }
+    foreach ($case in $cases) {
+        $profile = $case.Name
+        $out = Join-Path $root $profile
+        if ($WheelSweep -or $GestureSweep) { $out = Join-Path $root $case.Mode }
+        if ($LayoutSweep) {
+            $out = Join-Path $out ([string]$case.Width)
+            $pages = Join-Path $out 'pages'
+            New-ProbePages $pages $case.Width
+            $forward = @()
+            $backward = @()
+            $previous = ''
+            $result = 'Review'
+            $action = 'Start'
+            $limit = 14 # Start, Space, at most six moves each way
+        } else { $limit = $steps.Length }
+        $app = Join-Path $out 'app'
+        [void][IO.Directory]::CreateDirectory($app)
+        $archive = [IO.Compression.ZipFile]::Open($zip,[IO.Compression.ZipArchiveMode]::Read,[Text.Encoding]::GetEncoding(932))
+        try {
+            foreach ($entry in $archive.Entries) {
+                if (!$entry.FullName.StartsWith('MangaMeeya v7.4b/') -or !$entry.Name) { continue }
+                $relative = $entry.FullName.Substring('MangaMeeya v7.4b/'.Length)
+                if ($relative -like '*.ini') {
+                    if (($relative -eq 'MangaMeeya.ini') -ne ($profile -eq 'standard')) { continue }
+                    $relative = 'MangaMeeya.ini'
+                } elseif ($relative -like '*.txt') { continue }
+                $target = Join-Path $app $relative
+                [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($target))
+                [IO.Compression.ZipFileExtensions]::ExtractToFile($entry,$target)
+            }
+        } finally { $archive.Dispose() }
+        $ini = Join-Path $app 'MangaMeeya.ini'
+        Copy-Item $ini (Join-Path $out 'before.ini')
+        $exe = Join-Path $app 'MangaMeeya.exe'
+        $iniHash = (Get-FileHash $ini).Hash
+        $expectedIni = if ($profile -eq 'standard') {
+            '4114dedef971fb6925958debed5e8f4d5ebcf92d67d35ee162be0a3ca728411a'
         } else {
-            for ($i=0; $i -lt $limit; $i++) {
-                $key = if ($LayoutSweep) { $action } else { $steps[$i] }
-                if ($process.HasExited -or [OriginalProbe]::GetForegroundWindow() -ne $window) { throw 'Viewer unavailable' }
-                if ($i) { [OriginalProbe]::Press($window,$keys[$key]) }
-                Start-Sleep -Milliseconds 800
-                $file = '{0:D2}-{1}.png' -f $i,$key
-                $hint = Save-Frame $window (Join-Path $out $file)
-                [pscustomobject]@{
-                    Profile=$profile; Step=$i; Key=$key; File=$file; LeftToRight=$hint
-                    Ini=$iniHash; Dpi=[OriginalProbe]::GetDpiForWindow($window); OS=[Environment]::OSVersion.VersionString
-                } | Export-Csv (Join-Path $out 'frames.csv') -NoTypeInformation -Append -Encoding UTF8
-                if ($LayoutSweep) {
-                    $action = Get-SweepAction $key $hint $previous
-                    if ($key -in 'Space','Right') { $forward += $hint }
-                    if ($action -eq 'Left' -or $action -eq 'Done') { $backward += $hint }
-                    $previous = $hint
-                    if ($action -eq 'Done') {
-                        $result = Get-SweepResult $forward $backward
+            '7526fc184980f412131ad476d1a89a77d1b1384e27c64736631fa8e9ebc1938e'
+        }
+        if ($iniHash -ne $expectedIni) { throw 'Wrong profile' }
+        if ($WheelSweep -or $GestureSweep) {
+            if ($GestureSweep) { Set-GestureProfile $ini $case.Mode }
+            else { Set-WheelProfile $ini $case.Mode }
+            Copy-Item $ini (Join-Path $out 'trial.ini')
+        }
+        $process = Start-Process -FilePath $exe -WorkingDirectory $app -ArgumentList ('"' + (Join-Path $pages '01.bmp') + '"') -PassThru
+        try {
+            for ($n=0; $n -lt 100; $n++) {
+                Start-Sleep -Milliseconds 100
+                $process.Refresh()
+                if ($process.HasExited) { throw 'Viewer exited' }
+                if ($process.MainWindowHandle -ne [IntPtr]::Zero) { break }
+            }
+            $window = $process.MainWindowHandle
+            if ($window -eq [IntPtr]::Zero) { throw 'Viewer did not open' }
+            Start-Sleep -Milliseconds 1500
+            if ($GestureSweep) {
+                Invoke-GestureTrial $window $out $case.Mode (Join-Path $root 'gesture.csv')
+            } elseif ($WheelSweep) {
+                Invoke-WheelTrial $window $out $case.Mode (Join-Path $root 'wheel.csv')
+            } else {
+                for ($i=0; $i -lt $limit; $i++) {
+                    $key = if ($LayoutSweep) { $action } else { $steps[$i] }
+                    if ($process.HasExited -or [OriginalProbe]::GetForegroundWindow() -ne $window) { throw 'Viewer unavailable' }
+                    if ($i) { [OriginalProbe]::Press($window,$keys[$key]) }
+                    Start-Sleep -Milliseconds 800
+                    $file = '{0:D2}-{1}.png' -f $i,$key
+                    $hint = Save-Frame $window (Join-Path $out $file)
+                    [pscustomobject]@{
+                        Profile=$profile; Step=$i; Key=$key; File=$file; LeftToRight=$hint
+                        Ini=$iniHash; Dpi=[OriginalProbe]::GetDpiForWindow($window); OS=[Environment]::OSVersion.VersionString
+                    } | Export-Csv (Join-Path $out 'frames.csv') -NoTypeInformation -Append -Encoding UTF8
+                    if ($LayoutSweep) {
+                        $action = Get-SweepAction $key $hint $previous
+                        if ($key -in 'Space','Right') { $forward += $hint }
+                        if ($action -eq 'Left' -or $action -eq 'Done') { $backward += $hint }
+                        $previous = $hint
+                        if ($action -eq 'Done') {
+                            $result = Get-SweepResult $forward $backward
+                            break
+                        }
+                        if ($action -eq 'Review' -or ($action -eq 'Right' -and $forward.Count -ge 7)) { break }
+                    }
+                    if (!$hint) {
+                        if (!$AllStudies) { throw "No page color detected in $file" }
+                        Write-Warning "No page color detected in $profile/$file. Skipping remaining keys."
                         break
                     }
-                    if ($action -eq 'Review' -or ($action -eq 'Right' -and $forward.Count -ge 7)) { break }
                 }
-                if (!$hint) { throw "No page color detected in $file" }
+            }
+        } finally {
+            if (!$process.HasExited) {
+                [void]$process.CloseMainWindow()
+                if (!$process.WaitForExit(5000)) { Write-Warning 'Close the viewer manually' }
             }
         }
-    } finally {
-        if (!$process.HasExited) {
-            [void]$process.CloseMainWindow()
-            if (!$process.WaitForExit(5000)) { Write-Warning 'Close the viewer manually' }
+        if (!$process.HasExited) { throw 'Viewer still running' }
+        Copy-Item $ini (Join-Path $out 'after.ini')
+        if ($LayoutSweep) {
+            [pscustomobject]@{
+                Profile=$profile; Width=$case.Width; Height=360
+                Forward=$forward -join ' / '; Backward=$backward -join ' / '; Result=$result
+            } | Export-Csv (Join-Path $root 'layout.csv') -NoTypeInformation -Append -Encoding UTF8
         }
     }
-    if (!$process.HasExited) { throw 'Viewer still running' }
-    Copy-Item $ini (Join-Path $out 'after.ini')
-    if ($LayoutSweep) {
-        [pscustomobject]@{
-            Profile=$profile; Width=$case.Width; Height=360
-            Forward=$forward -join ' / '; Backward=$backward -join ' / '; Result=$result
-        } | Export-Csv (Join-Path $root 'layout.csv') -NoTypeInformation -Append -Encoding UTF8
-    }
+    if ($GestureSweep) { Write-Host 'Review gesture.csv and PNGs.' }
+    elseif ($WheelSweep) { Write-Host 'Review wheel.csv and PNGs.' }
+    elseif ($LayoutSweep) { Write-Host 'Review layout.csv with frames.csv and PNGs.' }
+    else { Write-Host 'Captured both profiles. Review frames.csv and PNGs.' }
 }
-if ($WheelSweep) { Write-Host 'Review wheel.csv and PNGs.' }
-elseif ($LayoutSweep) { Write-Host 'Review layout.csv with frames.csv and PNGs.' }
-else { Write-Host 'Captured both profiles. Review frames.csv and PNGs.' }
+
+if ($AllStudies) {
+    try {
+        foreach ($study in 'basic','layout','wheel','gesture') {
+            Write-Host "Starting $study"
+            Invoke-OriginalStudy (Join-Path $root $study) ($study -eq 'layout') ($study -eq 'wheel') ($study -eq 'gesture')
+        }
+    } finally {
+        if (Test-Path -LiteralPath $root) { New-ObservationReport $root }
+    }
+} else {
+    Invoke-OriginalStudy $root $LayoutSweep.IsPresent $WheelSweep.IsPresent $GestureSweep.IsPresent
+}
