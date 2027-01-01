@@ -1585,6 +1585,62 @@ function Invoke-ThumbnailSelectionSmokeTest {
     return $status
 }
 
+function Invoke-SinglePluginPrioritySmokeTest {
+    param(
+        [System.Windows.Automation.AutomationElement]$MainWindow,
+        [int]$ProcessId,
+        [string]$PluginsFilePath,
+        [string]$PluginPath
+    )
+
+    Expand-MenuItem -MainWindow $MainWindow -AutomationId 'ToolsMenuItem'
+    Invoke-MenuItem -MainWindow $MainWindow -AutomationId 'PluginManagerMenuItem'
+    $dialog = Wait-For -TimeoutSeconds 15 -Description 'Susieプラグイン管理画面' -Condition {
+        return Find-ProcessWindowByName -ProcessId $ProcessId -Name 'Susieプラグイン管理'
+    }
+    try {
+        $grid = Find-ByAutomationId -Parent $dialog -AutomationId 'PluginGrid'
+        if ($null -eq $grid) { throw 'プラグイン一覧が見つかりません。' }
+        $dataItemCondition = New-Object System.Windows.Automation.PropertyCondition(
+            [System.Windows.Automation.AutomationElement]::ControlTypeProperty,
+            [System.Windows.Automation.ControlType]::DataItem)
+        $item = Wait-For -TimeoutSeconds 10 -Description '単独プラグインの一覧行' -Condition {
+            $candidate = $grid.FindFirst(
+                [System.Windows.Automation.TreeScope]::Descendants,
+                $dataItemCondition)
+            if ($null -ne $candidate) { return $candidate }
+            return $null
+        }
+        $item.GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern).Select()
+
+        foreach ($id in @('PluginPriorityMoveUpButton', 'PluginPriorityMoveDownButton')) {
+            $button = Find-ByAutomationId -Parent $dialog -AutomationId $id
+            if ($null -eq $button) { throw "優先順位ボタンが見つかりません: $id" }
+            if ($button.Current.IsEnabled) {
+                throw "単独プラグインでは優先順位ボタンを無効化する必要があります: $id"
+            }
+        }
+        $close = Find-ByAutomationId -Parent $dialog -AutomationId 'PluginManagerCloseButton'
+        if ($null -eq $close) { throw 'プラグイン管理画面の閉じるボタンが見つかりません。' }
+        $close.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+    }
+    finally {
+        Wait-For -TimeoutSeconds 10 -Description 'Susieプラグイン管理画面の終了' -Condition {
+            if ($null -eq (Find-ProcessWindowByName -ProcessId $ProcessId -Name 'Susieプラグイン管理')) {
+                return $true
+            }
+            return $null
+        } | Out-Null
+    }
+
+    $catalog = Get-Content -LiteralPath $PluginsFilePath -Raw | ConvertFrom-Json
+    $entry = @($catalog.Plugins | Where-Object { $_.Path -eq $PluginPath })
+    if ($entry.Count -ne 1 -or [int]$entry[0].Priority -ne 0) {
+        throw "単独プラグインの優先順位が0へ正規化されていません: $($entry | ConvertTo-Json -Compress)"
+    }
+    Write-Host '[成功] 単独Susieプラグインの優先順位を0へ正規化し、上下移動ボタンを無効化'
+}
+
 if (-not (Test-Path -LiteralPath $AppPath -PathType Leaf)) {
     throw 'MangaMeeyaNext.exe が見つかりません。-AppPath でRelease版の実行ファイルを指定してください。'
 }
@@ -1613,6 +1669,8 @@ try {
     New-Item -ItemType Directory -Path $workDirectory -Force | Out-Null
     New-TestArchive -Path $archivePath -Count $PageCount
     New-TestArchive -Path $alternateArchivePath -Count $alternatePageCount
+    $testPluginPath = Join-Path $workDirectory 'single-priority-test.spi'
+    [System.IO.File]::WriteAllBytes($testPluginPath, [byte[]]@())
     Write-Host "[成功] $PageCount ページと $alternatePageCount ページのテスト書庫を生成"
 
     $runningInstances = @(Get-Process -Name 'MangaMeeyaNext' -ErrorAction SilentlyContinue)
@@ -1654,6 +1712,33 @@ try {
         (New-Object System.Text.UTF8Encoding($false)))
     Write-Host '[成功] テスト中のメニューバー表示を保証（終了後に設定ファイルを原状復帰）'
 
+    # 実DLLをロードせず、単独登録の古い優先順位だけを管理UIで検証する。
+    $pluginsFilePath = Join-Path $settingsDirectory 'plugins.json'
+    $pluginCatalog = [pscustomobject]@{
+        SchemaVersion = 1
+        RegisteredDirectories = @()
+        IgnoredPluginPaths = @()
+        Plugins = @([pscustomobject]@{
+            Path = $testPluginPath
+            Architecture = 0
+            IsEnabled = $false
+            IsAutoDisabled = $false
+            Priority = 13
+            SourceDirectory = $workDirectory
+            LastError = ''
+            DefaultExtension = ''
+            PluginName = ''
+            PluginFormatName = ''
+            IsPresent = $true
+            IsPresenceKnown = $true
+        })
+    }
+    [System.IO.File]::WriteAllText(
+        $pluginsFilePath,
+        (ConvertTo-Json -InputObject $pluginCatalog -Depth 10),
+        (New-Object System.Text.UTF8Encoding($false)))
+    Write-Host '[成功] 単独プラグイン優先順位13のUI検証データを準備（空のテストファイル・無効状態）'
+
     $process = Start-Process -FilePath $resolvedAppPath -WorkingDirectory (Split-Path -Parent $resolvedAppPath) -PassThru
     $script:UiSmokeProcessId = $process.Id
     $mainWindow = Wait-For -TimeoutSeconds 30 -Description 'アプリのメインウィンドウ' -Condition {
@@ -1664,6 +1749,7 @@ try {
     }
     Write-Host '[成功] アプリ起動'
 
+    Invoke-SinglePluginPrioritySmokeTest -MainWindow $mainWindow -ProcessId $process.Id -PluginsFilePath $pluginsFilePath -PluginPath $testPluginPath
     Invoke-KeyConfigSettingsSmokeTest -MainWindow $mainWindow -ProcessId $process.Id
     Invoke-PerformanceSettingsSmokeTest -MainWindow $mainWindow -ProcessId $process.Id -SettingsFilePath $settingsFilePath -TemporaryDirectory $workDirectory
     Invoke-ImageLoadSettingsSmokeTest -MainWindow $mainWindow -ProcessId $process.Id -SettingsFilePath $settingsFilePath
