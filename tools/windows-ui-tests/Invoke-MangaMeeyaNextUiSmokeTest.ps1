@@ -1769,15 +1769,9029 @@ try {
     # テスト画像は2x3 BMPのため、FitWindow/FitWidth/FitHeightはいずれも100%を超える。
     $zoomStatusElement = Find-ByAutomationId -Parent $mainWindow -AutomationId 'ZoomStatusText'
     if ($null -eq $zoomStatusElement) { throw '倍率状態表示(ZoomStatusText)が見つかりません。' }
+    $singlePageFitWidthPercent = $null
+    $singlePageFitHeightPercent = $null
     foreach ($zoomCase in @(
-        [pscustomobject]@{ Name = 'ウィンドウに合わせる'; Id = 'FitWindowMenuItem'; Pattern = '^倍率:\s*(?!100%$).+%$' },
-        [pscustomobject]@{ Name = '幅に合わせる'; Id = 'FitWidthMenuItem'; Pattern = '^倍率:\s*(?!100%$).+%$' },
-        [pscustomobject]@{ Name = '高さに合わせる'; Id = 'FitHeightMenuItem'; Pattern = '^倍率:\s*(?!100%$).+%$' },
-        [pscustomobject]@{ Name = '原寸表示'; Id = 'OriginalSizeMenuItem'; Pattern = '^倍率:\s*100%$' }
+        [pscustomobject]@{ Name = 'ウィンドウに合わせる'; Id = 'FitWindowMenuItem'; Pattern = '^倍率:\s*(?!100%$).+%
+
+    # A-10: 実ウィンドウ外形を変更し、ImageViewport_SizeChanged経由で倍率が再計算されることを確認する。
+    # 2x3テスト画像を使い、フィット3方式は十分なサイズ差で倍率表示が変化することを検証する。
+    $initialWindow = Wait-For -TimeoutSeconds 8 -Description 'A-10の初期ウィンドウ状態' -Condition {
+        foreach ($candidate in (Get-ProcessWindows -ProcessId $process.Id)) {
+            if ($candidate.Current.Name -eq 'MangaMeeya Next') { return $candidate }
+        }
+        return $null
+    }
+    $initialWindowPattern = $initialWindow.GetCurrentPattern([System.Windows.Automation.WindowPattern]::Pattern)
+    $initialWindowVisualState = $initialWindowPattern.Current.WindowVisualState
+    if ($initialWindowVisualState -eq [System.Windows.Automation.WindowVisualState]::Minimized) {
+        throw 'A-10の自動テスト開始時にメインウィンドウが最小化されています。通常表示で起動してください。'
+    }
+    if ($initialWindowVisualState -ne [System.Windows.Automation.WindowVisualState]::Normal) {
+        $initialWindowPattern.SetWindowVisualState([System.Windows.Automation.WindowVisualState]::Normal)
+        Wait-For -TimeoutSeconds 8 -Description 'A-10の通常ウィンドウ復帰' -Condition {
+            foreach ($candidate in (Get-ProcessWindows -ProcessId $process.Id)) {
+                try {
+                    $pattern = $candidate.GetCurrentPattern([System.Windows.Automation.WindowPattern]::Pattern)
+                    if ($candidate.Current.Name -eq 'MangaMeeya Next' -and
+                        $pattern.Current.WindowVisualState -eq [System.Windows.Automation.WindowVisualState]::Normal) {
+                        return $true
+                    }
+                }
+                catch { }
+            }
+            return $null
+        } | Out-Null
+    }
+    # 最大化状態からの復帰後に取得した通常矩形を基準とし、最後に元の表示状態へ戻す。
+    $initialWindowBounds = Get-CurrentWindowBounds -ProcessId $process.Id
+    $smallerWindowWidth = [Math]::Max(240, [int][Math]::Floor($initialWindowBounds.Width * 0.70))
+    $smallerWindowHeight = [Math]::Max(240, [int][Math]::Floor($initialWindowBounds.Height * 0.70))
+    if ($smallerWindowWidth -ge $initialWindowBounds.Width -or
+        $smallerWindowHeight -ge $initialWindowBounds.Height) {
+        throw "A-10のリサイズ幅を確保できません。初期サイズ=$($initialWindowBounds.Width)x$($initialWindowBounds.Height)"
+    }
+
+    foreach ($resizeCase in @(
+        [pscustomobject]@{ Name = 'ウィンドウに合わせる'; Id = 'FitWindowMenuItem'; Width = $smallerWindowWidth; Height = $smallerWindowHeight },
+        [pscustomobject]@{ Name = '幅に合わせる'; Id = 'FitWidthMenuItem'; Width = $initialWindowBounds.Width; Height = $initialWindowBounds.Height },
+        [pscustomobject]@{ Name = '高さに合わせる'; Id = 'FitHeightMenuItem'; Width = $smallerWindowWidth; Height = $smallerWindowHeight }
+    )) {
+        Expand-MenuItem -MainWindow $mainWindow -AutomationId 'ZoomMenuItem'
+        Invoke-MenuItem -MainWindow $mainWindow -AutomationId $resizeCase.Id
+        $beforeStatus = Wait-ForZoomStatus -ProcessId $process.Id -Pattern '^倍率:\s*[0-9,]+%$' -Description "$($resizeCase.Name)のリサイズ前倍率"
+        $beforePercent = [int]([regex]::Match($beforeStatus, '[0-9,]+(?=%$)').Value.Replace(',', ''))
+
+        $resizedBounds = Set-ProcessWindowSize -ProcessId $process.Id -Width $resizeCase.Width -Height $resizeCase.Height
+        $afterPercent = Wait-ForZoomChange -ProcessId $process.Id -PreviousPercent $beforePercent -Description "$($resizeCase.Name)のリサイズ後倍率再計算"
+        Write-Host "[成功] A-10 $($resizeCase.Name): $beforePercent% → $afterPercent% ($($resizedBounds.Width)x$($resizedBounds.Height))"
+    }
+
+    # 原寸表示はウィンドウサイズを変えても100%を維持し、最後に初期サイズへ戻す。
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'ZoomMenuItem'
+    Invoke-MenuItem -MainWindow $mainWindow -AutomationId 'OriginalSizeMenuItem'
+    Wait-ForZoomStatus -ProcessId $process.Id -Pattern '^倍率:\s*100%$' -Description '原寸表示のリサイズ前倍率' | Out-Null
+    Set-ProcessWindowSize -ProcessId $process.Id -Width $initialWindowBounds.Width -Height $initialWindowBounds.Height | Out-Null
+    Wait-ForZoomStatus -ProcessId $process.Id -Pattern '^倍率:\s*100%$' -Description '原寸表示のリサイズ後倍率' | Out-Null
+
+    # 指定倍率（拡大/縮小で設定したCustom）はリサイズ後も維持されることを確認する。
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'ZoomMenuItem'
+    Invoke-MenuItem -MainWindow $mainWindow -AutomationId 'ZoomInMenuItem'
+    $customBeforeStatus = Wait-ForZoomStatus -ProcessId $process.Id -Pattern '^倍率:\s*[0-9,]+%$' -Description '指定倍率のリサイズ前表示'
+    $customBeforePercent = Get-CurrentZoomPercent -ProcessId $process.Id
+    if ($null -eq $customBeforePercent -or $customBeforePercent -le 100) {
+        throw "拡大コマンドで指定倍率へ移行しませんでした。表示=$customBeforeStatus"
+    }
+    Set-ProcessWindowSize -ProcessId $process.Id -Width $smallerWindowWidth -Height $smallerWindowHeight | Out-Null
+    $customExpectedPattern = '^倍率:\s*' + [regex]::Escape($customBeforePercent.ToString()) + '%$'
+    Wait-ForZoomStatus -ProcessId $process.Id -Pattern $customExpectedPattern -Description '指定倍率の縮小リサイズ後維持' | Out-Null
+    Set-ProcessWindowSize -ProcessId $process.Id -Width $initialWindowBounds.Width -Height $initialWindowBounds.Height | Out-Null
+    Wait-ForZoomStatus -ProcessId $process.Id -Pattern $customExpectedPattern -Description '指定倍率の元サイズ復帰後維持' | Out-Null
+    Write-Host "[成功] A-10 指定倍率はリサイズ後も$customBeforePercent%を維持"
+
+    # 後続のサムネイル・ページ移動テストに影響しないよう倍率を原寸へ戻す。
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'ZoomMenuItem'
+    Invoke-MenuItem -MainWindow $mainWindow -AutomationId 'OriginalSizeMenuItem'
+    Wait-ForZoomStatus -ProcessId $process.Id -Pattern '^倍率:\s*100%$' -Description '指定倍率テスト後の原寸復帰' | Out-Null
+    if ($initialWindowVisualState -eq [System.Windows.Automation.WindowVisualState]::Maximized) {
+        $restoreWindow = Wait-For -TimeoutSeconds 8 -Description 'A-10の表示状態復元対象' -Condition {
+            foreach ($candidate in (Get-ProcessWindows -ProcessId $process.Id)) {
+                if ($candidate.Current.Name -eq 'MangaMeeya Next') { return $candidate }
+            }
+            return $null
+        }
+        $restoreWindow.GetCurrentPattern([System.Windows.Automation.WindowPattern]::Pattern).SetWindowVisualState(
+            [System.Windows.Automation.WindowVisualState]::Maximized)
+        Wait-For -TimeoutSeconds 8 -Description 'A-10の最大化状態復元' -Condition {
+            foreach ($candidate in (Get-ProcessWindows -ProcessId $process.Id)) {
+                try {
+                    $pattern = $candidate.GetCurrentPattern([System.Windows.Automation.WindowPattern]::Pattern)
+                    if ($candidate.Current.Name -eq 'MangaMeeya Next' -and
+                        $pattern.Current.WindowVisualState -eq [System.Windows.Automation.WindowVisualState]::Maximized) {
+                        return $true
+                    }
+                }
+                catch { }
+            }
+            return $null
+        } | Out-Null
+    }
+    Write-Host '[成功] A-10 原寸表示はリサイズ後も100%を維持'
+    Write-Host '[成功] A-10 初期ウィンドウサイズ・表示状態へ復元'
+
+    $thumbnailSelectionStatus = Invoke-ThumbnailSelectionSmokeTest -MainWindow $mainWindow -ProcessId $process.Id -PageCount $PageCount
+    Write-Host "[成功] MainWindow/GetImageAsync経由のサムネイル一覧・2ページ目選択: $thumbnailSelectionStatus"
+
+    $originalFixedMoveCounts = Read-FixedMoveCounts -MainWindow $mainWindow -ProcessId $process.Id
+    $fixedMoveCountsChanged = $true
+    Set-FixedMoveCounts -MainWindow $mainWindow -ProcessId $process.Id -Small 2 -Medium 4 -Large 6
+    $fixedMoveCounts = Read-FixedMoveCounts -MainWindow $mainWindow -ProcessId $process.Id
+    if ($fixedMoveCounts.Small -ne 2 -or $fixedMoveCounts.Medium -ne 4 -or $fixedMoveCounts.Large -ne 6) {
+        throw "固定移動設定の保存・再読込結果が一致しません。"
+    }
+    Write-Host "[成功] 固定移動設定の保存・再読込: 小=2 / 中=4 / 大=6"
+
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'ViewMenuItem'
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'PageDisplayMenuItem'
+    Ensure-MenuItemChecked -MainWindow $mainWindow -AutomationId 'SpreadPageMenuItem'
+
+    # 設定メニューのToggleStateだけでなく、アプリが見開きレイアウトへ反映したことも確認する。
+    # テスト画像はすべて縦長BMPなので、ページ状態が「N-N / 1200」にならなければ
+    # 固定移動の期待値（設定値×2ページ）を評価してはいけない。
+    $spreadStatus = Wait-For -TimeoutSeconds 15 -Description '見開き表示への切り替え' -Condition {
+        $status = Get-CurrentPageStatusText -ProcessId $process.Id
+        $expectedPattern = "^ページ:\s*\d+-\d+\s*/\s*$PageCount$"
+        if ($status -match $expectedPattern) { return $status }
+        return $null
+    }
+    Write-Host "[成功] 見開き表示を確認: $spreadStatus"
+
+    # A-09/A-10: 見開き時は左右2ページの合成寸法で倍率を計算し、リサイズにも追従する。
+    # 2x3 BMPを2枚並べるため、FitWidthは単ページ時の約1/2、FitHeightは同倍率になる。
+    if ($null -eq $singlePageFitWidthPercent -or $null -eq $singlePageFitHeightPercent) {
+        throw '単ページ表示の幅/高さフィット基準倍率を取得できませんでした。'
+    }
+
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'ZoomMenuItem'
+    Invoke-MenuItem -MainWindow $mainWindow -AutomationId 'FitWidthMenuItem'
+    Wait-ForZoomStatus -ProcessId $process.Id -Pattern '^倍率:\s*[0-9,]+%
+    # 表紙単独をOFFに固定し、全ページ縦長のテスト書庫で2ページ単位の移動を検証する。
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'ViewMenuItem'
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'PageDisplayMenuItem'
+    Ensure-MenuItemUnchecked -MainWindow $mainWindow -AutomationId 'CoverAloneMenuItem'
+    $firstPagePattern = '^ページ:\s*1-2\s*/\s*' + $PageCount + '$'
+    $secondPagePattern = '^ページ:\s*3-4\s*/\s*' + $PageCount + '$'
+    $gotoFiftyPattern = '^ページ:\s*49-50\s*/\s*' + $PageCount + '$'
+    $gotoFiftyTwoPattern = '^ページ:\s*51-52\s*/\s*' + $PageCount + '$'
+    if (($PageCount % 2) -eq 0) {
+        $lastPagePattern = '^ページ:\s*' + ($PageCount - 1) + '-' + $PageCount + '\s*/\s*' + $PageCount + '$'
+    }
+    else {
+        $lastPagePattern = '^ページ:\s*' + $PageCount + '\s*/\s*' + $PageCount + '$'
+    }
+
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'FirstPageMenuItem'
+    $firstNavigationStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $firstPagePattern -Description '表紙単独OFF後の先頭ページ'
+    Write-Host "[成功] 表紙単独OFF後の先頭ページ: $firstNavigationStatus"
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'NextPageMenuItem'
+    $nextNavigationStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $secondPagePattern -Description '次ページ移動'
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'PreviousPageMenuItem'
+    $previousNavigationStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $firstPagePattern -Description '前ページ移動'
+    Write-Host "[成功] 先頭／次／前ページ移動: $firstNavigationStatus → $nextNavigationStatus → $previousNavigationStatus"
+
+    # 最終ページ判定中に表示モードを切り替え、古い要求が後から表示位置を上書きしないことを確認する。
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'LastPageMenuItem'
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'ViewMenuItem'
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'PageDisplayMenuItem'
+    Ensure-MenuItemChecked -MainWindow $mainWindow -AutomationId 'SinglePageMenuItem'
+    $singlePagePattern = '^ページ:\s*\d+\s*/\s*' + $PageCount + '$'
+    $singlePageStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $singlePagePattern -Description 'ページ移動中の単ページ表示への切替'
+    $singlePageExactPattern = '^' + [regex]::Escape($singlePageStatus) + '$'
+    Assert-PageStatusStable -ProcessId $process.Id -Pattern $singlePageExactPattern -Description '単ページ表示切替後のページ位置'
+
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'ViewMenuItem'
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'PageDisplayMenuItem'
+    Ensure-MenuItemChecked -MainWindow $mainWindow -AutomationId 'SpreadPageMenuItem'
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'ViewMenuItem'
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'PageDisplayMenuItem'
+    Ensure-MenuItemUnchecked -MainWindow $mainWindow -AutomationId 'CoverAloneMenuItem'
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'FirstPageMenuItem'
+    Wait-ForPageStatus -ProcessId $process.Id -Pattern $firstPagePattern -Description '見開き表示への復帰' | Out-Null
+
+    Invoke-InvalidPageNumberAndCancel -MainWindow $mainWindow -ProcessId $process.Id -PageCount $PageCount
+    Set-PageNumber -MainWindow $mainWindow -ProcessId $process.Id -PageNumber 50
+    $gotoFiftyStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $gotoFiftyPattern -Description 'ページ番号指定'
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'NextPageMenuItem'
+    $gotoNextStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $gotoFiftyTwoPattern -Description 'ページ指定後の次ページ'
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'PreviousPageMenuItem'
+    $gotoPreviousStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $gotoFiftyPattern -Description 'ページ指定後の前ページ'
+    Write-Host "[成功] ページ番号指定・前後移動: $gotoFiftyStatus → $gotoNextStatus → $gotoPreviousStatus"
+
+    # 全ページ判定を伴うページ指定・最終ページ要求へ、すぐに先頭ページ要求を重ねる。
+    # 古い非同期要求が遅れて完了しても、最新の先頭ページ位置を上書きしないことを確認する。
+    Set-PageNumber -MainWindow $mainWindow -ProcessId $process.Id -PageNumber $PageCount
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'FirstPageMenuItem'
+    Assert-PageStatusStable -ProcessId $process.Id -Pattern $firstPagePattern -Description '後続の先頭ページ要求（ページ番号指定のキャンセル）'
+
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'LastPageMenuItem'
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'FirstPageMenuItem'
+    Assert-PageStatusStable -ProcessId $process.Id -Pattern $firstPagePattern -Description '後続の先頭ページ要求（最終ページ移動のキャンセル）'
+
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'LastPageMenuItem'
+    $lastNavigationStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $lastPagePattern -Description '最終ページ移動'
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'FirstPageMenuItem'
+    $firstAfterLastStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $firstPagePattern -Description '最終ページ移動後の先頭ページ'
+    Write-Host "[成功] 最終ページ移動: $lastNavigationStatus → $firstAfterLastStatus"
+
+    $slider = Find-ByAutomationId -Parent $mainWindow -AutomationId 'PageSeekSlider'
+    if ($null -eq $slider) { throw 'ページシークスライダーが見つかりません。' }
+    $range = $slider.GetCurrentPattern([System.Windows.Automation.RangeValuePattern]::Pattern)
+    if ($range.Current.IsReadOnly) { throw 'ページシークスライダーが読み取り専用です。' }
+
+    $seekValues = @(
+        [int]($PageCount * 0.18),
+        [int]($PageCount * 0.82),
+        [int]($PageCount * 0.34),
+        [int]($PageCount * 0.91),
+        [int]($PageCount * 0.75)
+    )
+    foreach ($value in $seekValues) {
+        $range.SetValue([double][Math]::Max(2, [Math]::Min($PageCount, $value)))
+    }
+
+    # 最後の75%指定はページ番号へ正規化され、見開きではそのページを含む表示単位へ移動する。
+    # 縦長画像・表紙単独OFFなので、偶数ページ指定なら直前の奇数ページからの見開きになる。
+    $seekTargetPage = [int]($PageCount * 0.75)
+    $seekTargetPage = [Math]::Max(2, [Math]::Min($PageCount, $seekTargetPage))
+    $expectedSeekStartPage = if (($seekTargetPage % 2) -eq 0) {
+        $seekTargetPage - 1
+    }
+    else {
+        $seekTargetPage
+    }
+    $expectedSeekEndPage = [Math]::Min($expectedSeekStartPage + 1, $PageCount)
+    $expectedSeekPattern = '^ページ:\s*{0}-{1}\s*/\s*{2}$' -f $expectedSeekStartPage, $expectedSeekEndPage, $PageCount
+    $finalStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $expectedSeekPattern -Description '連続シーク後の最終指定ページを含む表示単位'
+    Assert-PageStatusStable -ProcessId $process.Id -Pattern $expectedSeekPattern -Description '高速連続シーク後の最終表示位置'
+    $fixedMoveLevels = @(
+        [pscustomobject]@{ Name = "固定移動・小"; ParentId = "FixedMoveSmallMenuItem"; ForwardId = "FixedMoveSmallForwardMenuItem"; BackwardId = "FixedMoveSmallBackwardMenuItem"; Pages = $fixedMoveCounts.Small },
+        [pscustomobject]@{ Name = "固定移動・中"; ParentId = "FixedMoveMediumMenuItem"; ForwardId = "FixedMoveMediumForwardMenuItem"; BackwardId = "FixedMoveMediumBackwardMenuItem"; Pages = $fixedMoveCounts.Medium },
+        [pscustomobject]@{ Name = "固定移動・大"; ParentId = "FixedMoveLargeMenuItem"; ForwardId = "FixedMoveLargeForwardMenuItem"; BackwardId = "FixedMoveLargeBackwardMenuItem"; Pages = $fixedMoveCounts.Large }
+    )
+    foreach ($level in $fixedMoveLevels) {
+        $beforeStatus = Wait-For -TimeoutSeconds 8 -Description "$($level.Name) 実行前のページ状態" -Condition {
+            $currentStatus = Get-CurrentPageStatusText -ProcessId $process.Id
+            if (-not [string]::IsNullOrWhiteSpace($currentStatus)) { return $currentStatus }
+            return $null
+        }
+        $beforePage = Get-PageStartNumber -StatusText $beforeStatus
+        $pageDelta = [int]$level.Pages * 2
+        if ($beforePage + $pageDelta -gt $PageCount) {
+            Write-Warning "$($level.Name) は設定枚数が大きく、テスト書庫の末尾を越えるため移動確認をスキップ"
+            continue
+        }
+
+        Invoke-NestedMenuItem -MainWindow $mainWindow -TopLevelAutomationId 'NavigationMenuItem' -ParentAutomationId $level.ParentId -ChildAutomationId $level.ForwardId
+        $expectedForwardPage = $beforePage + $pageDelta
+        $script:UiSmokeLastObservedStatus = '(未取得)'
+        try {
+            $forwardStatus = Wait-For -TimeoutSeconds 30 -Description "$($level.Name) の進む動作" -Condition {
+                $name = Get-CurrentPageStatusText -ProcessId $process.Id
+                if (-not [string]::IsNullOrWhiteSpace($name)) { $script:UiSmokeLastObservedStatus = $name }
+                $match = [regex]::Match([string]$name, "^ページ:\s*(\d+)")
+                if ($match.Success -and [int]$match.Groups[1].Value -eq $expectedForwardPage) { return $name }
+                return $null
+            }
+        }
+        catch {
+            throw "$($level.Name) の進む動作を確認できませんでした。開始=$beforeStatus / 期待ページ=$expectedForwardPage / 最終観測=$script:UiSmokeLastObservedStatus。UIA操作またはページ移動処理を確認してください。原因: $($_.Exception.Message)"
+        }
+
+        Invoke-NestedMenuItem -MainWindow $mainWindow -TopLevelAutomationId 'NavigationMenuItem' -ParentAutomationId $level.ParentId -ChildAutomationId $level.BackwardId
+        $script:UiSmokeLastObservedStatus = '(未取得)'
+        try {
+            $returnedStatus = Wait-For -TimeoutSeconds 30 -Description "$($level.Name) の戻る動作" -Condition {
+                $name = Get-CurrentPageStatusText -ProcessId $process.Id
+                if (-not [string]::IsNullOrWhiteSpace($name)) { $script:UiSmokeLastObservedStatus = $name }
+                $match = [regex]::Match([string]$name, "^ページ:\s*(\d+)")
+                if ($match.Success -and [int]$match.Groups[1].Value -eq $beforePage) { return $name }
+                return $null
+            }
+        }
+        catch {
+            throw "$($level.Name) の戻る動作を確認できませんでした。開始=$beforeStatus / 期待ページ=$beforePage / 最終観測=$script:UiSmokeLastObservedStatus。UIA操作またはページ移動処理を確認してください。原因: $($_.Exception.Message)"
+        }
+        Write-Host "[成功] $($level.Name) の進む／戻る（$($level.Pages)表示単位）: $forwardStatus → $returnedStatus"
+    }
+
+    Set-FixedMoveCounts -MainWindow $mainWindow -ProcessId $process.Id -Small $originalFixedMoveCounts.Small -Medium $originalFixedMoveCounts.Medium -Large $originalFixedMoveCounts.Large
+    $fixedMoveCountsChanged = $false
+    $restoredFixedMoveCounts = Read-FixedMoveCounts -MainWindow $mainWindow -ProcessId $process.Id
+    if ($restoredFixedMoveCounts.Small -ne $originalFixedMoveCounts.Small -or
+        $restoredFixedMoveCounts.Medium -ne $originalFixedMoveCounts.Medium -or
+        $restoredFixedMoveCounts.Large -ne $originalFixedMoveCounts.Large) {
+        throw "元の固定移動設定を復元できませんでした。"
+    }
+    Write-Host "[成功] 元の固定移動設定を復元"
+
+    Assert-NoErrorDialog -ProcessId $process.Id -Stage "固定移動"
+    Write-Host "[成功] 固定移動・小中大の進む／戻る"
+
+    Assert-NoErrorDialog -ProcessId $process.Id -Stage '連続シーク'
+    Write-Host "[成功] 見開き表示と高速連続シーク: $finalStatus"
+    Write-Host '[成功] ページ移動エラーダイアログなし'
+
+    # 最終ページ判定中に別書庫を開き、旧書庫の遅延結果が新書庫へ混入しないことを確認する。
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'LastPageMenuItem'
+    Open-TestArchive -MainWindow $mainWindow -ProcessId $process.Id -ArchivePath $alternateArchivePath
+    $alternateFirstPagePattern = '^ページ:\s*1-2\s*/\s*' + $alternatePageCount + '$'
+    $alternateLoadedStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $alternateFirstPagePattern -Description 'ページ移動中の別書庫への切替'
+    Assert-PageStatusStable -ProcessId $process.Id -Pattern $alternateFirstPagePattern -Description '別書庫切替後のページ位置'
+    Write-Host "[成功] 最終ページ移動中の書庫切替: $alternateLoadedStatus"
+
+    Invoke-ToolbarCustomizationSmokeTest -MainWindow $mainWindow -ProcessId $process.Id
+
+    if (-not $process.CloseMainWindow()) { throw 'メインウィンドウへ終了要求を送信できませんでした。' }
+    if (-not $process.WaitForExit(20000)) { throw 'アプリが20秒以内に終了しませんでした。' }
+    Write-Host '[成功] アプリ正常終了'
+
+    if (-not (Test-Path -LiteralPath $settingsFilePath -PathType Leaf)) {
+        throw "終了時にsettings.jsonが保存されていません: $settingsFilePath"
+    }
+    $savedSettings = Get-Content -LiteralPath $settingsFilePath -Raw | ConvertFrom-Json
+    if ($savedSettings.Toolbar.DisplayMode -ne 'TextOnly') {
+        throw "ツールバー表示形式がsettings.jsonへ保存されていません: $($savedSettings.Toolbar.DisplayMode)"
+    }
+    $savedThumbnailButton = @($savedSettings.Toolbar.Buttons | Where-Object { $_.CommandId -eq 'ShowThumbnails' })
+    if ($savedThumbnailButton.Count -ne 1 -or -not [bool]$savedThumbnailButton[0].IsVisible) {
+        throw 'ShowThumbnailsの表示状態がsettings.jsonへ保存されていません。'
+    }
+    Write-Host '[成功] ツールバー設定をsettings.jsonへ保存'
+}
+catch {
+    $testFailed = $true
+    throw
+}
+finally {
+    if ($fixedMoveCountsChanged -and $null -ne $originalFixedMoveCounts -and $null -ne $process) {
+        try {
+            if (-not $process.HasExited) {
+                Set-FixedMoveCounts -MainWindow $mainWindow -ProcessId $process.Id -Small $originalFixedMoveCounts.Small -Medium $originalFixedMoveCounts.Medium -Large $originalFixedMoveCounts.Large
+                $fixedMoveCountsChanged = $false
+                Write-Host "[復元] 元の固定移動設定へ戻しました"
+            }
+        }
+        catch { Write-Warning "元の固定移動設定を自動復元できませんでした。設定画面から元の値へ戻してください: $($_.Exception.Message)" }
+    }
+    if ($null -ne $process) {
+        try {
+            if (-not $process.HasExited) {
+                $process.Kill()
+                $process.WaitForExit(5000) | Out-Null
+            }
+        }
+        catch { }
+        $process.Dispose()
+    }
+
+    if ($settingsSnapshotCaptured) {
+        $settingsRestoreSucceeded = $false
+        try {
+            if (Test-Path -LiteralPath $settingsDirectory) {
+                Remove-Item -LiteralPath $settingsDirectory -Recurse -Force
+            }
+            if ($settingsDirectoryExisted) {
+                $appDataRoot = Split-Path -Parent $settingsDirectory
+                New-Item -ItemType Directory -Path $appDataRoot -Force | Out-Null
+                if (-not (Test-Path -LiteralPath $settingsBackupDirectory -PathType Container)) {
+                    throw "設定バックアップが見つかりません: $settingsBackupDirectory"
+                }
+                Copy-Item -LiteralPath $settingsBackupDirectory -Destination $appDataRoot -Recurse -Force
+            }
+            $settingsRestoreSucceeded = $true
+            Write-Host '[復元] MangaMeeyaNextの設定フォルダー全体をテスト開始前の状態へ復元'
+        }
+        catch {
+            $testFailed = $true
+            Write-Warning "設定フォルダーの自動復元に失敗しました。バックアップを削除せず保持します: $settingsBackupDirectory"
+            throw "設定フォルダーの復元に失敗しました。バックアップを手動で確認してください: $settingsBackupDirectory。原因: $($_.Exception.Message)"
+        }
+        finally {
+            if ($settingsRestoreSucceeded) {
+                $backupParent = Split-Path -Parent $settingsBackupDirectory
+                if (Test-Path -LiteralPath $backupParent) {
+                    Remove-Item -LiteralPath $backupParent -Recurse -Force -ErrorAction SilentlyContinue
+                }
+            }
+        }
+    }
+
+    if (-not $KeepArtifacts -and -not $testFailed -and (Test-Path -LiteralPath $workDirectory)) {
+        Remove-Item -LiteralPath $workDirectory -Recurse -Force
+    }
+    elseif (Test-Path -LiteralPath $workDirectory) {
+        Write-Host 'テスト用書庫を調査用に残しました。'
+    }
+}
+ },
+        [pscustomobject]@{ Name = '幅に合わせる'; Id = 'FitWidthMenuItem'; Pattern = '^倍率:\s*(?!100%$).+%
+
+    # A-10: 実ウィンドウ外形を変更し、ImageViewport_SizeChanged経由で倍率が再計算されることを確認する。
+    # 2x3テスト画像を使い、フィット3方式は十分なサイズ差で倍率表示が変化することを検証する。
+    $initialWindow = Wait-For -TimeoutSeconds 8 -Description 'A-10の初期ウィンドウ状態' -Condition {
+        foreach ($candidate in (Get-ProcessWindows -ProcessId $process.Id)) {
+            if ($candidate.Current.Name -eq 'MangaMeeya Next') { return $candidate }
+        }
+        return $null
+    }
+    $initialWindowPattern = $initialWindow.GetCurrentPattern([System.Windows.Automation.WindowPattern]::Pattern)
+    $initialWindowVisualState = $initialWindowPattern.Current.WindowVisualState
+    if ($initialWindowVisualState -eq [System.Windows.Automation.WindowVisualState]::Minimized) {
+        throw 'A-10の自動テスト開始時にメインウィンドウが最小化されています。通常表示で起動してください。'
+    }
+    if ($initialWindowVisualState -ne [System.Windows.Automation.WindowVisualState]::Normal) {
+        $initialWindowPattern.SetWindowVisualState([System.Windows.Automation.WindowVisualState]::Normal)
+        Wait-For -TimeoutSeconds 8 -Description 'A-10の通常ウィンドウ復帰' -Condition {
+            foreach ($candidate in (Get-ProcessWindows -ProcessId $process.Id)) {
+                try {
+                    $pattern = $candidate.GetCurrentPattern([System.Windows.Automation.WindowPattern]::Pattern)
+                    if ($candidate.Current.Name -eq 'MangaMeeya Next' -and
+                        $pattern.Current.WindowVisualState -eq [System.Windows.Automation.WindowVisualState]::Normal) {
+                        return $true
+                    }
+                }
+                catch { }
+            }
+            return $null
+        } | Out-Null
+    }
+    # 最大化状態からの復帰後に取得した通常矩形を基準とし、最後に元の表示状態へ戻す。
+    $initialWindowBounds = Get-CurrentWindowBounds -ProcessId $process.Id
+    $smallerWindowWidth = [Math]::Max(240, [int][Math]::Floor($initialWindowBounds.Width * 0.70))
+    $smallerWindowHeight = [Math]::Max(240, [int][Math]::Floor($initialWindowBounds.Height * 0.70))
+    if ($smallerWindowWidth -ge $initialWindowBounds.Width -or
+        $smallerWindowHeight -ge $initialWindowBounds.Height) {
+        throw "A-10のリサイズ幅を確保できません。初期サイズ=$($initialWindowBounds.Width)x$($initialWindowBounds.Height)"
+    }
+
+    foreach ($resizeCase in @(
+        [pscustomobject]@{ Name = 'ウィンドウに合わせる'; Id = 'FitWindowMenuItem'; Width = $smallerWindowWidth; Height = $smallerWindowHeight },
+        [pscustomobject]@{ Name = '幅に合わせる'; Id = 'FitWidthMenuItem'; Width = $initialWindowBounds.Width; Height = $initialWindowBounds.Height },
+        [pscustomobject]@{ Name = '高さに合わせる'; Id = 'FitHeightMenuItem'; Width = $smallerWindowWidth; Height = $smallerWindowHeight }
+    )) {
+        Expand-MenuItem -MainWindow $mainWindow -AutomationId 'ZoomMenuItem'
+        Invoke-MenuItem -MainWindow $mainWindow -AutomationId $resizeCase.Id
+        $beforeStatus = Wait-ForZoomStatus -ProcessId $process.Id -Pattern '^倍率:\s*[0-9,]+%$' -Description "$($resizeCase.Name)のリサイズ前倍率"
+        $beforePercent = [int]([regex]::Match($beforeStatus, '[0-9,]+(?=%$)').Value.Replace(',', ''))
+
+        $resizedBounds = Set-ProcessWindowSize -ProcessId $process.Id -Width $resizeCase.Width -Height $resizeCase.Height
+        $afterPercent = Wait-ForZoomChange -ProcessId $process.Id -PreviousPercent $beforePercent -Description "$($resizeCase.Name)のリサイズ後倍率再計算"
+        Write-Host "[成功] A-10 $($resizeCase.Name): $beforePercent% → $afterPercent% ($($resizedBounds.Width)x$($resizedBounds.Height))"
+    }
+
+    # 原寸表示はウィンドウサイズを変えても100%を維持し、最後に初期サイズへ戻す。
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'ZoomMenuItem'
+    Invoke-MenuItem -MainWindow $mainWindow -AutomationId 'OriginalSizeMenuItem'
+    Wait-ForZoomStatus -ProcessId $process.Id -Pattern '^倍率:\s*100%$' -Description '原寸表示のリサイズ前倍率' | Out-Null
+    Set-ProcessWindowSize -ProcessId $process.Id -Width $initialWindowBounds.Width -Height $initialWindowBounds.Height | Out-Null
+    Wait-ForZoomStatus -ProcessId $process.Id -Pattern '^倍率:\s*100%$' -Description '原寸表示のリサイズ後倍率' | Out-Null
+
+    # 指定倍率（拡大/縮小で設定したCustom）はリサイズ後も維持されることを確認する。
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'ZoomMenuItem'
+    Invoke-MenuItem -MainWindow $mainWindow -AutomationId 'ZoomInMenuItem'
+    $customBeforeStatus = Wait-ForZoomStatus -ProcessId $process.Id -Pattern '^倍率:\s*[0-9,]+%$' -Description '指定倍率のリサイズ前表示'
+    $customBeforePercent = Get-CurrentZoomPercent -ProcessId $process.Id
+    if ($null -eq $customBeforePercent -or $customBeforePercent -le 100) {
+        throw "拡大コマンドで指定倍率へ移行しませんでした。表示=$customBeforeStatus"
+    }
+    Set-ProcessWindowSize -ProcessId $process.Id -Width $smallerWindowWidth -Height $smallerWindowHeight | Out-Null
+    $customExpectedPattern = '^倍率:\s*' + [regex]::Escape($customBeforePercent.ToString()) + '%$'
+    Wait-ForZoomStatus -ProcessId $process.Id -Pattern $customExpectedPattern -Description '指定倍率の縮小リサイズ後維持' | Out-Null
+    Set-ProcessWindowSize -ProcessId $process.Id -Width $initialWindowBounds.Width -Height $initialWindowBounds.Height | Out-Null
+    Wait-ForZoomStatus -ProcessId $process.Id -Pattern $customExpectedPattern -Description '指定倍率の元サイズ復帰後維持' | Out-Null
+    Write-Host "[成功] A-10 指定倍率はリサイズ後も$customBeforePercent%を維持"
+
+    # 後続のサムネイル・ページ移動テストに影響しないよう倍率を原寸へ戻す。
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'ZoomMenuItem'
+    Invoke-MenuItem -MainWindow $mainWindow -AutomationId 'OriginalSizeMenuItem'
+    Wait-ForZoomStatus -ProcessId $process.Id -Pattern '^倍率:\s*100%$' -Description '指定倍率テスト後の原寸復帰' | Out-Null
+    if ($initialWindowVisualState -eq [System.Windows.Automation.WindowVisualState]::Maximized) {
+        $restoreWindow = Wait-For -TimeoutSeconds 8 -Description 'A-10の表示状態復元対象' -Condition {
+            foreach ($candidate in (Get-ProcessWindows -ProcessId $process.Id)) {
+                if ($candidate.Current.Name -eq 'MangaMeeya Next') { return $candidate }
+            }
+            return $null
+        }
+        $restoreWindow.GetCurrentPattern([System.Windows.Automation.WindowPattern]::Pattern).SetWindowVisualState(
+            [System.Windows.Automation.WindowVisualState]::Maximized)
+        Wait-For -TimeoutSeconds 8 -Description 'A-10の最大化状態復元' -Condition {
+            foreach ($candidate in (Get-ProcessWindows -ProcessId $process.Id)) {
+                try {
+                    $pattern = $candidate.GetCurrentPattern([System.Windows.Automation.WindowPattern]::Pattern)
+                    if ($candidate.Current.Name -eq 'MangaMeeya Next' -and
+                        $pattern.Current.WindowVisualState -eq [System.Windows.Automation.WindowVisualState]::Maximized) {
+                        return $true
+                    }
+                }
+                catch { }
+            }
+            return $null
+        } | Out-Null
+    }
+    Write-Host '[成功] A-10 原寸表示はリサイズ後も100%を維持'
+    Write-Host '[成功] A-10 初期ウィンドウサイズ・表示状態へ復元'
+
+    $thumbnailSelectionStatus = Invoke-ThumbnailSelectionSmokeTest -MainWindow $mainWindow -ProcessId $process.Id -PageCount $PageCount
+    Write-Host "[成功] MainWindow/GetImageAsync経由のサムネイル一覧・2ページ目選択: $thumbnailSelectionStatus"
+
+    $originalFixedMoveCounts = Read-FixedMoveCounts -MainWindow $mainWindow -ProcessId $process.Id
+    $fixedMoveCountsChanged = $true
+    Set-FixedMoveCounts -MainWindow $mainWindow -ProcessId $process.Id -Small 2 -Medium 4 -Large 6
+    $fixedMoveCounts = Read-FixedMoveCounts -MainWindow $mainWindow -ProcessId $process.Id
+    if ($fixedMoveCounts.Small -ne 2 -or $fixedMoveCounts.Medium -ne 4 -or $fixedMoveCounts.Large -ne 6) {
+        throw "固定移動設定の保存・再読込結果が一致しません。"
+    }
+    Write-Host "[成功] 固定移動設定の保存・再読込: 小=2 / 中=4 / 大=6"
+
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'ViewMenuItem'
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'PageDisplayMenuItem'
+    Ensure-MenuItemChecked -MainWindow $mainWindow -AutomationId 'SpreadPageMenuItem'
+
+    # 設定メニューのToggleStateだけでなく、アプリが見開きレイアウトへ反映したことも確認する。
+    # テスト画像はすべて縦長BMPなので、ページ状態が「N-N / 1200」にならなければ
+    # 固定移動の期待値（設定値×2ページ）を評価してはいけない。
+    $spreadStatus = Wait-For -TimeoutSeconds 15 -Description '見開き表示への切り替え' -Condition {
+        $status = Get-CurrentPageStatusText -ProcessId $process.Id
+        $expectedPattern = "^ページ:\s*\d+-\d+\s*/\s*$PageCount$"
+        if ($status -match $expectedPattern) { return $status }
+        return $null
+    }
+    Write-Host "[成功] 見開き表示を確認: $spreadStatus"
+
+    # ページ送りのUIイベント経路をUI Automationから通し、表示状態まで確認する。
+    # 表紙単独をOFFに固定し、全ページ縦長のテスト書庫で2ページ単位の移動を検証する。
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'ViewMenuItem'
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'PageDisplayMenuItem'
+    Ensure-MenuItemUnchecked -MainWindow $mainWindow -AutomationId 'CoverAloneMenuItem'
+    $firstPagePattern = '^ページ:\s*1-2\s*/\s*' + $PageCount + '$'
+    $secondPagePattern = '^ページ:\s*3-4\s*/\s*' + $PageCount + '$'
+    $gotoFiftyPattern = '^ページ:\s*49-50\s*/\s*' + $PageCount + '$'
+    $gotoFiftyTwoPattern = '^ページ:\s*51-52\s*/\s*' + $PageCount + '$'
+    if (($PageCount % 2) -eq 0) {
+        $lastPagePattern = '^ページ:\s*' + ($PageCount - 1) + '-' + $PageCount + '\s*/\s*' + $PageCount + '$'
+    }
+    else {
+        $lastPagePattern = '^ページ:\s*' + $PageCount + '\s*/\s*' + $PageCount + '$'
+    }
+
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'FirstPageMenuItem'
+    $firstNavigationStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $firstPagePattern -Description '表紙単独OFF後の先頭ページ'
+    Write-Host "[成功] 表紙単独OFF後の先頭ページ: $firstNavigationStatus"
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'NextPageMenuItem'
+    $nextNavigationStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $secondPagePattern -Description '次ページ移動'
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'PreviousPageMenuItem'
+    $previousNavigationStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $firstPagePattern -Description '前ページ移動'
+    Write-Host "[成功] 先頭／次／前ページ移動: $firstNavigationStatus → $nextNavigationStatus → $previousNavigationStatus"
+
+    # 最終ページ判定中に表示モードを切り替え、古い要求が後から表示位置を上書きしないことを確認する。
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'LastPageMenuItem'
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'ViewMenuItem'
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'PageDisplayMenuItem'
+    Ensure-MenuItemChecked -MainWindow $mainWindow -AutomationId 'SinglePageMenuItem'
+    $singlePagePattern = '^ページ:\s*\d+\s*/\s*' + $PageCount + '$'
+    $singlePageStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $singlePagePattern -Description 'ページ移動中の単ページ表示への切替'
+    $singlePageExactPattern = '^' + [regex]::Escape($singlePageStatus) + '$'
+    Assert-PageStatusStable -ProcessId $process.Id -Pattern $singlePageExactPattern -Description '単ページ表示切替後のページ位置'
+
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'ViewMenuItem'
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'PageDisplayMenuItem'
+    Ensure-MenuItemChecked -MainWindow $mainWindow -AutomationId 'SpreadPageMenuItem'
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'ViewMenuItem'
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'PageDisplayMenuItem'
+    Ensure-MenuItemUnchecked -MainWindow $mainWindow -AutomationId 'CoverAloneMenuItem'
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'FirstPageMenuItem'
+    Wait-ForPageStatus -ProcessId $process.Id -Pattern $firstPagePattern -Description '見開き表示への復帰' | Out-Null
+
+    Invoke-InvalidPageNumberAndCancel -MainWindow $mainWindow -ProcessId $process.Id -PageCount $PageCount
+    Set-PageNumber -MainWindow $mainWindow -ProcessId $process.Id -PageNumber 50
+    $gotoFiftyStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $gotoFiftyPattern -Description 'ページ番号指定'
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'NextPageMenuItem'
+    $gotoNextStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $gotoFiftyTwoPattern -Description 'ページ指定後の次ページ'
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'PreviousPageMenuItem'
+    $gotoPreviousStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $gotoFiftyPattern -Description 'ページ指定後の前ページ'
+    Write-Host "[成功] ページ番号指定・前後移動: $gotoFiftyStatus → $gotoNextStatus → $gotoPreviousStatus"
+
+    # 全ページ判定を伴うページ指定・最終ページ要求へ、すぐに先頭ページ要求を重ねる。
+    # 古い非同期要求が遅れて完了しても、最新の先頭ページ位置を上書きしないことを確認する。
+    Set-PageNumber -MainWindow $mainWindow -ProcessId $process.Id -PageNumber $PageCount
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'FirstPageMenuItem'
+    Assert-PageStatusStable -ProcessId $process.Id -Pattern $firstPagePattern -Description '後続の先頭ページ要求（ページ番号指定のキャンセル）'
+
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'LastPageMenuItem'
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'FirstPageMenuItem'
+    Assert-PageStatusStable -ProcessId $process.Id -Pattern $firstPagePattern -Description '後続の先頭ページ要求（最終ページ移動のキャンセル）'
+
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'LastPageMenuItem'
+    $lastNavigationStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $lastPagePattern -Description '最終ページ移動'
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'FirstPageMenuItem'
+    $firstAfterLastStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $firstPagePattern -Description '最終ページ移動後の先頭ページ'
+    Write-Host "[成功] 最終ページ移動: $lastNavigationStatus → $firstAfterLastStatus"
+
+    $slider = Find-ByAutomationId -Parent $mainWindow -AutomationId 'PageSeekSlider'
+    if ($null -eq $slider) { throw 'ページシークスライダーが見つかりません。' }
+    $range = $slider.GetCurrentPattern([System.Windows.Automation.RangeValuePattern]::Pattern)
+    if ($range.Current.IsReadOnly) { throw 'ページシークスライダーが読み取り専用です。' }
+
+    $seekValues = @(
+        [int]($PageCount * 0.18),
+        [int]($PageCount * 0.82),
+        [int]($PageCount * 0.34),
+        [int]($PageCount * 0.91),
+        [int]($PageCount * 0.75)
+    )
+    foreach ($value in $seekValues) {
+        $range.SetValue([double][Math]::Max(2, [Math]::Min($PageCount, $value)))
+    }
+
+    # 最後の75%指定はページ番号へ正規化され、見開きではそのページを含む表示単位へ移動する。
+    # 縦長画像・表紙単独OFFなので、偶数ページ指定なら直前の奇数ページからの見開きになる。
+    $seekTargetPage = [int]($PageCount * 0.75)
+    $seekTargetPage = [Math]::Max(2, [Math]::Min($PageCount, $seekTargetPage))
+    $expectedSeekStartPage = if (($seekTargetPage % 2) -eq 0) {
+        $seekTargetPage - 1
+    }
+    else {
+        $seekTargetPage
+    }
+    $expectedSeekEndPage = [Math]::Min($expectedSeekStartPage + 1, $PageCount)
+    $expectedSeekPattern = '^ページ:\s*{0}-{1}\s*/\s*{2}$' -f $expectedSeekStartPage, $expectedSeekEndPage, $PageCount
+    $finalStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $expectedSeekPattern -Description '連続シーク後の最終指定ページを含む表示単位'
+    Assert-PageStatusStable -ProcessId $process.Id -Pattern $expectedSeekPattern -Description '高速連続シーク後の最終表示位置'
+    $fixedMoveLevels = @(
+        [pscustomobject]@{ Name = "固定移動・小"; ParentId = "FixedMoveSmallMenuItem"; ForwardId = "FixedMoveSmallForwardMenuItem"; BackwardId = "FixedMoveSmallBackwardMenuItem"; Pages = $fixedMoveCounts.Small },
+        [pscustomobject]@{ Name = "固定移動・中"; ParentId = "FixedMoveMediumMenuItem"; ForwardId = "FixedMoveMediumForwardMenuItem"; BackwardId = "FixedMoveMediumBackwardMenuItem"; Pages = $fixedMoveCounts.Medium },
+        [pscustomobject]@{ Name = "固定移動・大"; ParentId = "FixedMoveLargeMenuItem"; ForwardId = "FixedMoveLargeForwardMenuItem"; BackwardId = "FixedMoveLargeBackwardMenuItem"; Pages = $fixedMoveCounts.Large }
+    )
+    foreach ($level in $fixedMoveLevels) {
+        $beforeStatus = Wait-For -TimeoutSeconds 8 -Description "$($level.Name) 実行前のページ状態" -Condition {
+            $currentStatus = Get-CurrentPageStatusText -ProcessId $process.Id
+            if (-not [string]::IsNullOrWhiteSpace($currentStatus)) { return $currentStatus }
+            return $null
+        }
+        $beforePage = Get-PageStartNumber -StatusText $beforeStatus
+        $pageDelta = [int]$level.Pages * 2
+        if ($beforePage + $pageDelta -gt $PageCount) {
+            Write-Warning "$($level.Name) は設定枚数が大きく、テスト書庫の末尾を越えるため移動確認をスキップ"
+            continue
+        }
+
+        Invoke-NestedMenuItem -MainWindow $mainWindow -TopLevelAutomationId 'NavigationMenuItem' -ParentAutomationId $level.ParentId -ChildAutomationId $level.ForwardId
+        $expectedForwardPage = $beforePage + $pageDelta
+        $script:UiSmokeLastObservedStatus = '(未取得)'
+        try {
+            $forwardStatus = Wait-For -TimeoutSeconds 30 -Description "$($level.Name) の進む動作" -Condition {
+                $name = Get-CurrentPageStatusText -ProcessId $process.Id
+                if (-not [string]::IsNullOrWhiteSpace($name)) { $script:UiSmokeLastObservedStatus = $name }
+                $match = [regex]::Match([string]$name, "^ページ:\s*(\d+)")
+                if ($match.Success -and [int]$match.Groups[1].Value -eq $expectedForwardPage) { return $name }
+                return $null
+            }
+        }
+        catch {
+            throw "$($level.Name) の進む動作を確認できませんでした。開始=$beforeStatus / 期待ページ=$expectedForwardPage / 最終観測=$script:UiSmokeLastObservedStatus。UIA操作またはページ移動処理を確認してください。原因: $($_.Exception.Message)"
+        }
+
+        Invoke-NestedMenuItem -MainWindow $mainWindow -TopLevelAutomationId 'NavigationMenuItem' -ParentAutomationId $level.ParentId -ChildAutomationId $level.BackwardId
+        $script:UiSmokeLastObservedStatus = '(未取得)'
+        try {
+            $returnedStatus = Wait-For -TimeoutSeconds 30 -Description "$($level.Name) の戻る動作" -Condition {
+                $name = Get-CurrentPageStatusText -ProcessId $process.Id
+                if (-not [string]::IsNullOrWhiteSpace($name)) { $script:UiSmokeLastObservedStatus = $name }
+                $match = [regex]::Match([string]$name, "^ページ:\s*(\d+)")
+                if ($match.Success -and [int]$match.Groups[1].Value -eq $beforePage) { return $name }
+                return $null
+            }
+        }
+        catch {
+            throw "$($level.Name) の戻る動作を確認できませんでした。開始=$beforeStatus / 期待ページ=$beforePage / 最終観測=$script:UiSmokeLastObservedStatus。UIA操作またはページ移動処理を確認してください。原因: $($_.Exception.Message)"
+        }
+        Write-Host "[成功] $($level.Name) の進む／戻る（$($level.Pages)表示単位）: $forwardStatus → $returnedStatus"
+    }
+
+    Set-FixedMoveCounts -MainWindow $mainWindow -ProcessId $process.Id -Small $originalFixedMoveCounts.Small -Medium $originalFixedMoveCounts.Medium -Large $originalFixedMoveCounts.Large
+    $fixedMoveCountsChanged = $false
+    $restoredFixedMoveCounts = Read-FixedMoveCounts -MainWindow $mainWindow -ProcessId $process.Id
+    if ($restoredFixedMoveCounts.Small -ne $originalFixedMoveCounts.Small -or
+        $restoredFixedMoveCounts.Medium -ne $originalFixedMoveCounts.Medium -or
+        $restoredFixedMoveCounts.Large -ne $originalFixedMoveCounts.Large) {
+        throw "元の固定移動設定を復元できませんでした。"
+    }
+    Write-Host "[成功] 元の固定移動設定を復元"
+
+    Assert-NoErrorDialog -ProcessId $process.Id -Stage "固定移動"
+    Write-Host "[成功] 固定移動・小中大の進む／戻る"
+
+    Assert-NoErrorDialog -ProcessId $process.Id -Stage '連続シーク'
+    Write-Host "[成功] 見開き表示と高速連続シーク: $finalStatus"
+    Write-Host '[成功] ページ移動エラーダイアログなし'
+
+    # 最終ページ判定中に別書庫を開き、旧書庫の遅延結果が新書庫へ混入しないことを確認する。
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'LastPageMenuItem'
+    Open-TestArchive -MainWindow $mainWindow -ProcessId $process.Id -ArchivePath $alternateArchivePath
+    $alternateFirstPagePattern = '^ページ:\s*1-2\s*/\s*' + $alternatePageCount + '$'
+    $alternateLoadedStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $alternateFirstPagePattern -Description 'ページ移動中の別書庫への切替'
+    Assert-PageStatusStable -ProcessId $process.Id -Pattern $alternateFirstPagePattern -Description '別書庫切替後のページ位置'
+    Write-Host "[成功] 最終ページ移動中の書庫切替: $alternateLoadedStatus"
+
+    Invoke-ToolbarCustomizationSmokeTest -MainWindow $mainWindow -ProcessId $process.Id
+
+    if (-not $process.CloseMainWindow()) { throw 'メインウィンドウへ終了要求を送信できませんでした。' }
+    if (-not $process.WaitForExit(20000)) { throw 'アプリが20秒以内に終了しませんでした。' }
+    Write-Host '[成功] アプリ正常終了'
+
+    if (-not (Test-Path -LiteralPath $settingsFilePath -PathType Leaf)) {
+        throw "終了時にsettings.jsonが保存されていません: $settingsFilePath"
+    }
+    $savedSettings = Get-Content -LiteralPath $settingsFilePath -Raw | ConvertFrom-Json
+    if ($savedSettings.Toolbar.DisplayMode -ne 'TextOnly') {
+        throw "ツールバー表示形式がsettings.jsonへ保存されていません: $($savedSettings.Toolbar.DisplayMode)"
+    }
+    $savedThumbnailButton = @($savedSettings.Toolbar.Buttons | Where-Object { $_.CommandId -eq 'ShowThumbnails' })
+    if ($savedThumbnailButton.Count -ne 1 -or -not [bool]$savedThumbnailButton[0].IsVisible) {
+        throw 'ShowThumbnailsの表示状態がsettings.jsonへ保存されていません。'
+    }
+    Write-Host '[成功] ツールバー設定をsettings.jsonへ保存'
+}
+catch {
+    $testFailed = $true
+    throw
+}
+finally {
+    if ($fixedMoveCountsChanged -and $null -ne $originalFixedMoveCounts -and $null -ne $process) {
+        try {
+            if (-not $process.HasExited) {
+                Set-FixedMoveCounts -MainWindow $mainWindow -ProcessId $process.Id -Small $originalFixedMoveCounts.Small -Medium $originalFixedMoveCounts.Medium -Large $originalFixedMoveCounts.Large
+                $fixedMoveCountsChanged = $false
+                Write-Host "[復元] 元の固定移動設定へ戻しました"
+            }
+        }
+        catch { Write-Warning "元の固定移動設定を自動復元できませんでした。設定画面から元の値へ戻してください: $($_.Exception.Message)" }
+    }
+    if ($null -ne $process) {
+        try {
+            if (-not $process.HasExited) {
+                $process.Kill()
+                $process.WaitForExit(5000) | Out-Null
+            }
+        }
+        catch { }
+        $process.Dispose()
+    }
+
+    if ($settingsSnapshotCaptured) {
+        $settingsRestoreSucceeded = $false
+        try {
+            if (Test-Path -LiteralPath $settingsDirectory) {
+                Remove-Item -LiteralPath $settingsDirectory -Recurse -Force
+            }
+            if ($settingsDirectoryExisted) {
+                $appDataRoot = Split-Path -Parent $settingsDirectory
+                New-Item -ItemType Directory -Path $appDataRoot -Force | Out-Null
+                if (-not (Test-Path -LiteralPath $settingsBackupDirectory -PathType Container)) {
+                    throw "設定バックアップが見つかりません: $settingsBackupDirectory"
+                }
+                Copy-Item -LiteralPath $settingsBackupDirectory -Destination $appDataRoot -Recurse -Force
+            }
+            $settingsRestoreSucceeded = $true
+            Write-Host '[復元] MangaMeeyaNextの設定フォルダー全体をテスト開始前の状態へ復元'
+        }
+        catch {
+            $testFailed = $true
+            Write-Warning "設定フォルダーの自動復元に失敗しました。バックアップを削除せず保持します: $settingsBackupDirectory"
+            throw "設定フォルダーの復元に失敗しました。バックアップを手動で確認してください: $settingsBackupDirectory。原因: $($_.Exception.Message)"
+        }
+        finally {
+            if ($settingsRestoreSucceeded) {
+                $backupParent = Split-Path -Parent $settingsBackupDirectory
+                if (Test-Path -LiteralPath $backupParent) {
+                    Remove-Item -LiteralPath $backupParent -Recurse -Force -ErrorAction SilentlyContinue
+                }
+            }
+        }
+    }
+
+    if (-not $KeepArtifacts -and -not $testFailed -and (Test-Path -LiteralPath $workDirectory)) {
+        Remove-Item -LiteralPath $workDirectory -Recurse -Force
+    }
+    elseif (Test-Path -LiteralPath $workDirectory) {
+        Write-Host 'テスト用書庫を調査用に残しました。'
+    }
+}
+ },
+        [pscustomobject]@{ Name = '高さに合わせる'; Id = 'FitHeightMenuItem'; Pattern = '^倍率:\s*(?!100%$).+%
+
+    # A-10: 実ウィンドウ外形を変更し、ImageViewport_SizeChanged経由で倍率が再計算されることを確認する。
+    # 2x3テスト画像を使い、フィット3方式は十分なサイズ差で倍率表示が変化することを検証する。
+    $initialWindow = Wait-For -TimeoutSeconds 8 -Description 'A-10の初期ウィンドウ状態' -Condition {
+        foreach ($candidate in (Get-ProcessWindows -ProcessId $process.Id)) {
+            if ($candidate.Current.Name -eq 'MangaMeeya Next') { return $candidate }
+        }
+        return $null
+    }
+    $initialWindowPattern = $initialWindow.GetCurrentPattern([System.Windows.Automation.WindowPattern]::Pattern)
+    $initialWindowVisualState = $initialWindowPattern.Current.WindowVisualState
+    if ($initialWindowVisualState -eq [System.Windows.Automation.WindowVisualState]::Minimized) {
+        throw 'A-10の自動テスト開始時にメインウィンドウが最小化されています。通常表示で起動してください。'
+    }
+    if ($initialWindowVisualState -ne [System.Windows.Automation.WindowVisualState]::Normal) {
+        $initialWindowPattern.SetWindowVisualState([System.Windows.Automation.WindowVisualState]::Normal)
+        Wait-For -TimeoutSeconds 8 -Description 'A-10の通常ウィンドウ復帰' -Condition {
+            foreach ($candidate in (Get-ProcessWindows -ProcessId $process.Id)) {
+                try {
+                    $pattern = $candidate.GetCurrentPattern([System.Windows.Automation.WindowPattern]::Pattern)
+                    if ($candidate.Current.Name -eq 'MangaMeeya Next' -and
+                        $pattern.Current.WindowVisualState -eq [System.Windows.Automation.WindowVisualState]::Normal) {
+                        return $true
+                    }
+                }
+                catch { }
+            }
+            return $null
+        } | Out-Null
+    }
+    # 最大化状態からの復帰後に取得した通常矩形を基準とし、最後に元の表示状態へ戻す。
+    $initialWindowBounds = Get-CurrentWindowBounds -ProcessId $process.Id
+    $smallerWindowWidth = [Math]::Max(240, [int][Math]::Floor($initialWindowBounds.Width * 0.70))
+    $smallerWindowHeight = [Math]::Max(240, [int][Math]::Floor($initialWindowBounds.Height * 0.70))
+    if ($smallerWindowWidth -ge $initialWindowBounds.Width -or
+        $smallerWindowHeight -ge $initialWindowBounds.Height) {
+        throw "A-10のリサイズ幅を確保できません。初期サイズ=$($initialWindowBounds.Width)x$($initialWindowBounds.Height)"
+    }
+
+    foreach ($resizeCase in @(
+        [pscustomobject]@{ Name = 'ウィンドウに合わせる'; Id = 'FitWindowMenuItem'; Width = $smallerWindowWidth; Height = $smallerWindowHeight },
+        [pscustomobject]@{ Name = '幅に合わせる'; Id = 'FitWidthMenuItem'; Width = $initialWindowBounds.Width; Height = $initialWindowBounds.Height },
+        [pscustomobject]@{ Name = '高さに合わせる'; Id = 'FitHeightMenuItem'; Width = $smallerWindowWidth; Height = $smallerWindowHeight }
+    )) {
+        Expand-MenuItem -MainWindow $mainWindow -AutomationId 'ZoomMenuItem'
+        Invoke-MenuItem -MainWindow $mainWindow -AutomationId $resizeCase.Id
+        $beforeStatus = Wait-ForZoomStatus -ProcessId $process.Id -Pattern '^倍率:\s*[0-9,]+%$' -Description "$($resizeCase.Name)のリサイズ前倍率"
+        $beforePercent = [int]([regex]::Match($beforeStatus, '[0-9,]+(?=%$)').Value.Replace(',', ''))
+
+        $resizedBounds = Set-ProcessWindowSize -ProcessId $process.Id -Width $resizeCase.Width -Height $resizeCase.Height
+        $afterPercent = Wait-ForZoomChange -ProcessId $process.Id -PreviousPercent $beforePercent -Description "$($resizeCase.Name)のリサイズ後倍率再計算"
+        Write-Host "[成功] A-10 $($resizeCase.Name): $beforePercent% → $afterPercent% ($($resizedBounds.Width)x$($resizedBounds.Height))"
+    }
+
+    # 原寸表示はウィンドウサイズを変えても100%を維持し、最後に初期サイズへ戻す。
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'ZoomMenuItem'
+    Invoke-MenuItem -MainWindow $mainWindow -AutomationId 'OriginalSizeMenuItem'
+    Wait-ForZoomStatus -ProcessId $process.Id -Pattern '^倍率:\s*100%$' -Description '原寸表示のリサイズ前倍率' | Out-Null
+    Set-ProcessWindowSize -ProcessId $process.Id -Width $initialWindowBounds.Width -Height $initialWindowBounds.Height | Out-Null
+    Wait-ForZoomStatus -ProcessId $process.Id -Pattern '^倍率:\s*100%$' -Description '原寸表示のリサイズ後倍率' | Out-Null
+
+    # 指定倍率（拡大/縮小で設定したCustom）はリサイズ後も維持されることを確認する。
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'ZoomMenuItem'
+    Invoke-MenuItem -MainWindow $mainWindow -AutomationId 'ZoomInMenuItem'
+    $customBeforeStatus = Wait-ForZoomStatus -ProcessId $process.Id -Pattern '^倍率:\s*[0-9,]+%$' -Description '指定倍率のリサイズ前表示'
+    $customBeforePercent = Get-CurrentZoomPercent -ProcessId $process.Id
+    if ($null -eq $customBeforePercent -or $customBeforePercent -le 100) {
+        throw "拡大コマンドで指定倍率へ移行しませんでした。表示=$customBeforeStatus"
+    }
+    Set-ProcessWindowSize -ProcessId $process.Id -Width $smallerWindowWidth -Height $smallerWindowHeight | Out-Null
+    $customExpectedPattern = '^倍率:\s*' + [regex]::Escape($customBeforePercent.ToString()) + '%$'
+    Wait-ForZoomStatus -ProcessId $process.Id -Pattern $customExpectedPattern -Description '指定倍率の縮小リサイズ後維持' | Out-Null
+    Set-ProcessWindowSize -ProcessId $process.Id -Width $initialWindowBounds.Width -Height $initialWindowBounds.Height | Out-Null
+    Wait-ForZoomStatus -ProcessId $process.Id -Pattern $customExpectedPattern -Description '指定倍率の元サイズ復帰後維持' | Out-Null
+    Write-Host "[成功] A-10 指定倍率はリサイズ後も$customBeforePercent%を維持"
+
+    # 後続のサムネイル・ページ移動テストに影響しないよう倍率を原寸へ戻す。
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'ZoomMenuItem'
+    Invoke-MenuItem -MainWindow $mainWindow -AutomationId 'OriginalSizeMenuItem'
+    Wait-ForZoomStatus -ProcessId $process.Id -Pattern '^倍率:\s*100%$' -Description '指定倍率テスト後の原寸復帰' | Out-Null
+    if ($initialWindowVisualState -eq [System.Windows.Automation.WindowVisualState]::Maximized) {
+        $restoreWindow = Wait-For -TimeoutSeconds 8 -Description 'A-10の表示状態復元対象' -Condition {
+            foreach ($candidate in (Get-ProcessWindows -ProcessId $process.Id)) {
+                if ($candidate.Current.Name -eq 'MangaMeeya Next') { return $candidate }
+            }
+            return $null
+        }
+        $restoreWindow.GetCurrentPattern([System.Windows.Automation.WindowPattern]::Pattern).SetWindowVisualState(
+            [System.Windows.Automation.WindowVisualState]::Maximized)
+        Wait-For -TimeoutSeconds 8 -Description 'A-10の最大化状態復元' -Condition {
+            foreach ($candidate in (Get-ProcessWindows -ProcessId $process.Id)) {
+                try {
+                    $pattern = $candidate.GetCurrentPattern([System.Windows.Automation.WindowPattern]::Pattern)
+                    if ($candidate.Current.Name -eq 'MangaMeeya Next' -and
+                        $pattern.Current.WindowVisualState -eq [System.Windows.Automation.WindowVisualState]::Maximized) {
+                        return $true
+                    }
+                }
+                catch { }
+            }
+            return $null
+        } | Out-Null
+    }
+    Write-Host '[成功] A-10 原寸表示はリサイズ後も100%を維持'
+    Write-Host '[成功] A-10 初期ウィンドウサイズ・表示状態へ復元'
+
+    $thumbnailSelectionStatus = Invoke-ThumbnailSelectionSmokeTest -MainWindow $mainWindow -ProcessId $process.Id -PageCount $PageCount
+    Write-Host "[成功] MainWindow/GetImageAsync経由のサムネイル一覧・2ページ目選択: $thumbnailSelectionStatus"
+
+    $originalFixedMoveCounts = Read-FixedMoveCounts -MainWindow $mainWindow -ProcessId $process.Id
+    $fixedMoveCountsChanged = $true
+    Set-FixedMoveCounts -MainWindow $mainWindow -ProcessId $process.Id -Small 2 -Medium 4 -Large 6
+    $fixedMoveCounts = Read-FixedMoveCounts -MainWindow $mainWindow -ProcessId $process.Id
+    if ($fixedMoveCounts.Small -ne 2 -or $fixedMoveCounts.Medium -ne 4 -or $fixedMoveCounts.Large -ne 6) {
+        throw "固定移動設定の保存・再読込結果が一致しません。"
+    }
+    Write-Host "[成功] 固定移動設定の保存・再読込: 小=2 / 中=4 / 大=6"
+
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'ViewMenuItem'
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'PageDisplayMenuItem'
+    Ensure-MenuItemChecked -MainWindow $mainWindow -AutomationId 'SpreadPageMenuItem'
+
+    # 設定メニューのToggleStateだけでなく、アプリが見開きレイアウトへ反映したことも確認する。
+    # テスト画像はすべて縦長BMPなので、ページ状態が「N-N / 1200」にならなければ
+    # 固定移動の期待値（設定値×2ページ）を評価してはいけない。
+    $spreadStatus = Wait-For -TimeoutSeconds 15 -Description '見開き表示への切り替え' -Condition {
+        $status = Get-CurrentPageStatusText -ProcessId $process.Id
+        $expectedPattern = "^ページ:\s*\d+-\d+\s*/\s*$PageCount$"
+        if ($status -match $expectedPattern) { return $status }
+        return $null
+    }
+    Write-Host "[成功] 見開き表示を確認: $spreadStatus"
+
+    # ページ送りのUIイベント経路をUI Automationから通し、表示状態まで確認する。
+    # 表紙単独をOFFに固定し、全ページ縦長のテスト書庫で2ページ単位の移動を検証する。
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'ViewMenuItem'
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'PageDisplayMenuItem'
+    Ensure-MenuItemUnchecked -MainWindow $mainWindow -AutomationId 'CoverAloneMenuItem'
+    $firstPagePattern = '^ページ:\s*1-2\s*/\s*' + $PageCount + '$'
+    $secondPagePattern = '^ページ:\s*3-4\s*/\s*' + $PageCount + '$'
+    $gotoFiftyPattern = '^ページ:\s*49-50\s*/\s*' + $PageCount + '$'
+    $gotoFiftyTwoPattern = '^ページ:\s*51-52\s*/\s*' + $PageCount + '$'
+    if (($PageCount % 2) -eq 0) {
+        $lastPagePattern = '^ページ:\s*' + ($PageCount - 1) + '-' + $PageCount + '\s*/\s*' + $PageCount + '$'
+    }
+    else {
+        $lastPagePattern = '^ページ:\s*' + $PageCount + '\s*/\s*' + $PageCount + '$'
+    }
+
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'FirstPageMenuItem'
+    $firstNavigationStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $firstPagePattern -Description '表紙単独OFF後の先頭ページ'
+    Write-Host "[成功] 表紙単独OFF後の先頭ページ: $firstNavigationStatus"
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'NextPageMenuItem'
+    $nextNavigationStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $secondPagePattern -Description '次ページ移動'
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'PreviousPageMenuItem'
+    $previousNavigationStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $firstPagePattern -Description '前ページ移動'
+    Write-Host "[成功] 先頭／次／前ページ移動: $firstNavigationStatus → $nextNavigationStatus → $previousNavigationStatus"
+
+    # 最終ページ判定中に表示モードを切り替え、古い要求が後から表示位置を上書きしないことを確認する。
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'LastPageMenuItem'
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'ViewMenuItem'
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'PageDisplayMenuItem'
+    Ensure-MenuItemChecked -MainWindow $mainWindow -AutomationId 'SinglePageMenuItem'
+    $singlePagePattern = '^ページ:\s*\d+\s*/\s*' + $PageCount + '$'
+    $singlePageStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $singlePagePattern -Description 'ページ移動中の単ページ表示への切替'
+    $singlePageExactPattern = '^' + [regex]::Escape($singlePageStatus) + '$'
+    Assert-PageStatusStable -ProcessId $process.Id -Pattern $singlePageExactPattern -Description '単ページ表示切替後のページ位置'
+
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'ViewMenuItem'
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'PageDisplayMenuItem'
+    Ensure-MenuItemChecked -MainWindow $mainWindow -AutomationId 'SpreadPageMenuItem'
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'ViewMenuItem'
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'PageDisplayMenuItem'
+    Ensure-MenuItemUnchecked -MainWindow $mainWindow -AutomationId 'CoverAloneMenuItem'
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'FirstPageMenuItem'
+    Wait-ForPageStatus -ProcessId $process.Id -Pattern $firstPagePattern -Description '見開き表示への復帰' | Out-Null
+
+    Invoke-InvalidPageNumberAndCancel -MainWindow $mainWindow -ProcessId $process.Id -PageCount $PageCount
+    Set-PageNumber -MainWindow $mainWindow -ProcessId $process.Id -PageNumber 50
+    $gotoFiftyStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $gotoFiftyPattern -Description 'ページ番号指定'
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'NextPageMenuItem'
+    $gotoNextStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $gotoFiftyTwoPattern -Description 'ページ指定後の次ページ'
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'PreviousPageMenuItem'
+    $gotoPreviousStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $gotoFiftyPattern -Description 'ページ指定後の前ページ'
+    Write-Host "[成功] ページ番号指定・前後移動: $gotoFiftyStatus → $gotoNextStatus → $gotoPreviousStatus"
+
+    # 全ページ判定を伴うページ指定・最終ページ要求へ、すぐに先頭ページ要求を重ねる。
+    # 古い非同期要求が遅れて完了しても、最新の先頭ページ位置を上書きしないことを確認する。
+    Set-PageNumber -MainWindow $mainWindow -ProcessId $process.Id -PageNumber $PageCount
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'FirstPageMenuItem'
+    Assert-PageStatusStable -ProcessId $process.Id -Pattern $firstPagePattern -Description '後続の先頭ページ要求（ページ番号指定のキャンセル）'
+
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'LastPageMenuItem'
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'FirstPageMenuItem'
+    Assert-PageStatusStable -ProcessId $process.Id -Pattern $firstPagePattern -Description '後続の先頭ページ要求（最終ページ移動のキャンセル）'
+
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'LastPageMenuItem'
+    $lastNavigationStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $lastPagePattern -Description '最終ページ移動'
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'FirstPageMenuItem'
+    $firstAfterLastStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $firstPagePattern -Description '最終ページ移動後の先頭ページ'
+    Write-Host "[成功] 最終ページ移動: $lastNavigationStatus → $firstAfterLastStatus"
+
+    $slider = Find-ByAutomationId -Parent $mainWindow -AutomationId 'PageSeekSlider'
+    if ($null -eq $slider) { throw 'ページシークスライダーが見つかりません。' }
+    $range = $slider.GetCurrentPattern([System.Windows.Automation.RangeValuePattern]::Pattern)
+    if ($range.Current.IsReadOnly) { throw 'ページシークスライダーが読み取り専用です。' }
+
+    $seekValues = @(
+        [int]($PageCount * 0.18),
+        [int]($PageCount * 0.82),
+        [int]($PageCount * 0.34),
+        [int]($PageCount * 0.91),
+        [int]($PageCount * 0.75)
+    )
+    foreach ($value in $seekValues) {
+        $range.SetValue([double][Math]::Max(2, [Math]::Min($PageCount, $value)))
+    }
+
+    # 最後の75%指定はページ番号へ正規化され、見開きではそのページを含む表示単位へ移動する。
+    # 縦長画像・表紙単独OFFなので、偶数ページ指定なら直前の奇数ページからの見開きになる。
+    $seekTargetPage = [int]($PageCount * 0.75)
+    $seekTargetPage = [Math]::Max(2, [Math]::Min($PageCount, $seekTargetPage))
+    $expectedSeekStartPage = if (($seekTargetPage % 2) -eq 0) {
+        $seekTargetPage - 1
+    }
+    else {
+        $seekTargetPage
+    }
+    $expectedSeekEndPage = [Math]::Min($expectedSeekStartPage + 1, $PageCount)
+    $expectedSeekPattern = '^ページ:\s*{0}-{1}\s*/\s*{2}$' -f $expectedSeekStartPage, $expectedSeekEndPage, $PageCount
+    $finalStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $expectedSeekPattern -Description '連続シーク後の最終指定ページを含む表示単位'
+    Assert-PageStatusStable -ProcessId $process.Id -Pattern $expectedSeekPattern -Description '高速連続シーク後の最終表示位置'
+    $fixedMoveLevels = @(
+        [pscustomobject]@{ Name = "固定移動・小"; ParentId = "FixedMoveSmallMenuItem"; ForwardId = "FixedMoveSmallForwardMenuItem"; BackwardId = "FixedMoveSmallBackwardMenuItem"; Pages = $fixedMoveCounts.Small },
+        [pscustomobject]@{ Name = "固定移動・中"; ParentId = "FixedMoveMediumMenuItem"; ForwardId = "FixedMoveMediumForwardMenuItem"; BackwardId = "FixedMoveMediumBackwardMenuItem"; Pages = $fixedMoveCounts.Medium },
+        [pscustomobject]@{ Name = "固定移動・大"; ParentId = "FixedMoveLargeMenuItem"; ForwardId = "FixedMoveLargeForwardMenuItem"; BackwardId = "FixedMoveLargeBackwardMenuItem"; Pages = $fixedMoveCounts.Large }
+    )
+    foreach ($level in $fixedMoveLevels) {
+        $beforeStatus = Wait-For -TimeoutSeconds 8 -Description "$($level.Name) 実行前のページ状態" -Condition {
+            $currentStatus = Get-CurrentPageStatusText -ProcessId $process.Id
+            if (-not [string]::IsNullOrWhiteSpace($currentStatus)) { return $currentStatus }
+            return $null
+        }
+        $beforePage = Get-PageStartNumber -StatusText $beforeStatus
+        $pageDelta = [int]$level.Pages * 2
+        if ($beforePage + $pageDelta -gt $PageCount) {
+            Write-Warning "$($level.Name) は設定枚数が大きく、テスト書庫の末尾を越えるため移動確認をスキップ"
+            continue
+        }
+
+        Invoke-NestedMenuItem -MainWindow $mainWindow -TopLevelAutomationId 'NavigationMenuItem' -ParentAutomationId $level.ParentId -ChildAutomationId $level.ForwardId
+        $expectedForwardPage = $beforePage + $pageDelta
+        $script:UiSmokeLastObservedStatus = '(未取得)'
+        try {
+            $forwardStatus = Wait-For -TimeoutSeconds 30 -Description "$($level.Name) の進む動作" -Condition {
+                $name = Get-CurrentPageStatusText -ProcessId $process.Id
+                if (-not [string]::IsNullOrWhiteSpace($name)) { $script:UiSmokeLastObservedStatus = $name }
+                $match = [regex]::Match([string]$name, "^ページ:\s*(\d+)")
+                if ($match.Success -and [int]$match.Groups[1].Value -eq $expectedForwardPage) { return $name }
+                return $null
+            }
+        }
+        catch {
+            throw "$($level.Name) の進む動作を確認できませんでした。開始=$beforeStatus / 期待ページ=$expectedForwardPage / 最終観測=$script:UiSmokeLastObservedStatus。UIA操作またはページ移動処理を確認してください。原因: $($_.Exception.Message)"
+        }
+
+        Invoke-NestedMenuItem -MainWindow $mainWindow -TopLevelAutomationId 'NavigationMenuItem' -ParentAutomationId $level.ParentId -ChildAutomationId $level.BackwardId
+        $script:UiSmokeLastObservedStatus = '(未取得)'
+        try {
+            $returnedStatus = Wait-For -TimeoutSeconds 30 -Description "$($level.Name) の戻る動作" -Condition {
+                $name = Get-CurrentPageStatusText -ProcessId $process.Id
+                if (-not [string]::IsNullOrWhiteSpace($name)) { $script:UiSmokeLastObservedStatus = $name }
+                $match = [regex]::Match([string]$name, "^ページ:\s*(\d+)")
+                if ($match.Success -and [int]$match.Groups[1].Value -eq $beforePage) { return $name }
+                return $null
+            }
+        }
+        catch {
+            throw "$($level.Name) の戻る動作を確認できませんでした。開始=$beforeStatus / 期待ページ=$beforePage / 最終観測=$script:UiSmokeLastObservedStatus。UIA操作またはページ移動処理を確認してください。原因: $($_.Exception.Message)"
+        }
+        Write-Host "[成功] $($level.Name) の進む／戻る（$($level.Pages)表示単位）: $forwardStatus → $returnedStatus"
+    }
+
+    Set-FixedMoveCounts -MainWindow $mainWindow -ProcessId $process.Id -Small $originalFixedMoveCounts.Small -Medium $originalFixedMoveCounts.Medium -Large $originalFixedMoveCounts.Large
+    $fixedMoveCountsChanged = $false
+    $restoredFixedMoveCounts = Read-FixedMoveCounts -MainWindow $mainWindow -ProcessId $process.Id
+    if ($restoredFixedMoveCounts.Small -ne $originalFixedMoveCounts.Small -or
+        $restoredFixedMoveCounts.Medium -ne $originalFixedMoveCounts.Medium -or
+        $restoredFixedMoveCounts.Large -ne $originalFixedMoveCounts.Large) {
+        throw "元の固定移動設定を復元できませんでした。"
+    }
+    Write-Host "[成功] 元の固定移動設定を復元"
+
+    Assert-NoErrorDialog -ProcessId $process.Id -Stage "固定移動"
+    Write-Host "[成功] 固定移動・小中大の進む／戻る"
+
+    Assert-NoErrorDialog -ProcessId $process.Id -Stage '連続シーク'
+    Write-Host "[成功] 見開き表示と高速連続シーク: $finalStatus"
+    Write-Host '[成功] ページ移動エラーダイアログなし'
+
+    # 最終ページ判定中に別書庫を開き、旧書庫の遅延結果が新書庫へ混入しないことを確認する。
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'LastPageMenuItem'
+    Open-TestArchive -MainWindow $mainWindow -ProcessId $process.Id -ArchivePath $alternateArchivePath
+    $alternateFirstPagePattern = '^ページ:\s*1-2\s*/\s*' + $alternatePageCount + '$'
+    $alternateLoadedStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $alternateFirstPagePattern -Description 'ページ移動中の別書庫への切替'
+    Assert-PageStatusStable -ProcessId $process.Id -Pattern $alternateFirstPagePattern -Description '別書庫切替後のページ位置'
+    Write-Host "[成功] 最終ページ移動中の書庫切替: $alternateLoadedStatus"
+
+    Invoke-ToolbarCustomizationSmokeTest -MainWindow $mainWindow -ProcessId $process.Id
+
+    if (-not $process.CloseMainWindow()) { throw 'メインウィンドウへ終了要求を送信できませんでした。' }
+    if (-not $process.WaitForExit(20000)) { throw 'アプリが20秒以内に終了しませんでした。' }
+    Write-Host '[成功] アプリ正常終了'
+
+    if (-not (Test-Path -LiteralPath $settingsFilePath -PathType Leaf)) {
+        throw "終了時にsettings.jsonが保存されていません: $settingsFilePath"
+    }
+    $savedSettings = Get-Content -LiteralPath $settingsFilePath -Raw | ConvertFrom-Json
+    if ($savedSettings.Toolbar.DisplayMode -ne 'TextOnly') {
+        throw "ツールバー表示形式がsettings.jsonへ保存されていません: $($savedSettings.Toolbar.DisplayMode)"
+    }
+    $savedThumbnailButton = @($savedSettings.Toolbar.Buttons | Where-Object { $_.CommandId -eq 'ShowThumbnails' })
+    if ($savedThumbnailButton.Count -ne 1 -or -not [bool]$savedThumbnailButton[0].IsVisible) {
+        throw 'ShowThumbnailsの表示状態がsettings.jsonへ保存されていません。'
+    }
+    Write-Host '[成功] ツールバー設定をsettings.jsonへ保存'
+}
+catch {
+    $testFailed = $true
+    throw
+}
+finally {
+    if ($fixedMoveCountsChanged -and $null -ne $originalFixedMoveCounts -and $null -ne $process) {
+        try {
+            if (-not $process.HasExited) {
+                Set-FixedMoveCounts -MainWindow $mainWindow -ProcessId $process.Id -Small $originalFixedMoveCounts.Small -Medium $originalFixedMoveCounts.Medium -Large $originalFixedMoveCounts.Large
+                $fixedMoveCountsChanged = $false
+                Write-Host "[復元] 元の固定移動設定へ戻しました"
+            }
+        }
+        catch { Write-Warning "元の固定移動設定を自動復元できませんでした。設定画面から元の値へ戻してください: $($_.Exception.Message)" }
+    }
+    if ($null -ne $process) {
+        try {
+            if (-not $process.HasExited) {
+                $process.Kill()
+                $process.WaitForExit(5000) | Out-Null
+            }
+        }
+        catch { }
+        $process.Dispose()
+    }
+
+    if ($settingsSnapshotCaptured) {
+        $settingsRestoreSucceeded = $false
+        try {
+            if (Test-Path -LiteralPath $settingsDirectory) {
+                Remove-Item -LiteralPath $settingsDirectory -Recurse -Force
+            }
+            if ($settingsDirectoryExisted) {
+                $appDataRoot = Split-Path -Parent $settingsDirectory
+                New-Item -ItemType Directory -Path $appDataRoot -Force | Out-Null
+                if (-not (Test-Path -LiteralPath $settingsBackupDirectory -PathType Container)) {
+                    throw "設定バックアップが見つかりません: $settingsBackupDirectory"
+                }
+                Copy-Item -LiteralPath $settingsBackupDirectory -Destination $appDataRoot -Recurse -Force
+            }
+            $settingsRestoreSucceeded = $true
+            Write-Host '[復元] MangaMeeyaNextの設定フォルダー全体をテスト開始前の状態へ復元'
+        }
+        catch {
+            $testFailed = $true
+            Write-Warning "設定フォルダーの自動復元に失敗しました。バックアップを削除せず保持します: $settingsBackupDirectory"
+            throw "設定フォルダーの復元に失敗しました。バックアップを手動で確認してください: $settingsBackupDirectory。原因: $($_.Exception.Message)"
+        }
+        finally {
+            if ($settingsRestoreSucceeded) {
+                $backupParent = Split-Path -Parent $settingsBackupDirectory
+                if (Test-Path -LiteralPath $backupParent) {
+                    Remove-Item -LiteralPath $backupParent -Recurse -Force -ErrorAction SilentlyContinue
+                }
+            }
+        }
+    }
+
+    if (-not $KeepArtifacts -and -not $testFailed -and (Test-Path -LiteralPath $workDirectory)) {
+        Remove-Item -LiteralPath $workDirectory -Recurse -Force
+    }
+    elseif (Test-Path -LiteralPath $workDirectory) {
+        Write-Host 'テスト用書庫を調査用に残しました。'
+    }
+}
+ },
+        [pscustomobject]@{ Name = '原寸表示'; Id = 'OriginalSizeMenuItem'; Pattern = '^倍率:\s*100%
+
+    # A-10: 実ウィンドウ外形を変更し、ImageViewport_SizeChanged経由で倍率が再計算されることを確認する。
+    # 2x3テスト画像を使い、フィット3方式は十分なサイズ差で倍率表示が変化することを検証する。
+    $initialWindow = Wait-For -TimeoutSeconds 8 -Description 'A-10の初期ウィンドウ状態' -Condition {
+        foreach ($candidate in (Get-ProcessWindows -ProcessId $process.Id)) {
+            if ($candidate.Current.Name -eq 'MangaMeeya Next') { return $candidate }
+        }
+        return $null
+    }
+    $initialWindowPattern = $initialWindow.GetCurrentPattern([System.Windows.Automation.WindowPattern]::Pattern)
+    $initialWindowVisualState = $initialWindowPattern.Current.WindowVisualState
+    if ($initialWindowVisualState -eq [System.Windows.Automation.WindowVisualState]::Minimized) {
+        throw 'A-10の自動テスト開始時にメインウィンドウが最小化されています。通常表示で起動してください。'
+    }
+    if ($initialWindowVisualState -ne [System.Windows.Automation.WindowVisualState]::Normal) {
+        $initialWindowPattern.SetWindowVisualState([System.Windows.Automation.WindowVisualState]::Normal)
+        Wait-For -TimeoutSeconds 8 -Description 'A-10の通常ウィンドウ復帰' -Condition {
+            foreach ($candidate in (Get-ProcessWindows -ProcessId $process.Id)) {
+                try {
+                    $pattern = $candidate.GetCurrentPattern([System.Windows.Automation.WindowPattern]::Pattern)
+                    if ($candidate.Current.Name -eq 'MangaMeeya Next' -and
+                        $pattern.Current.WindowVisualState -eq [System.Windows.Automation.WindowVisualState]::Normal) {
+                        return $true
+                    }
+                }
+                catch { }
+            }
+            return $null
+        } | Out-Null
+    }
+    # 最大化状態からの復帰後に取得した通常矩形を基準とし、最後に元の表示状態へ戻す。
+    $initialWindowBounds = Get-CurrentWindowBounds -ProcessId $process.Id
+    $smallerWindowWidth = [Math]::Max(240, [int][Math]::Floor($initialWindowBounds.Width * 0.70))
+    $smallerWindowHeight = [Math]::Max(240, [int][Math]::Floor($initialWindowBounds.Height * 0.70))
+    if ($smallerWindowWidth -ge $initialWindowBounds.Width -or
+        $smallerWindowHeight -ge $initialWindowBounds.Height) {
+        throw "A-10のリサイズ幅を確保できません。初期サイズ=$($initialWindowBounds.Width)x$($initialWindowBounds.Height)"
+    }
+
+    foreach ($resizeCase in @(
+        [pscustomobject]@{ Name = 'ウィンドウに合わせる'; Id = 'FitWindowMenuItem'; Width = $smallerWindowWidth; Height = $smallerWindowHeight },
+        [pscustomobject]@{ Name = '幅に合わせる'; Id = 'FitWidthMenuItem'; Width = $initialWindowBounds.Width; Height = $initialWindowBounds.Height },
+        [pscustomobject]@{ Name = '高さに合わせる'; Id = 'FitHeightMenuItem'; Width = $smallerWindowWidth; Height = $smallerWindowHeight }
+    )) {
+        Expand-MenuItem -MainWindow $mainWindow -AutomationId 'ZoomMenuItem'
+        Invoke-MenuItem -MainWindow $mainWindow -AutomationId $resizeCase.Id
+        $beforeStatus = Wait-ForZoomStatus -ProcessId $process.Id -Pattern '^倍率:\s*[0-9,]+%$' -Description "$($resizeCase.Name)のリサイズ前倍率"
+        $beforePercent = [int]([regex]::Match($beforeStatus, '[0-9,]+(?=%$)').Value.Replace(',', ''))
+
+        $resizedBounds = Set-ProcessWindowSize -ProcessId $process.Id -Width $resizeCase.Width -Height $resizeCase.Height
+        $afterPercent = Wait-ForZoomChange -ProcessId $process.Id -PreviousPercent $beforePercent -Description "$($resizeCase.Name)のリサイズ後倍率再計算"
+        Write-Host "[成功] A-10 $($resizeCase.Name): $beforePercent% → $afterPercent% ($($resizedBounds.Width)x$($resizedBounds.Height))"
+    }
+
+    # 原寸表示はウィンドウサイズを変えても100%を維持し、最後に初期サイズへ戻す。
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'ZoomMenuItem'
+    Invoke-MenuItem -MainWindow $mainWindow -AutomationId 'OriginalSizeMenuItem'
+    Wait-ForZoomStatus -ProcessId $process.Id -Pattern '^倍率:\s*100%$' -Description '原寸表示のリサイズ前倍率' | Out-Null
+    Set-ProcessWindowSize -ProcessId $process.Id -Width $initialWindowBounds.Width -Height $initialWindowBounds.Height | Out-Null
+    Wait-ForZoomStatus -ProcessId $process.Id -Pattern '^倍率:\s*100%$' -Description '原寸表示のリサイズ後倍率' | Out-Null
+
+    # 指定倍率（拡大/縮小で設定したCustom）はリサイズ後も維持されることを確認する。
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'ZoomMenuItem'
+    Invoke-MenuItem -MainWindow $mainWindow -AutomationId 'ZoomInMenuItem'
+    $customBeforeStatus = Wait-ForZoomStatus -ProcessId $process.Id -Pattern '^倍率:\s*[0-9,]+%$' -Description '指定倍率のリサイズ前表示'
+    $customBeforePercent = Get-CurrentZoomPercent -ProcessId $process.Id
+    if ($null -eq $customBeforePercent -or $customBeforePercent -le 100) {
+        throw "拡大コマンドで指定倍率へ移行しませんでした。表示=$customBeforeStatus"
+    }
+    Set-ProcessWindowSize -ProcessId $process.Id -Width $smallerWindowWidth -Height $smallerWindowHeight | Out-Null
+    $customExpectedPattern = '^倍率:\s*' + [regex]::Escape($customBeforePercent.ToString()) + '%$'
+    Wait-ForZoomStatus -ProcessId $process.Id -Pattern $customExpectedPattern -Description '指定倍率の縮小リサイズ後維持' | Out-Null
+    Set-ProcessWindowSize -ProcessId $process.Id -Width $initialWindowBounds.Width -Height $initialWindowBounds.Height | Out-Null
+    Wait-ForZoomStatus -ProcessId $process.Id -Pattern $customExpectedPattern -Description '指定倍率の元サイズ復帰後維持' | Out-Null
+    Write-Host "[成功] A-10 指定倍率はリサイズ後も$customBeforePercent%を維持"
+
+    # 後続のサムネイル・ページ移動テストに影響しないよう倍率を原寸へ戻す。
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'ZoomMenuItem'
+    Invoke-MenuItem -MainWindow $mainWindow -AutomationId 'OriginalSizeMenuItem'
+    Wait-ForZoomStatus -ProcessId $process.Id -Pattern '^倍率:\s*100%$' -Description '指定倍率テスト後の原寸復帰' | Out-Null
+    if ($initialWindowVisualState -eq [System.Windows.Automation.WindowVisualState]::Maximized) {
+        $restoreWindow = Wait-For -TimeoutSeconds 8 -Description 'A-10の表示状態復元対象' -Condition {
+            foreach ($candidate in (Get-ProcessWindows -ProcessId $process.Id)) {
+                if ($candidate.Current.Name -eq 'MangaMeeya Next') { return $candidate }
+            }
+            return $null
+        }
+        $restoreWindow.GetCurrentPattern([System.Windows.Automation.WindowPattern]::Pattern).SetWindowVisualState(
+            [System.Windows.Automation.WindowVisualState]::Maximized)
+        Wait-For -TimeoutSeconds 8 -Description 'A-10の最大化状態復元' -Condition {
+            foreach ($candidate in (Get-ProcessWindows -ProcessId $process.Id)) {
+                try {
+                    $pattern = $candidate.GetCurrentPattern([System.Windows.Automation.WindowPattern]::Pattern)
+                    if ($candidate.Current.Name -eq 'MangaMeeya Next' -and
+                        $pattern.Current.WindowVisualState -eq [System.Windows.Automation.WindowVisualState]::Maximized) {
+                        return $true
+                    }
+                }
+                catch { }
+            }
+            return $null
+        } | Out-Null
+    }
+    Write-Host '[成功] A-10 原寸表示はリサイズ後も100%を維持'
+    Write-Host '[成功] A-10 初期ウィンドウサイズ・表示状態へ復元'
+
+    $thumbnailSelectionStatus = Invoke-ThumbnailSelectionSmokeTest -MainWindow $mainWindow -ProcessId $process.Id -PageCount $PageCount
+    Write-Host "[成功] MainWindow/GetImageAsync経由のサムネイル一覧・2ページ目選択: $thumbnailSelectionStatus"
+
+    $originalFixedMoveCounts = Read-FixedMoveCounts -MainWindow $mainWindow -ProcessId $process.Id
+    $fixedMoveCountsChanged = $true
+    Set-FixedMoveCounts -MainWindow $mainWindow -ProcessId $process.Id -Small 2 -Medium 4 -Large 6
+    $fixedMoveCounts = Read-FixedMoveCounts -MainWindow $mainWindow -ProcessId $process.Id
+    if ($fixedMoveCounts.Small -ne 2 -or $fixedMoveCounts.Medium -ne 4 -or $fixedMoveCounts.Large -ne 6) {
+        throw "固定移動設定の保存・再読込結果が一致しません。"
+    }
+    Write-Host "[成功] 固定移動設定の保存・再読込: 小=2 / 中=4 / 大=6"
+
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'ViewMenuItem'
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'PageDisplayMenuItem'
+    Ensure-MenuItemChecked -MainWindow $mainWindow -AutomationId 'SpreadPageMenuItem'
+
+    # 設定メニューのToggleStateだけでなく、アプリが見開きレイアウトへ反映したことも確認する。
+    # テスト画像はすべて縦長BMPなので、ページ状態が「N-N / 1200」にならなければ
+    # 固定移動の期待値（設定値×2ページ）を評価してはいけない。
+    $spreadStatus = Wait-For -TimeoutSeconds 15 -Description '見開き表示への切り替え' -Condition {
+        $status = Get-CurrentPageStatusText -ProcessId $process.Id
+        $expectedPattern = "^ページ:\s*\d+-\d+\s*/\s*$PageCount$"
+        if ($status -match $expectedPattern) { return $status }
+        return $null
+    }
+    Write-Host "[成功] 見開き表示を確認: $spreadStatus"
+
+    # ページ送りのUIイベント経路をUI Automationから通し、表示状態まで確認する。
+    # 表紙単独をOFFに固定し、全ページ縦長のテスト書庫で2ページ単位の移動を検証する。
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'ViewMenuItem'
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'PageDisplayMenuItem'
+    Ensure-MenuItemUnchecked -MainWindow $mainWindow -AutomationId 'CoverAloneMenuItem'
+    $firstPagePattern = '^ページ:\s*1-2\s*/\s*' + $PageCount + '$'
+    $secondPagePattern = '^ページ:\s*3-4\s*/\s*' + $PageCount + '$'
+    $gotoFiftyPattern = '^ページ:\s*49-50\s*/\s*' + $PageCount + '$'
+    $gotoFiftyTwoPattern = '^ページ:\s*51-52\s*/\s*' + $PageCount + '$'
+    if (($PageCount % 2) -eq 0) {
+        $lastPagePattern = '^ページ:\s*' + ($PageCount - 1) + '-' + $PageCount + '\s*/\s*' + $PageCount + '$'
+    }
+    else {
+        $lastPagePattern = '^ページ:\s*' + $PageCount + '\s*/\s*' + $PageCount + '$'
+    }
+
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'FirstPageMenuItem'
+    $firstNavigationStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $firstPagePattern -Description '表紙単独OFF後の先頭ページ'
+    Write-Host "[成功] 表紙単独OFF後の先頭ページ: $firstNavigationStatus"
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'NextPageMenuItem'
+    $nextNavigationStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $secondPagePattern -Description '次ページ移動'
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'PreviousPageMenuItem'
+    $previousNavigationStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $firstPagePattern -Description '前ページ移動'
+    Write-Host "[成功] 先頭／次／前ページ移動: $firstNavigationStatus → $nextNavigationStatus → $previousNavigationStatus"
+
+    # 最終ページ判定中に表示モードを切り替え、古い要求が後から表示位置を上書きしないことを確認する。
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'LastPageMenuItem'
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'ViewMenuItem'
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'PageDisplayMenuItem'
+    Ensure-MenuItemChecked -MainWindow $mainWindow -AutomationId 'SinglePageMenuItem'
+    $singlePagePattern = '^ページ:\s*\d+\s*/\s*' + $PageCount + '$'
+    $singlePageStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $singlePagePattern -Description 'ページ移動中の単ページ表示への切替'
+    $singlePageExactPattern = '^' + [regex]::Escape($singlePageStatus) + '$'
+    Assert-PageStatusStable -ProcessId $process.Id -Pattern $singlePageExactPattern -Description '単ページ表示切替後のページ位置'
+
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'ViewMenuItem'
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'PageDisplayMenuItem'
+    Ensure-MenuItemChecked -MainWindow $mainWindow -AutomationId 'SpreadPageMenuItem'
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'ViewMenuItem'
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'PageDisplayMenuItem'
+    Ensure-MenuItemUnchecked -MainWindow $mainWindow -AutomationId 'CoverAloneMenuItem'
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'FirstPageMenuItem'
+    Wait-ForPageStatus -ProcessId $process.Id -Pattern $firstPagePattern -Description '見開き表示への復帰' | Out-Null
+
+    Invoke-InvalidPageNumberAndCancel -MainWindow $mainWindow -ProcessId $process.Id -PageCount $PageCount
+    Set-PageNumber -MainWindow $mainWindow -ProcessId $process.Id -PageNumber 50
+    $gotoFiftyStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $gotoFiftyPattern -Description 'ページ番号指定'
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'NextPageMenuItem'
+    $gotoNextStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $gotoFiftyTwoPattern -Description 'ページ指定後の次ページ'
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'PreviousPageMenuItem'
+    $gotoPreviousStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $gotoFiftyPattern -Description 'ページ指定後の前ページ'
+    Write-Host "[成功] ページ番号指定・前後移動: $gotoFiftyStatus → $gotoNextStatus → $gotoPreviousStatus"
+
+    # 全ページ判定を伴うページ指定・最終ページ要求へ、すぐに先頭ページ要求を重ねる。
+    # 古い非同期要求が遅れて完了しても、最新の先頭ページ位置を上書きしないことを確認する。
+    Set-PageNumber -MainWindow $mainWindow -ProcessId $process.Id -PageNumber $PageCount
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'FirstPageMenuItem'
+    Assert-PageStatusStable -ProcessId $process.Id -Pattern $firstPagePattern -Description '後続の先頭ページ要求（ページ番号指定のキャンセル）'
+
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'LastPageMenuItem'
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'FirstPageMenuItem'
+    Assert-PageStatusStable -ProcessId $process.Id -Pattern $firstPagePattern -Description '後続の先頭ページ要求（最終ページ移動のキャンセル）'
+
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'LastPageMenuItem'
+    $lastNavigationStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $lastPagePattern -Description '最終ページ移動'
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'FirstPageMenuItem'
+    $firstAfterLastStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $firstPagePattern -Description '最終ページ移動後の先頭ページ'
+    Write-Host "[成功] 最終ページ移動: $lastNavigationStatus → $firstAfterLastStatus"
+
+    $slider = Find-ByAutomationId -Parent $mainWindow -AutomationId 'PageSeekSlider'
+    if ($null -eq $slider) { throw 'ページシークスライダーが見つかりません。' }
+    $range = $slider.GetCurrentPattern([System.Windows.Automation.RangeValuePattern]::Pattern)
+    if ($range.Current.IsReadOnly) { throw 'ページシークスライダーが読み取り専用です。' }
+
+    $seekValues = @(
+        [int]($PageCount * 0.18),
+        [int]($PageCount * 0.82),
+        [int]($PageCount * 0.34),
+        [int]($PageCount * 0.91),
+        [int]($PageCount * 0.75)
+    )
+    foreach ($value in $seekValues) {
+        $range.SetValue([double][Math]::Max(2, [Math]::Min($PageCount, $value)))
+    }
+
+    # 最後の75%指定はページ番号へ正規化され、見開きではそのページを含む表示単位へ移動する。
+    # 縦長画像・表紙単独OFFなので、偶数ページ指定なら直前の奇数ページからの見開きになる。
+    $seekTargetPage = [int]($PageCount * 0.75)
+    $seekTargetPage = [Math]::Max(2, [Math]::Min($PageCount, $seekTargetPage))
+    $expectedSeekStartPage = if (($seekTargetPage % 2) -eq 0) {
+        $seekTargetPage - 1
+    }
+    else {
+        $seekTargetPage
+    }
+    $expectedSeekEndPage = [Math]::Min($expectedSeekStartPage + 1, $PageCount)
+    $expectedSeekPattern = '^ページ:\s*{0}-{1}\s*/\s*{2}$' -f $expectedSeekStartPage, $expectedSeekEndPage, $PageCount
+    $finalStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $expectedSeekPattern -Description '連続シーク後の最終指定ページを含む表示単位'
+    Assert-PageStatusStable -ProcessId $process.Id -Pattern $expectedSeekPattern -Description '高速連続シーク後の最終表示位置'
+    $fixedMoveLevels = @(
+        [pscustomobject]@{ Name = "固定移動・小"; ParentId = "FixedMoveSmallMenuItem"; ForwardId = "FixedMoveSmallForwardMenuItem"; BackwardId = "FixedMoveSmallBackwardMenuItem"; Pages = $fixedMoveCounts.Small },
+        [pscustomobject]@{ Name = "固定移動・中"; ParentId = "FixedMoveMediumMenuItem"; ForwardId = "FixedMoveMediumForwardMenuItem"; BackwardId = "FixedMoveMediumBackwardMenuItem"; Pages = $fixedMoveCounts.Medium },
+        [pscustomobject]@{ Name = "固定移動・大"; ParentId = "FixedMoveLargeMenuItem"; ForwardId = "FixedMoveLargeForwardMenuItem"; BackwardId = "FixedMoveLargeBackwardMenuItem"; Pages = $fixedMoveCounts.Large }
+    )
+    foreach ($level in $fixedMoveLevels) {
+        $beforeStatus = Wait-For -TimeoutSeconds 8 -Description "$($level.Name) 実行前のページ状態" -Condition {
+            $currentStatus = Get-CurrentPageStatusText -ProcessId $process.Id
+            if (-not [string]::IsNullOrWhiteSpace($currentStatus)) { return $currentStatus }
+            return $null
+        }
+        $beforePage = Get-PageStartNumber -StatusText $beforeStatus
+        $pageDelta = [int]$level.Pages * 2
+        if ($beforePage + $pageDelta -gt $PageCount) {
+            Write-Warning "$($level.Name) は設定枚数が大きく、テスト書庫の末尾を越えるため移動確認をスキップ"
+            continue
+        }
+
+        Invoke-NestedMenuItem -MainWindow $mainWindow -TopLevelAutomationId 'NavigationMenuItem' -ParentAutomationId $level.ParentId -ChildAutomationId $level.ForwardId
+        $expectedForwardPage = $beforePage + $pageDelta
+        $script:UiSmokeLastObservedStatus = '(未取得)'
+        try {
+            $forwardStatus = Wait-For -TimeoutSeconds 30 -Description "$($level.Name) の進む動作" -Condition {
+                $name = Get-CurrentPageStatusText -ProcessId $process.Id
+                if (-not [string]::IsNullOrWhiteSpace($name)) { $script:UiSmokeLastObservedStatus = $name }
+                $match = [regex]::Match([string]$name, "^ページ:\s*(\d+)")
+                if ($match.Success -and [int]$match.Groups[1].Value -eq $expectedForwardPage) { return $name }
+                return $null
+            }
+        }
+        catch {
+            throw "$($level.Name) の進む動作を確認できませんでした。開始=$beforeStatus / 期待ページ=$expectedForwardPage / 最終観測=$script:UiSmokeLastObservedStatus。UIA操作またはページ移動処理を確認してください。原因: $($_.Exception.Message)"
+        }
+
+        Invoke-NestedMenuItem -MainWindow $mainWindow -TopLevelAutomationId 'NavigationMenuItem' -ParentAutomationId $level.ParentId -ChildAutomationId $level.BackwardId
+        $script:UiSmokeLastObservedStatus = '(未取得)'
+        try {
+            $returnedStatus = Wait-For -TimeoutSeconds 30 -Description "$($level.Name) の戻る動作" -Condition {
+                $name = Get-CurrentPageStatusText -ProcessId $process.Id
+                if (-not [string]::IsNullOrWhiteSpace($name)) { $script:UiSmokeLastObservedStatus = $name }
+                $match = [regex]::Match([string]$name, "^ページ:\s*(\d+)")
+                if ($match.Success -and [int]$match.Groups[1].Value -eq $beforePage) { return $name }
+                return $null
+            }
+        }
+        catch {
+            throw "$($level.Name) の戻る動作を確認できませんでした。開始=$beforeStatus / 期待ページ=$beforePage / 最終観測=$script:UiSmokeLastObservedStatus。UIA操作またはページ移動処理を確認してください。原因: $($_.Exception.Message)"
+        }
+        Write-Host "[成功] $($level.Name) の進む／戻る（$($level.Pages)表示単位）: $forwardStatus → $returnedStatus"
+    }
+
+    Set-FixedMoveCounts -MainWindow $mainWindow -ProcessId $process.Id -Small $originalFixedMoveCounts.Small -Medium $originalFixedMoveCounts.Medium -Large $originalFixedMoveCounts.Large
+    $fixedMoveCountsChanged = $false
+    $restoredFixedMoveCounts = Read-FixedMoveCounts -MainWindow $mainWindow -ProcessId $process.Id
+    if ($restoredFixedMoveCounts.Small -ne $originalFixedMoveCounts.Small -or
+        $restoredFixedMoveCounts.Medium -ne $originalFixedMoveCounts.Medium -or
+        $restoredFixedMoveCounts.Large -ne $originalFixedMoveCounts.Large) {
+        throw "元の固定移動設定を復元できませんでした。"
+    }
+    Write-Host "[成功] 元の固定移動設定を復元"
+
+    Assert-NoErrorDialog -ProcessId $process.Id -Stage "固定移動"
+    Write-Host "[成功] 固定移動・小中大の進む／戻る"
+
+    Assert-NoErrorDialog -ProcessId $process.Id -Stage '連続シーク'
+    Write-Host "[成功] 見開き表示と高速連続シーク: $finalStatus"
+    Write-Host '[成功] ページ移動エラーダイアログなし'
+
+    # 最終ページ判定中に別書庫を開き、旧書庫の遅延結果が新書庫へ混入しないことを確認する。
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'LastPageMenuItem'
+    Open-TestArchive -MainWindow $mainWindow -ProcessId $process.Id -ArchivePath $alternateArchivePath
+    $alternateFirstPagePattern = '^ページ:\s*1-2\s*/\s*' + $alternatePageCount + '$'
+    $alternateLoadedStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $alternateFirstPagePattern -Description 'ページ移動中の別書庫への切替'
+    Assert-PageStatusStable -ProcessId $process.Id -Pattern $alternateFirstPagePattern -Description '別書庫切替後のページ位置'
+    Write-Host "[成功] 最終ページ移動中の書庫切替: $alternateLoadedStatus"
+
+    Invoke-ToolbarCustomizationSmokeTest -MainWindow $mainWindow -ProcessId $process.Id
+
+    if (-not $process.CloseMainWindow()) { throw 'メインウィンドウへ終了要求を送信できませんでした。' }
+    if (-not $process.WaitForExit(20000)) { throw 'アプリが20秒以内に終了しませんでした。' }
+    Write-Host '[成功] アプリ正常終了'
+
+    if (-not (Test-Path -LiteralPath $settingsFilePath -PathType Leaf)) {
+        throw "終了時にsettings.jsonが保存されていません: $settingsFilePath"
+    }
+    $savedSettings = Get-Content -LiteralPath $settingsFilePath -Raw | ConvertFrom-Json
+    if ($savedSettings.Toolbar.DisplayMode -ne 'TextOnly') {
+        throw "ツールバー表示形式がsettings.jsonへ保存されていません: $($savedSettings.Toolbar.DisplayMode)"
+    }
+    $savedThumbnailButton = @($savedSettings.Toolbar.Buttons | Where-Object { $_.CommandId -eq 'ShowThumbnails' })
+    if ($savedThumbnailButton.Count -ne 1 -or -not [bool]$savedThumbnailButton[0].IsVisible) {
+        throw 'ShowThumbnailsの表示状態がsettings.jsonへ保存されていません。'
+    }
+    Write-Host '[成功] ツールバー設定をsettings.jsonへ保存'
+}
+catch {
+    $testFailed = $true
+    throw
+}
+finally {
+    if ($fixedMoveCountsChanged -and $null -ne $originalFixedMoveCounts -and $null -ne $process) {
+        try {
+            if (-not $process.HasExited) {
+                Set-FixedMoveCounts -MainWindow $mainWindow -ProcessId $process.Id -Small $originalFixedMoveCounts.Small -Medium $originalFixedMoveCounts.Medium -Large $originalFixedMoveCounts.Large
+                $fixedMoveCountsChanged = $false
+                Write-Host "[復元] 元の固定移動設定へ戻しました"
+            }
+        }
+        catch { Write-Warning "元の固定移動設定を自動復元できませんでした。設定画面から元の値へ戻してください: $($_.Exception.Message)" }
+    }
+    if ($null -ne $process) {
+        try {
+            if (-not $process.HasExited) {
+                $process.Kill()
+                $process.WaitForExit(5000) | Out-Null
+            }
+        }
+        catch { }
+        $process.Dispose()
+    }
+
+    if ($settingsSnapshotCaptured) {
+        $settingsRestoreSucceeded = $false
+        try {
+            if (Test-Path -LiteralPath $settingsDirectory) {
+                Remove-Item -LiteralPath $settingsDirectory -Recurse -Force
+            }
+            if ($settingsDirectoryExisted) {
+                $appDataRoot = Split-Path -Parent $settingsDirectory
+                New-Item -ItemType Directory -Path $appDataRoot -Force | Out-Null
+                if (-not (Test-Path -LiteralPath $settingsBackupDirectory -PathType Container)) {
+                    throw "設定バックアップが見つかりません: $settingsBackupDirectory"
+                }
+                Copy-Item -LiteralPath $settingsBackupDirectory -Destination $appDataRoot -Recurse -Force
+            }
+            $settingsRestoreSucceeded = $true
+            Write-Host '[復元] MangaMeeyaNextの設定フォルダー全体をテスト開始前の状態へ復元'
+        }
+        catch {
+            $testFailed = $true
+            Write-Warning "設定フォルダーの自動復元に失敗しました。バックアップを削除せず保持します: $settingsBackupDirectory"
+            throw "設定フォルダーの復元に失敗しました。バックアップを手動で確認してください: $settingsBackupDirectory。原因: $($_.Exception.Message)"
+        }
+        finally {
+            if ($settingsRestoreSucceeded) {
+                $backupParent = Split-Path -Parent $settingsBackupDirectory
+                if (Test-Path -LiteralPath $backupParent) {
+                    Remove-Item -LiteralPath $backupParent -Recurse -Force -ErrorAction SilentlyContinue
+                }
+            }
+        }
+    }
+
+    if (-not $KeepArtifacts -and -not $testFailed -and (Test-Path -LiteralPath $workDirectory)) {
+        Remove-Item -LiteralPath $workDirectory -Recurse -Force
+    }
+    elseif (Test-Path -LiteralPath $workDirectory) {
+        Write-Host 'テスト用書庫を調査用に残しました。'
+    }
+}
+ }
     )) {
         Expand-MenuItem -MainWindow $mainWindow -AutomationId 'ZoomMenuItem'
         Invoke-MenuItem -MainWindow $mainWindow -AutomationId $zoomCase.Id
         $zoomStatus = Wait-ForZoomStatus -ProcessId $process.Id -Pattern $zoomCase.Pattern -Description "$($zoomCase.Name)の倍率表示更新"
+        if ($zoomCase.Id -eq 'FitWidthMenuItem') {
+            $singlePageFitWidthPercent = Get-CurrentZoomPercent -ProcessId $process.Id
+        }
+        elseif ($zoomCase.Id -eq 'FitHeightMenuItem') {
+            $singlePageFitHeightPercent = Get-CurrentZoomPercent -ProcessId $process.Id
+        }
+        Write-Host "[成功] $($zoomCase.Name): $zoomStatus"
+    }
+
+    # A-10: 実ウィンドウ外形を変更し、ImageViewport_SizeChanged経由で倍率が再計算されることを確認する。
+    # 2x3テスト画像を使い、フィット3方式は十分なサイズ差で倍率表示が変化することを検証する。
+    $initialWindow = Wait-For -TimeoutSeconds 8 -Description 'A-10の初期ウィンドウ状態' -Condition {
+        foreach ($candidate in (Get-ProcessWindows -ProcessId $process.Id)) {
+            if ($candidate.Current.Name -eq 'MangaMeeya Next') { return $candidate }
+        }
+        return $null
+    }
+    $initialWindowPattern = $initialWindow.GetCurrentPattern([System.Windows.Automation.WindowPattern]::Pattern)
+    $initialWindowVisualState = $initialWindowPattern.Current.WindowVisualState
+    if ($initialWindowVisualState -eq [System.Windows.Automation.WindowVisualState]::Minimized) {
+        throw 'A-10の自動テスト開始時にメインウィンドウが最小化されています。通常表示で起動してください。'
+    }
+    if ($initialWindowVisualState -ne [System.Windows.Automation.WindowVisualState]::Normal) {
+        $initialWindowPattern.SetWindowVisualState([System.Windows.Automation.WindowVisualState]::Normal)
+        Wait-For -TimeoutSeconds 8 -Description 'A-10の通常ウィンドウ復帰' -Condition {
+            foreach ($candidate in (Get-ProcessWindows -ProcessId $process.Id)) {
+                try {
+                    $pattern = $candidate.GetCurrentPattern([System.Windows.Automation.WindowPattern]::Pattern)
+                    if ($candidate.Current.Name -eq 'MangaMeeya Next' -and
+                        $pattern.Current.WindowVisualState -eq [System.Windows.Automation.WindowVisualState]::Normal) {
+                        return $true
+                    }
+                }
+                catch { }
+            }
+            return $null
+        } | Out-Null
+    }
+    # 最大化状態からの復帰後に取得した通常矩形を基準とし、最後に元の表示状態へ戻す。
+    $initialWindowBounds = Get-CurrentWindowBounds -ProcessId $process.Id
+    $smallerWindowWidth = [Math]::Max(240, [int][Math]::Floor($initialWindowBounds.Width * 0.70))
+    $smallerWindowHeight = [Math]::Max(240, [int][Math]::Floor($initialWindowBounds.Height * 0.70))
+    if ($smallerWindowWidth -ge $initialWindowBounds.Width -or
+        $smallerWindowHeight -ge $initialWindowBounds.Height) {
+        throw "A-10のリサイズ幅を確保できません。初期サイズ=$($initialWindowBounds.Width)x$($initialWindowBounds.Height)"
+    }
+
+    foreach ($resizeCase in @(
+        [pscustomobject]@{ Name = 'ウィンドウに合わせる'; Id = 'FitWindowMenuItem'; Width = $smallerWindowWidth; Height = $smallerWindowHeight },
+        [pscustomobject]@{ Name = '幅に合わせる'; Id = 'FitWidthMenuItem'; Width = $initialWindowBounds.Width; Height = $initialWindowBounds.Height },
+        [pscustomobject]@{ Name = '高さに合わせる'; Id = 'FitHeightMenuItem'; Width = $smallerWindowWidth; Height = $smallerWindowHeight }
+    )) {
+        Expand-MenuItem -MainWindow $mainWindow -AutomationId 'ZoomMenuItem'
+        Invoke-MenuItem -MainWindow $mainWindow -AutomationId $resizeCase.Id
+        $beforeStatus = Wait-ForZoomStatus -ProcessId $process.Id -Pattern '^倍率:\s*[0-9,]+%$' -Description "$($resizeCase.Name)のリサイズ前倍率"
+        $beforePercent = [int]([regex]::Match($beforeStatus, '[0-9,]+(?=%$)').Value.Replace(',', ''))
+
+        $resizedBounds = Set-ProcessWindowSize -ProcessId $process.Id -Width $resizeCase.Width -Height $resizeCase.Height
+        $afterPercent = Wait-ForZoomChange -ProcessId $process.Id -PreviousPercent $beforePercent -Description "$($resizeCase.Name)のリサイズ後倍率再計算"
+        Write-Host "[成功] A-10 $($resizeCase.Name): $beforePercent% → $afterPercent% ($($resizedBounds.Width)x$($resizedBounds.Height))"
+    }
+
+    # 原寸表示はウィンドウサイズを変えても100%を維持し、最後に初期サイズへ戻す。
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'ZoomMenuItem'
+    Invoke-MenuItem -MainWindow $mainWindow -AutomationId 'OriginalSizeMenuItem'
+    Wait-ForZoomStatus -ProcessId $process.Id -Pattern '^倍率:\s*100%$' -Description '原寸表示のリサイズ前倍率' | Out-Null
+    Set-ProcessWindowSize -ProcessId $process.Id -Width $initialWindowBounds.Width -Height $initialWindowBounds.Height | Out-Null
+    Wait-ForZoomStatus -ProcessId $process.Id -Pattern '^倍率:\s*100%$' -Description '原寸表示のリサイズ後倍率' | Out-Null
+
+    # 指定倍率（拡大/縮小で設定したCustom）はリサイズ後も維持されることを確認する。
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'ZoomMenuItem'
+    Invoke-MenuItem -MainWindow $mainWindow -AutomationId 'ZoomInMenuItem'
+    $customBeforeStatus = Wait-ForZoomStatus -ProcessId $process.Id -Pattern '^倍率:\s*[0-9,]+%$' -Description '指定倍率のリサイズ前表示'
+    $customBeforePercent = Get-CurrentZoomPercent -ProcessId $process.Id
+    if ($null -eq $customBeforePercent -or $customBeforePercent -le 100) {
+        throw "拡大コマンドで指定倍率へ移行しませんでした。表示=$customBeforeStatus"
+    }
+    Set-ProcessWindowSize -ProcessId $process.Id -Width $smallerWindowWidth -Height $smallerWindowHeight | Out-Null
+    $customExpectedPattern = '^倍率:\s*' + [regex]::Escape($customBeforePercent.ToString()) + '%$'
+    Wait-ForZoomStatus -ProcessId $process.Id -Pattern $customExpectedPattern -Description '指定倍率の縮小リサイズ後維持' | Out-Null
+    Set-ProcessWindowSize -ProcessId $process.Id -Width $initialWindowBounds.Width -Height $initialWindowBounds.Height | Out-Null
+    Wait-ForZoomStatus -ProcessId $process.Id -Pattern $customExpectedPattern -Description '指定倍率の元サイズ復帰後維持' | Out-Null
+    Write-Host "[成功] A-10 指定倍率はリサイズ後も$customBeforePercent%を維持"
+
+    # 後続のサムネイル・ページ移動テストに影響しないよう倍率を原寸へ戻す。
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'ZoomMenuItem'
+    Invoke-MenuItem -MainWindow $mainWindow -AutomationId 'OriginalSizeMenuItem'
+    Wait-ForZoomStatus -ProcessId $process.Id -Pattern '^倍率:\s*100%$' -Description '指定倍率テスト後の原寸復帰' | Out-Null
+    if ($initialWindowVisualState -eq [System.Windows.Automation.WindowVisualState]::Maximized) {
+        $restoreWindow = Wait-For -TimeoutSeconds 8 -Description 'A-10の表示状態復元対象' -Condition {
+            foreach ($candidate in (Get-ProcessWindows -ProcessId $process.Id)) {
+                if ($candidate.Current.Name -eq 'MangaMeeya Next') { return $candidate }
+            }
+            return $null
+        }
+        $restoreWindow.GetCurrentPattern([System.Windows.Automation.WindowPattern]::Pattern).SetWindowVisualState(
+            [System.Windows.Automation.WindowVisualState]::Maximized)
+        Wait-For -TimeoutSeconds 8 -Description 'A-10の最大化状態復元' -Condition {
+            foreach ($candidate in (Get-ProcessWindows -ProcessId $process.Id)) {
+                try {
+                    $pattern = $candidate.GetCurrentPattern([System.Windows.Automation.WindowPattern]::Pattern)
+                    if ($candidate.Current.Name -eq 'MangaMeeya Next' -and
+                        $pattern.Current.WindowVisualState -eq [System.Windows.Automation.WindowVisualState]::Maximized) {
+                        return $true
+                    }
+                }
+                catch { }
+            }
+            return $null
+        } | Out-Null
+    }
+    Write-Host '[成功] A-10 原寸表示はリサイズ後も100%を維持'
+    Write-Host '[成功] A-10 初期ウィンドウサイズ・表示状態へ復元'
+
+    $thumbnailSelectionStatus = Invoke-ThumbnailSelectionSmokeTest -MainWindow $mainWindow -ProcessId $process.Id -PageCount $PageCount
+    Write-Host "[成功] MainWindow/GetImageAsync経由のサムネイル一覧・2ページ目選択: $thumbnailSelectionStatus"
+
+    $originalFixedMoveCounts = Read-FixedMoveCounts -MainWindow $mainWindow -ProcessId $process.Id
+    $fixedMoveCountsChanged = $true
+    Set-FixedMoveCounts -MainWindow $mainWindow -ProcessId $process.Id -Small 2 -Medium 4 -Large 6
+    $fixedMoveCounts = Read-FixedMoveCounts -MainWindow $mainWindow -ProcessId $process.Id
+    if ($fixedMoveCounts.Small -ne 2 -or $fixedMoveCounts.Medium -ne 4 -or $fixedMoveCounts.Large -ne 6) {
+        throw "固定移動設定の保存・再読込結果が一致しません。"
+    }
+    Write-Host "[成功] 固定移動設定の保存・再読込: 小=2 / 中=4 / 大=6"
+
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'ViewMenuItem'
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'PageDisplayMenuItem'
+    Ensure-MenuItemChecked -MainWindow $mainWindow -AutomationId 'SpreadPageMenuItem'
+
+    # 設定メニューのToggleStateだけでなく、アプリが見開きレイアウトへ反映したことも確認する。
+    # テスト画像はすべて縦長BMPなので、ページ状態が「N-N / 1200」にならなければ
+    # 固定移動の期待値（設定値×2ページ）を評価してはいけない。
+    $spreadStatus = Wait-For -TimeoutSeconds 15 -Description '見開き表示への切り替え' -Condition {
+        $status = Get-CurrentPageStatusText -ProcessId $process.Id
+        $expectedPattern = "^ページ:\s*\d+-\d+\s*/\s*$PageCount$"
+        if ($status -match $expectedPattern) { return $status }
+        return $null
+    }
+    Write-Host "[成功] 見開き表示を確認: $spreadStatus"
+
+    # ページ送りのUIイベント経路をUI Automationから通し、表示状態まで確認する。
+    # 表紙単独をOFFに固定し、全ページ縦長のテスト書庫で2ページ単位の移動を検証する。
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'ViewMenuItem'
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'PageDisplayMenuItem'
+    Ensure-MenuItemUnchecked -MainWindow $mainWindow -AutomationId 'CoverAloneMenuItem'
+    $firstPagePattern = '^ページ:\s*1-2\s*/\s*' + $PageCount + '$'
+    $secondPagePattern = '^ページ:\s*3-4\s*/\s*' + $PageCount + '$'
+    $gotoFiftyPattern = '^ページ:\s*49-50\s*/\s*' + $PageCount + '$'
+    $gotoFiftyTwoPattern = '^ページ:\s*51-52\s*/\s*' + $PageCount + '$'
+    if (($PageCount % 2) -eq 0) {
+        $lastPagePattern = '^ページ:\s*' + ($PageCount - 1) + '-' + $PageCount + '\s*/\s*' + $PageCount + '$'
+    }
+    else {
+        $lastPagePattern = '^ページ:\s*' + $PageCount + '\s*/\s*' + $PageCount + '$'
+    }
+
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'FirstPageMenuItem'
+    $firstNavigationStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $firstPagePattern -Description '表紙単独OFF後の先頭ページ'
+    Write-Host "[成功] 表紙単独OFF後の先頭ページ: $firstNavigationStatus"
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'NextPageMenuItem'
+    $nextNavigationStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $secondPagePattern -Description '次ページ移動'
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'PreviousPageMenuItem'
+    $previousNavigationStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $firstPagePattern -Description '前ページ移動'
+    Write-Host "[成功] 先頭／次／前ページ移動: $firstNavigationStatus → $nextNavigationStatus → $previousNavigationStatus"
+
+    # 最終ページ判定中に表示モードを切り替え、古い要求が後から表示位置を上書きしないことを確認する。
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'LastPageMenuItem'
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'ViewMenuItem'
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'PageDisplayMenuItem'
+    Ensure-MenuItemChecked -MainWindow $mainWindow -AutomationId 'SinglePageMenuItem'
+    $singlePagePattern = '^ページ:\s*\d+\s*/\s*' + $PageCount + '$'
+    $singlePageStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $singlePagePattern -Description 'ページ移動中の単ページ表示への切替'
+    $singlePageExactPattern = '^' + [regex]::Escape($singlePageStatus) + '$'
+    Assert-PageStatusStable -ProcessId $process.Id -Pattern $singlePageExactPattern -Description '単ページ表示切替後のページ位置'
+
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'ViewMenuItem'
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'PageDisplayMenuItem'
+    Ensure-MenuItemChecked -MainWindow $mainWindow -AutomationId 'SpreadPageMenuItem'
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'ViewMenuItem'
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'PageDisplayMenuItem'
+    Ensure-MenuItemUnchecked -MainWindow $mainWindow -AutomationId 'CoverAloneMenuItem'
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'FirstPageMenuItem'
+    Wait-ForPageStatus -ProcessId $process.Id -Pattern $firstPagePattern -Description '見開き表示への復帰' | Out-Null
+
+    Invoke-InvalidPageNumberAndCancel -MainWindow $mainWindow -ProcessId $process.Id -PageCount $PageCount
+    Set-PageNumber -MainWindow $mainWindow -ProcessId $process.Id -PageNumber 50
+    $gotoFiftyStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $gotoFiftyPattern -Description 'ページ番号指定'
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'NextPageMenuItem'
+    $gotoNextStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $gotoFiftyTwoPattern -Description 'ページ指定後の次ページ'
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'PreviousPageMenuItem'
+    $gotoPreviousStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $gotoFiftyPattern -Description 'ページ指定後の前ページ'
+    Write-Host "[成功] ページ番号指定・前後移動: $gotoFiftyStatus → $gotoNextStatus → $gotoPreviousStatus"
+
+    # 全ページ判定を伴うページ指定・最終ページ要求へ、すぐに先頭ページ要求を重ねる。
+    # 古い非同期要求が遅れて完了しても、最新の先頭ページ位置を上書きしないことを確認する。
+    Set-PageNumber -MainWindow $mainWindow -ProcessId $process.Id -PageNumber $PageCount
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'FirstPageMenuItem'
+    Assert-PageStatusStable -ProcessId $process.Id -Pattern $firstPagePattern -Description '後続の先頭ページ要求（ページ番号指定のキャンセル）'
+
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'LastPageMenuItem'
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'FirstPageMenuItem'
+    Assert-PageStatusStable -ProcessId $process.Id -Pattern $firstPagePattern -Description '後続の先頭ページ要求（最終ページ移動のキャンセル）'
+
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'LastPageMenuItem'
+    $lastNavigationStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $lastPagePattern -Description '最終ページ移動'
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'FirstPageMenuItem'
+    $firstAfterLastStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $firstPagePattern -Description '最終ページ移動後の先頭ページ'
+    Write-Host "[成功] 最終ページ移動: $lastNavigationStatus → $firstAfterLastStatus"
+
+    $slider = Find-ByAutomationId -Parent $mainWindow -AutomationId 'PageSeekSlider'
+    if ($null -eq $slider) { throw 'ページシークスライダーが見つかりません。' }
+    $range = $slider.GetCurrentPattern([System.Windows.Automation.RangeValuePattern]::Pattern)
+    if ($range.Current.IsReadOnly) { throw 'ページシークスライダーが読み取り専用です。' }
+
+    $seekValues = @(
+        [int]($PageCount * 0.18),
+        [int]($PageCount * 0.82),
+        [int]($PageCount * 0.34),
+        [int]($PageCount * 0.91),
+        [int]($PageCount * 0.75)
+    )
+    foreach ($value in $seekValues) {
+        $range.SetValue([double][Math]::Max(2, [Math]::Min($PageCount, $value)))
+    }
+
+    # 最後の75%指定はページ番号へ正規化され、見開きではそのページを含む表示単位へ移動する。
+    # 縦長画像・表紙単独OFFなので、偶数ページ指定なら直前の奇数ページからの見開きになる。
+    $seekTargetPage = [int]($PageCount * 0.75)
+    $seekTargetPage = [Math]::Max(2, [Math]::Min($PageCount, $seekTargetPage))
+    $expectedSeekStartPage = if (($seekTargetPage % 2) -eq 0) {
+        $seekTargetPage - 1
+    }
+    else {
+        $seekTargetPage
+    }
+    $expectedSeekEndPage = [Math]::Min($expectedSeekStartPage + 1, $PageCount)
+    $expectedSeekPattern = '^ページ:\s*{0}-{1}\s*/\s*{2}$' -f $expectedSeekStartPage, $expectedSeekEndPage, $PageCount
+    $finalStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $expectedSeekPattern -Description '連続シーク後の最終指定ページを含む表示単位'
+    Assert-PageStatusStable -ProcessId $process.Id -Pattern $expectedSeekPattern -Description '高速連続シーク後の最終表示位置'
+    $fixedMoveLevels = @(
+        [pscustomobject]@{ Name = "固定移動・小"; ParentId = "FixedMoveSmallMenuItem"; ForwardId = "FixedMoveSmallForwardMenuItem"; BackwardId = "FixedMoveSmallBackwardMenuItem"; Pages = $fixedMoveCounts.Small },
+        [pscustomobject]@{ Name = "固定移動・中"; ParentId = "FixedMoveMediumMenuItem"; ForwardId = "FixedMoveMediumForwardMenuItem"; BackwardId = "FixedMoveMediumBackwardMenuItem"; Pages = $fixedMoveCounts.Medium },
+        [pscustomobject]@{ Name = "固定移動・大"; ParentId = "FixedMoveLargeMenuItem"; ForwardId = "FixedMoveLargeForwardMenuItem"; BackwardId = "FixedMoveLargeBackwardMenuItem"; Pages = $fixedMoveCounts.Large }
+    )
+    foreach ($level in $fixedMoveLevels) {
+        $beforeStatus = Wait-For -TimeoutSeconds 8 -Description "$($level.Name) 実行前のページ状態" -Condition {
+            $currentStatus = Get-CurrentPageStatusText -ProcessId $process.Id
+            if (-not [string]::IsNullOrWhiteSpace($currentStatus)) { return $currentStatus }
+            return $null
+        }
+        $beforePage = Get-PageStartNumber -StatusText $beforeStatus
+        $pageDelta = [int]$level.Pages * 2
+        if ($beforePage + $pageDelta -gt $PageCount) {
+            Write-Warning "$($level.Name) は設定枚数が大きく、テスト書庫の末尾を越えるため移動確認をスキップ"
+            continue
+        }
+
+        Invoke-NestedMenuItem -MainWindow $mainWindow -TopLevelAutomationId 'NavigationMenuItem' -ParentAutomationId $level.ParentId -ChildAutomationId $level.ForwardId
+        $expectedForwardPage = $beforePage + $pageDelta
+        $script:UiSmokeLastObservedStatus = '(未取得)'
+        try {
+            $forwardStatus = Wait-For -TimeoutSeconds 30 -Description "$($level.Name) の進む動作" -Condition {
+                $name = Get-CurrentPageStatusText -ProcessId $process.Id
+                if (-not [string]::IsNullOrWhiteSpace($name)) { $script:UiSmokeLastObservedStatus = $name }
+                $match = [regex]::Match([string]$name, "^ページ:\s*(\d+)")
+                if ($match.Success -and [int]$match.Groups[1].Value -eq $expectedForwardPage) { return $name }
+                return $null
+            }
+        }
+        catch {
+            throw "$($level.Name) の進む動作を確認できませんでした。開始=$beforeStatus / 期待ページ=$expectedForwardPage / 最終観測=$script:UiSmokeLastObservedStatus。UIA操作またはページ移動処理を確認してください。原因: $($_.Exception.Message)"
+        }
+
+        Invoke-NestedMenuItem -MainWindow $mainWindow -TopLevelAutomationId 'NavigationMenuItem' -ParentAutomationId $level.ParentId -ChildAutomationId $level.BackwardId
+        $script:UiSmokeLastObservedStatus = '(未取得)'
+        try {
+            $returnedStatus = Wait-For -TimeoutSeconds 30 -Description "$($level.Name) の戻る動作" -Condition {
+                $name = Get-CurrentPageStatusText -ProcessId $process.Id
+                if (-not [string]::IsNullOrWhiteSpace($name)) { $script:UiSmokeLastObservedStatus = $name }
+                $match = [regex]::Match([string]$name, "^ページ:\s*(\d+)")
+                if ($match.Success -and [int]$match.Groups[1].Value -eq $beforePage) { return $name }
+                return $null
+            }
+        }
+        catch {
+            throw "$($level.Name) の戻る動作を確認できませんでした。開始=$beforeStatus / 期待ページ=$beforePage / 最終観測=$script:UiSmokeLastObservedStatus。UIA操作またはページ移動処理を確認してください。原因: $($_.Exception.Message)"
+        }
+        Write-Host "[成功] $($level.Name) の進む／戻る（$($level.Pages)表示単位）: $forwardStatus → $returnedStatus"
+    }
+
+    Set-FixedMoveCounts -MainWindow $mainWindow -ProcessId $process.Id -Small $originalFixedMoveCounts.Small -Medium $originalFixedMoveCounts.Medium -Large $originalFixedMoveCounts.Large
+    $fixedMoveCountsChanged = $false
+    $restoredFixedMoveCounts = Read-FixedMoveCounts -MainWindow $mainWindow -ProcessId $process.Id
+    if ($restoredFixedMoveCounts.Small -ne $originalFixedMoveCounts.Small -or
+        $restoredFixedMoveCounts.Medium -ne $originalFixedMoveCounts.Medium -or
+        $restoredFixedMoveCounts.Large -ne $originalFixedMoveCounts.Large) {
+        throw "元の固定移動設定を復元できませんでした。"
+    }
+    Write-Host "[成功] 元の固定移動設定を復元"
+
+    Assert-NoErrorDialog -ProcessId $process.Id -Stage "固定移動"
+    Write-Host "[成功] 固定移動・小中大の進む／戻る"
+
+    Assert-NoErrorDialog -ProcessId $process.Id -Stage '連続シーク'
+    Write-Host "[成功] 見開き表示と高速連続シーク: $finalStatus"
+    Write-Host '[成功] ページ移動エラーダイアログなし'
+
+    # 最終ページ判定中に別書庫を開き、旧書庫の遅延結果が新書庫へ混入しないことを確認する。
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'LastPageMenuItem'
+    Open-TestArchive -MainWindow $mainWindow -ProcessId $process.Id -ArchivePath $alternateArchivePath
+    $alternateFirstPagePattern = '^ページ:\s*1-2\s*/\s*' + $alternatePageCount + '$'
+    $alternateLoadedStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $alternateFirstPagePattern -Description 'ページ移動中の別書庫への切替'
+    Assert-PageStatusStable -ProcessId $process.Id -Pattern $alternateFirstPagePattern -Description '別書庫切替後のページ位置'
+    Write-Host "[成功] 最終ページ移動中の書庫切替: $alternateLoadedStatus"
+
+    Invoke-ToolbarCustomizationSmokeTest -MainWindow $mainWindow -ProcessId $process.Id
+
+    if (-not $process.CloseMainWindow()) { throw 'メインウィンドウへ終了要求を送信できませんでした。' }
+    if (-not $process.WaitForExit(20000)) { throw 'アプリが20秒以内に終了しませんでした。' }
+    Write-Host '[成功] アプリ正常終了'
+
+    if (-not (Test-Path -LiteralPath $settingsFilePath -PathType Leaf)) {
+        throw "終了時にsettings.jsonが保存されていません: $settingsFilePath"
+    }
+    $savedSettings = Get-Content -LiteralPath $settingsFilePath -Raw | ConvertFrom-Json
+    if ($savedSettings.Toolbar.DisplayMode -ne 'TextOnly') {
+        throw "ツールバー表示形式がsettings.jsonへ保存されていません: $($savedSettings.Toolbar.DisplayMode)"
+    }
+    $savedThumbnailButton = @($savedSettings.Toolbar.Buttons | Where-Object { $_.CommandId -eq 'ShowThumbnails' })
+    if ($savedThumbnailButton.Count -ne 1 -or -not [bool]$savedThumbnailButton[0].IsVisible) {
+        throw 'ShowThumbnailsの表示状態がsettings.jsonへ保存されていません。'
+    }
+    Write-Host '[成功] ツールバー設定をsettings.jsonへ保存'
+}
+catch {
+    $testFailed = $true
+    throw
+}
+finally {
+    if ($fixedMoveCountsChanged -and $null -ne $originalFixedMoveCounts -and $null -ne $process) {
+        try {
+            if (-not $process.HasExited) {
+                Set-FixedMoveCounts -MainWindow $mainWindow -ProcessId $process.Id -Small $originalFixedMoveCounts.Small -Medium $originalFixedMoveCounts.Medium -Large $originalFixedMoveCounts.Large
+                $fixedMoveCountsChanged = $false
+                Write-Host "[復元] 元の固定移動設定へ戻しました"
+            }
+        }
+        catch { Write-Warning "元の固定移動設定を自動復元できませんでした。設定画面から元の値へ戻してください: $($_.Exception.Message)" }
+    }
+    if ($null -ne $process) {
+        try {
+            if (-not $process.HasExited) {
+                $process.Kill()
+                $process.WaitForExit(5000) | Out-Null
+            }
+        }
+        catch { }
+        $process.Dispose()
+    }
+
+    if ($settingsSnapshotCaptured) {
+        $settingsRestoreSucceeded = $false
+        try {
+            if (Test-Path -LiteralPath $settingsDirectory) {
+                Remove-Item -LiteralPath $settingsDirectory -Recurse -Force
+            }
+            if ($settingsDirectoryExisted) {
+                $appDataRoot = Split-Path -Parent $settingsDirectory
+                New-Item -ItemType Directory -Path $appDataRoot -Force | Out-Null
+                if (-not (Test-Path -LiteralPath $settingsBackupDirectory -PathType Container)) {
+                    throw "設定バックアップが見つかりません: $settingsBackupDirectory"
+                }
+                Copy-Item -LiteralPath $settingsBackupDirectory -Destination $appDataRoot -Recurse -Force
+            }
+            $settingsRestoreSucceeded = $true
+            Write-Host '[復元] MangaMeeyaNextの設定フォルダー全体をテスト開始前の状態へ復元'
+        }
+        catch {
+            $testFailed = $true
+            Write-Warning "設定フォルダーの自動復元に失敗しました。バックアップを削除せず保持します: $settingsBackupDirectory"
+            throw "設定フォルダーの復元に失敗しました。バックアップを手動で確認してください: $settingsBackupDirectory。原因: $($_.Exception.Message)"
+        }
+        finally {
+            if ($settingsRestoreSucceeded) {
+                $backupParent = Split-Path -Parent $settingsBackupDirectory
+                if (Test-Path -LiteralPath $backupParent) {
+                    Remove-Item -LiteralPath $backupParent -Recurse -Force -ErrorAction SilentlyContinue
+                }
+            }
+        }
+    }
+
+    if (-not $KeepArtifacts -and -not $testFailed -and (Test-Path -LiteralPath $workDirectory)) {
+        Remove-Item -LiteralPath $workDirectory -Recurse -Force
+    }
+    elseif (Test-Path -LiteralPath $workDirectory) {
+        Write-Host 'テスト用書庫を調査用に残しました。'
+    }
+}
+ -Description '見開きFitWidth倍率' | Out-Null
+    $spreadFitWidthPercent = Get-CurrentZoomPercent -ProcessId $process.Id
+    $expectedSpreadFitWidthPercent = [int][Math]::Round($singlePageFitWidthPercent / 2.0)
+    if ([Math]::Abs($spreadFitWidthPercent - $expectedSpreadFitWidthPercent) -gt 2) {
+        throw "見開きFitWidthが左右合成幅に一致しません。単ページ=$singlePageFitWidthPercent% / 見開き=$spreadFitWidthPercent% / 期待=$expectedSpreadFitWidthPercent%"
+    }
+
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'ZoomMenuItem'
+    Invoke-MenuItem -MainWindow $mainWindow -AutomationId 'FitHeightMenuItem'
+    Wait-ForZoomStatus -ProcessId $process.Id -Pattern '^倍率:\s*[0-9,]+%
+    # 表紙単独をOFFに固定し、全ページ縦長のテスト書庫で2ページ単位の移動を検証する。
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'ViewMenuItem'
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'PageDisplayMenuItem'
+    Ensure-MenuItemUnchecked -MainWindow $mainWindow -AutomationId 'CoverAloneMenuItem'
+    $firstPagePattern = '^ページ:\s*1-2\s*/\s*' + $PageCount + '$'
+    $secondPagePattern = '^ページ:\s*3-4\s*/\s*' + $PageCount + '$'
+    $gotoFiftyPattern = '^ページ:\s*49-50\s*/\s*' + $PageCount + '$'
+    $gotoFiftyTwoPattern = '^ページ:\s*51-52\s*/\s*' + $PageCount + '$'
+    if (($PageCount % 2) -eq 0) {
+        $lastPagePattern = '^ページ:\s*' + ($PageCount - 1) + '-' + $PageCount + '\s*/\s*' + $PageCount + '$'
+    }
+    else {
+        $lastPagePattern = '^ページ:\s*' + $PageCount + '\s*/\s*' + $PageCount + '$'
+    }
+
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'FirstPageMenuItem'
+    $firstNavigationStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $firstPagePattern -Description '表紙単独OFF後の先頭ページ'
+    Write-Host "[成功] 表紙単独OFF後の先頭ページ: $firstNavigationStatus"
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'NextPageMenuItem'
+    $nextNavigationStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $secondPagePattern -Description '次ページ移動'
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'PreviousPageMenuItem'
+    $previousNavigationStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $firstPagePattern -Description '前ページ移動'
+    Write-Host "[成功] 先頭／次／前ページ移動: $firstNavigationStatus → $nextNavigationStatus → $previousNavigationStatus"
+
+    # 最終ページ判定中に表示モードを切り替え、古い要求が後から表示位置を上書きしないことを確認する。
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'LastPageMenuItem'
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'ViewMenuItem'
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'PageDisplayMenuItem'
+    Ensure-MenuItemChecked -MainWindow $mainWindow -AutomationId 'SinglePageMenuItem'
+    $singlePagePattern = '^ページ:\s*\d+\s*/\s*' + $PageCount + '$'
+    $singlePageStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $singlePagePattern -Description 'ページ移動中の単ページ表示への切替'
+    $singlePageExactPattern = '^' + [regex]::Escape($singlePageStatus) + '$'
+    Assert-PageStatusStable -ProcessId $process.Id -Pattern $singlePageExactPattern -Description '単ページ表示切替後のページ位置'
+
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'ViewMenuItem'
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'PageDisplayMenuItem'
+    Ensure-MenuItemChecked -MainWindow $mainWindow -AutomationId 'SpreadPageMenuItem'
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'ViewMenuItem'
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'PageDisplayMenuItem'
+    Ensure-MenuItemUnchecked -MainWindow $mainWindow -AutomationId 'CoverAloneMenuItem'
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'FirstPageMenuItem'
+    Wait-ForPageStatus -ProcessId $process.Id -Pattern $firstPagePattern -Description '見開き表示への復帰' | Out-Null
+
+    Invoke-InvalidPageNumberAndCancel -MainWindow $mainWindow -ProcessId $process.Id -PageCount $PageCount
+    Set-PageNumber -MainWindow $mainWindow -ProcessId $process.Id -PageNumber 50
+    $gotoFiftyStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $gotoFiftyPattern -Description 'ページ番号指定'
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'NextPageMenuItem'
+    $gotoNextStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $gotoFiftyTwoPattern -Description 'ページ指定後の次ページ'
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'PreviousPageMenuItem'
+    $gotoPreviousStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $gotoFiftyPattern -Description 'ページ指定後の前ページ'
+    Write-Host "[成功] ページ番号指定・前後移動: $gotoFiftyStatus → $gotoNextStatus → $gotoPreviousStatus"
+
+    # 全ページ判定を伴うページ指定・最終ページ要求へ、すぐに先頭ページ要求を重ねる。
+    # 古い非同期要求が遅れて完了しても、最新の先頭ページ位置を上書きしないことを確認する。
+    Set-PageNumber -MainWindow $mainWindow -ProcessId $process.Id -PageNumber $PageCount
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'FirstPageMenuItem'
+    Assert-PageStatusStable -ProcessId $process.Id -Pattern $firstPagePattern -Description '後続の先頭ページ要求（ページ番号指定のキャンセル）'
+
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'LastPageMenuItem'
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'FirstPageMenuItem'
+    Assert-PageStatusStable -ProcessId $process.Id -Pattern $firstPagePattern -Description '後続の先頭ページ要求（最終ページ移動のキャンセル）'
+
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'LastPageMenuItem'
+    $lastNavigationStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $lastPagePattern -Description '最終ページ移動'
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'FirstPageMenuItem'
+    $firstAfterLastStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $firstPagePattern -Description '最終ページ移動後の先頭ページ'
+    Write-Host "[成功] 最終ページ移動: $lastNavigationStatus → $firstAfterLastStatus"
+
+    $slider = Find-ByAutomationId -Parent $mainWindow -AutomationId 'PageSeekSlider'
+    if ($null -eq $slider) { throw 'ページシークスライダーが見つかりません。' }
+    $range = $slider.GetCurrentPattern([System.Windows.Automation.RangeValuePattern]::Pattern)
+    if ($range.Current.IsReadOnly) { throw 'ページシークスライダーが読み取り専用です。' }
+
+    $seekValues = @(
+        [int]($PageCount * 0.18),
+        [int]($PageCount * 0.82),
+        [int]($PageCount * 0.34),
+        [int]($PageCount * 0.91),
+        [int]($PageCount * 0.75)
+    )
+    foreach ($value in $seekValues) {
+        $range.SetValue([double][Math]::Max(2, [Math]::Min($PageCount, $value)))
+    }
+
+    # 最後の75%指定はページ番号へ正規化され、見開きではそのページを含む表示単位へ移動する。
+    # 縦長画像・表紙単独OFFなので、偶数ページ指定なら直前の奇数ページからの見開きになる。
+    $seekTargetPage = [int]($PageCount * 0.75)
+    $seekTargetPage = [Math]::Max(2, [Math]::Min($PageCount, $seekTargetPage))
+    $expectedSeekStartPage = if (($seekTargetPage % 2) -eq 0) {
+        $seekTargetPage - 1
+    }
+    else {
+        $seekTargetPage
+    }
+    $expectedSeekEndPage = [Math]::Min($expectedSeekStartPage + 1, $PageCount)
+    $expectedSeekPattern = '^ページ:\s*{0}-{1}\s*/\s*{2}$' -f $expectedSeekStartPage, $expectedSeekEndPage, $PageCount
+    $finalStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $expectedSeekPattern -Description '連続シーク後の最終指定ページを含む表示単位'
+    Assert-PageStatusStable -ProcessId $process.Id -Pattern $expectedSeekPattern -Description '高速連続シーク後の最終表示位置'
+    $fixedMoveLevels = @(
+        [pscustomobject]@{ Name = "固定移動・小"; ParentId = "FixedMoveSmallMenuItem"; ForwardId = "FixedMoveSmallForwardMenuItem"; BackwardId = "FixedMoveSmallBackwardMenuItem"; Pages = $fixedMoveCounts.Small },
+        [pscustomobject]@{ Name = "固定移動・中"; ParentId = "FixedMoveMediumMenuItem"; ForwardId = "FixedMoveMediumForwardMenuItem"; BackwardId = "FixedMoveMediumBackwardMenuItem"; Pages = $fixedMoveCounts.Medium },
+        [pscustomobject]@{ Name = "固定移動・大"; ParentId = "FixedMoveLargeMenuItem"; ForwardId = "FixedMoveLargeForwardMenuItem"; BackwardId = "FixedMoveLargeBackwardMenuItem"; Pages = $fixedMoveCounts.Large }
+    )
+    foreach ($level in $fixedMoveLevels) {
+        $beforeStatus = Wait-For -TimeoutSeconds 8 -Description "$($level.Name) 実行前のページ状態" -Condition {
+            $currentStatus = Get-CurrentPageStatusText -ProcessId $process.Id
+            if (-not [string]::IsNullOrWhiteSpace($currentStatus)) { return $currentStatus }
+            return $null
+        }
+        $beforePage = Get-PageStartNumber -StatusText $beforeStatus
+        $pageDelta = [int]$level.Pages * 2
+        if ($beforePage + $pageDelta -gt $PageCount) {
+            Write-Warning "$($level.Name) は設定枚数が大きく、テスト書庫の末尾を越えるため移動確認をスキップ"
+            continue
+        }
+
+        Invoke-NestedMenuItem -MainWindow $mainWindow -TopLevelAutomationId 'NavigationMenuItem' -ParentAutomationId $level.ParentId -ChildAutomationId $level.ForwardId
+        $expectedForwardPage = $beforePage + $pageDelta
+        $script:UiSmokeLastObservedStatus = '(未取得)'
+        try {
+            $forwardStatus = Wait-For -TimeoutSeconds 30 -Description "$($level.Name) の進む動作" -Condition {
+                $name = Get-CurrentPageStatusText -ProcessId $process.Id
+                if (-not [string]::IsNullOrWhiteSpace($name)) { $script:UiSmokeLastObservedStatus = $name }
+                $match = [regex]::Match([string]$name, "^ページ:\s*(\d+)")
+                if ($match.Success -and [int]$match.Groups[1].Value -eq $expectedForwardPage) { return $name }
+                return $null
+            }
+        }
+        catch {
+            throw "$($level.Name) の進む動作を確認できませんでした。開始=$beforeStatus / 期待ページ=$expectedForwardPage / 最終観測=$script:UiSmokeLastObservedStatus。UIA操作またはページ移動処理を確認してください。原因: $($_.Exception.Message)"
+        }
+
+        Invoke-NestedMenuItem -MainWindow $mainWindow -TopLevelAutomationId 'NavigationMenuItem' -ParentAutomationId $level.ParentId -ChildAutomationId $level.BackwardId
+        $script:UiSmokeLastObservedStatus = '(未取得)'
+        try {
+            $returnedStatus = Wait-For -TimeoutSeconds 30 -Description "$($level.Name) の戻る動作" -Condition {
+                $name = Get-CurrentPageStatusText -ProcessId $process.Id
+                if (-not [string]::IsNullOrWhiteSpace($name)) { $script:UiSmokeLastObservedStatus = $name }
+                $match = [regex]::Match([string]$name, "^ページ:\s*(\d+)")
+                if ($match.Success -and [int]$match.Groups[1].Value -eq $beforePage) { return $name }
+                return $null
+            }
+        }
+        catch {
+            throw "$($level.Name) の戻る動作を確認できませんでした。開始=$beforeStatus / 期待ページ=$beforePage / 最終観測=$script:UiSmokeLastObservedStatus。UIA操作またはページ移動処理を確認してください。原因: $($_.Exception.Message)"
+        }
+        Write-Host "[成功] $($level.Name) の進む／戻る（$($level.Pages)表示単位）: $forwardStatus → $returnedStatus"
+    }
+
+    Set-FixedMoveCounts -MainWindow $mainWindow -ProcessId $process.Id -Small $originalFixedMoveCounts.Small -Medium $originalFixedMoveCounts.Medium -Large $originalFixedMoveCounts.Large
+    $fixedMoveCountsChanged = $false
+    $restoredFixedMoveCounts = Read-FixedMoveCounts -MainWindow $mainWindow -ProcessId $process.Id
+    if ($restoredFixedMoveCounts.Small -ne $originalFixedMoveCounts.Small -or
+        $restoredFixedMoveCounts.Medium -ne $originalFixedMoveCounts.Medium -or
+        $restoredFixedMoveCounts.Large -ne $originalFixedMoveCounts.Large) {
+        throw "元の固定移動設定を復元できませんでした。"
+    }
+    Write-Host "[成功] 元の固定移動設定を復元"
+
+    Assert-NoErrorDialog -ProcessId $process.Id -Stage "固定移動"
+    Write-Host "[成功] 固定移動・小中大の進む／戻る"
+
+    Assert-NoErrorDialog -ProcessId $process.Id -Stage '連続シーク'
+    Write-Host "[成功] 見開き表示と高速連続シーク: $finalStatus"
+    Write-Host '[成功] ページ移動エラーダイアログなし'
+
+    # 最終ページ判定中に別書庫を開き、旧書庫の遅延結果が新書庫へ混入しないことを確認する。
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'LastPageMenuItem'
+    Open-TestArchive -MainWindow $mainWindow -ProcessId $process.Id -ArchivePath $alternateArchivePath
+    $alternateFirstPagePattern = '^ページ:\s*1-2\s*/\s*' + $alternatePageCount + '$'
+    $alternateLoadedStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $alternateFirstPagePattern -Description 'ページ移動中の別書庫への切替'
+    Assert-PageStatusStable -ProcessId $process.Id -Pattern $alternateFirstPagePattern -Description '別書庫切替後のページ位置'
+    Write-Host "[成功] 最終ページ移動中の書庫切替: $alternateLoadedStatus"
+
+    Invoke-ToolbarCustomizationSmokeTest -MainWindow $mainWindow -ProcessId $process.Id
+
+    if (-not $process.CloseMainWindow()) { throw 'メインウィンドウへ終了要求を送信できませんでした。' }
+    if (-not $process.WaitForExit(20000)) { throw 'アプリが20秒以内に終了しませんでした。' }
+    Write-Host '[成功] アプリ正常終了'
+
+    if (-not (Test-Path -LiteralPath $settingsFilePath -PathType Leaf)) {
+        throw "終了時にsettings.jsonが保存されていません: $settingsFilePath"
+    }
+    $savedSettings = Get-Content -LiteralPath $settingsFilePath -Raw | ConvertFrom-Json
+    if ($savedSettings.Toolbar.DisplayMode -ne 'TextOnly') {
+        throw "ツールバー表示形式がsettings.jsonへ保存されていません: $($savedSettings.Toolbar.DisplayMode)"
+    }
+    $savedThumbnailButton = @($savedSettings.Toolbar.Buttons | Where-Object { $_.CommandId -eq 'ShowThumbnails' })
+    if ($savedThumbnailButton.Count -ne 1 -or -not [bool]$savedThumbnailButton[0].IsVisible) {
+        throw 'ShowThumbnailsの表示状態がsettings.jsonへ保存されていません。'
+    }
+    Write-Host '[成功] ツールバー設定をsettings.jsonへ保存'
+}
+catch {
+    $testFailed = $true
+    throw
+}
+finally {
+    if ($fixedMoveCountsChanged -and $null -ne $originalFixedMoveCounts -and $null -ne $process) {
+        try {
+            if (-not $process.HasExited) {
+                Set-FixedMoveCounts -MainWindow $mainWindow -ProcessId $process.Id -Small $originalFixedMoveCounts.Small -Medium $originalFixedMoveCounts.Medium -Large $originalFixedMoveCounts.Large
+                $fixedMoveCountsChanged = $false
+                Write-Host "[復元] 元の固定移動設定へ戻しました"
+            }
+        }
+        catch { Write-Warning "元の固定移動設定を自動復元できませんでした。設定画面から元の値へ戻してください: $($_.Exception.Message)" }
+    }
+    if ($null -ne $process) {
+        try {
+            if (-not $process.HasExited) {
+                $process.Kill()
+                $process.WaitForExit(5000) | Out-Null
+            }
+        }
+        catch { }
+        $process.Dispose()
+    }
+
+    if ($settingsSnapshotCaptured) {
+        $settingsRestoreSucceeded = $false
+        try {
+            if (Test-Path -LiteralPath $settingsDirectory) {
+                Remove-Item -LiteralPath $settingsDirectory -Recurse -Force
+            }
+            if ($settingsDirectoryExisted) {
+                $appDataRoot = Split-Path -Parent $settingsDirectory
+                New-Item -ItemType Directory -Path $appDataRoot -Force | Out-Null
+                if (-not (Test-Path -LiteralPath $settingsBackupDirectory -PathType Container)) {
+                    throw "設定バックアップが見つかりません: $settingsBackupDirectory"
+                }
+                Copy-Item -LiteralPath $settingsBackupDirectory -Destination $appDataRoot -Recurse -Force
+            }
+            $settingsRestoreSucceeded = $true
+            Write-Host '[復元] MangaMeeyaNextの設定フォルダー全体をテスト開始前の状態へ復元'
+        }
+        catch {
+            $testFailed = $true
+            Write-Warning "設定フォルダーの自動復元に失敗しました。バックアップを削除せず保持します: $settingsBackupDirectory"
+            throw "設定フォルダーの復元に失敗しました。バックアップを手動で確認してください: $settingsBackupDirectory。原因: $($_.Exception.Message)"
+        }
+        finally {
+            if ($settingsRestoreSucceeded) {
+                $backupParent = Split-Path -Parent $settingsBackupDirectory
+                if (Test-Path -LiteralPath $backupParent) {
+                    Remove-Item -LiteralPath $backupParent -Recurse -Force -ErrorAction SilentlyContinue
+                }
+            }
+        }
+    }
+
+    if (-not $KeepArtifacts -and -not $testFailed -and (Test-Path -LiteralPath $workDirectory)) {
+        Remove-Item -LiteralPath $workDirectory -Recurse -Force
+    }
+    elseif (Test-Path -LiteralPath $workDirectory) {
+        Write-Host 'テスト用書庫を調査用に残しました。'
+    }
+}
+ },
+        [pscustomobject]@{ Name = '幅に合わせる'; Id = 'FitWidthMenuItem'; Pattern = '^倍率:\s*(?!100%$).+%
+
+    # A-10: 実ウィンドウ外形を変更し、ImageViewport_SizeChanged経由で倍率が再計算されることを確認する。
+    # 2x3テスト画像を使い、フィット3方式は十分なサイズ差で倍率表示が変化することを検証する。
+    $initialWindow = Wait-For -TimeoutSeconds 8 -Description 'A-10の初期ウィンドウ状態' -Condition {
+        foreach ($candidate in (Get-ProcessWindows -ProcessId $process.Id)) {
+            if ($candidate.Current.Name -eq 'MangaMeeya Next') { return $candidate }
+        }
+        return $null
+    }
+    $initialWindowPattern = $initialWindow.GetCurrentPattern([System.Windows.Automation.WindowPattern]::Pattern)
+    $initialWindowVisualState = $initialWindowPattern.Current.WindowVisualState
+    if ($initialWindowVisualState -eq [System.Windows.Automation.WindowVisualState]::Minimized) {
+        throw 'A-10の自動テスト開始時にメインウィンドウが最小化されています。通常表示で起動してください。'
+    }
+    if ($initialWindowVisualState -ne [System.Windows.Automation.WindowVisualState]::Normal) {
+        $initialWindowPattern.SetWindowVisualState([System.Windows.Automation.WindowVisualState]::Normal)
+        Wait-For -TimeoutSeconds 8 -Description 'A-10の通常ウィンドウ復帰' -Condition {
+            foreach ($candidate in (Get-ProcessWindows -ProcessId $process.Id)) {
+                try {
+                    $pattern = $candidate.GetCurrentPattern([System.Windows.Automation.WindowPattern]::Pattern)
+                    if ($candidate.Current.Name -eq 'MangaMeeya Next' -and
+                        $pattern.Current.WindowVisualState -eq [System.Windows.Automation.WindowVisualState]::Normal) {
+                        return $true
+                    }
+                }
+                catch { }
+            }
+            return $null
+        } | Out-Null
+    }
+    # 最大化状態からの復帰後に取得した通常矩形を基準とし、最後に元の表示状態へ戻す。
+    $initialWindowBounds = Get-CurrentWindowBounds -ProcessId $process.Id
+    $smallerWindowWidth = [Math]::Max(240, [int][Math]::Floor($initialWindowBounds.Width * 0.70))
+    $smallerWindowHeight = [Math]::Max(240, [int][Math]::Floor($initialWindowBounds.Height * 0.70))
+    if ($smallerWindowWidth -ge $initialWindowBounds.Width -or
+        $smallerWindowHeight -ge $initialWindowBounds.Height) {
+        throw "A-10のリサイズ幅を確保できません。初期サイズ=$($initialWindowBounds.Width)x$($initialWindowBounds.Height)"
+    }
+
+    foreach ($resizeCase in @(
+        [pscustomobject]@{ Name = 'ウィンドウに合わせる'; Id = 'FitWindowMenuItem'; Width = $smallerWindowWidth; Height = $smallerWindowHeight },
+        [pscustomobject]@{ Name = '幅に合わせる'; Id = 'FitWidthMenuItem'; Width = $initialWindowBounds.Width; Height = $initialWindowBounds.Height },
+        [pscustomobject]@{ Name = '高さに合わせる'; Id = 'FitHeightMenuItem'; Width = $smallerWindowWidth; Height = $smallerWindowHeight }
+    )) {
+        Expand-MenuItem -MainWindow $mainWindow -AutomationId 'ZoomMenuItem'
+        Invoke-MenuItem -MainWindow $mainWindow -AutomationId $resizeCase.Id
+        $beforeStatus = Wait-ForZoomStatus -ProcessId $process.Id -Pattern '^倍率:\s*[0-9,]+%$' -Description "$($resizeCase.Name)のリサイズ前倍率"
+        $beforePercent = [int]([regex]::Match($beforeStatus, '[0-9,]+(?=%$)').Value.Replace(',', ''))
+
+        $resizedBounds = Set-ProcessWindowSize -ProcessId $process.Id -Width $resizeCase.Width -Height $resizeCase.Height
+        $afterPercent = Wait-ForZoomChange -ProcessId $process.Id -PreviousPercent $beforePercent -Description "$($resizeCase.Name)のリサイズ後倍率再計算"
+        Write-Host "[成功] A-10 $($resizeCase.Name): $beforePercent% → $afterPercent% ($($resizedBounds.Width)x$($resizedBounds.Height))"
+    }
+
+    # 原寸表示はウィンドウサイズを変えても100%を維持し、最後に初期サイズへ戻す。
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'ZoomMenuItem'
+    Invoke-MenuItem -MainWindow $mainWindow -AutomationId 'OriginalSizeMenuItem'
+    Wait-ForZoomStatus -ProcessId $process.Id -Pattern '^倍率:\s*100%$' -Description '原寸表示のリサイズ前倍率' | Out-Null
+    Set-ProcessWindowSize -ProcessId $process.Id -Width $initialWindowBounds.Width -Height $initialWindowBounds.Height | Out-Null
+    Wait-ForZoomStatus -ProcessId $process.Id -Pattern '^倍率:\s*100%$' -Description '原寸表示のリサイズ後倍率' | Out-Null
+
+    # 指定倍率（拡大/縮小で設定したCustom）はリサイズ後も維持されることを確認する。
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'ZoomMenuItem'
+    Invoke-MenuItem -MainWindow $mainWindow -AutomationId 'ZoomInMenuItem'
+    $customBeforeStatus = Wait-ForZoomStatus -ProcessId $process.Id -Pattern '^倍率:\s*[0-9,]+%$' -Description '指定倍率のリサイズ前表示'
+    $customBeforePercent = Get-CurrentZoomPercent -ProcessId $process.Id
+    if ($null -eq $customBeforePercent -or $customBeforePercent -le 100) {
+        throw "拡大コマンドで指定倍率へ移行しませんでした。表示=$customBeforeStatus"
+    }
+    Set-ProcessWindowSize -ProcessId $process.Id -Width $smallerWindowWidth -Height $smallerWindowHeight | Out-Null
+    $customExpectedPattern = '^倍率:\s*' + [regex]::Escape($customBeforePercent.ToString()) + '%$'
+    Wait-ForZoomStatus -ProcessId $process.Id -Pattern $customExpectedPattern -Description '指定倍率の縮小リサイズ後維持' | Out-Null
+    Set-ProcessWindowSize -ProcessId $process.Id -Width $initialWindowBounds.Width -Height $initialWindowBounds.Height | Out-Null
+    Wait-ForZoomStatus -ProcessId $process.Id -Pattern $customExpectedPattern -Description '指定倍率の元サイズ復帰後維持' | Out-Null
+    Write-Host "[成功] A-10 指定倍率はリサイズ後も$customBeforePercent%を維持"
+
+    # 後続のサムネイル・ページ移動テストに影響しないよう倍率を原寸へ戻す。
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'ZoomMenuItem'
+    Invoke-MenuItem -MainWindow $mainWindow -AutomationId 'OriginalSizeMenuItem'
+    Wait-ForZoomStatus -ProcessId $process.Id -Pattern '^倍率:\s*100%$' -Description '指定倍率テスト後の原寸復帰' | Out-Null
+    if ($initialWindowVisualState -eq [System.Windows.Automation.WindowVisualState]::Maximized) {
+        $restoreWindow = Wait-For -TimeoutSeconds 8 -Description 'A-10の表示状態復元対象' -Condition {
+            foreach ($candidate in (Get-ProcessWindows -ProcessId $process.Id)) {
+                if ($candidate.Current.Name -eq 'MangaMeeya Next') { return $candidate }
+            }
+            return $null
+        }
+        $restoreWindow.GetCurrentPattern([System.Windows.Automation.WindowPattern]::Pattern).SetWindowVisualState(
+            [System.Windows.Automation.WindowVisualState]::Maximized)
+        Wait-For -TimeoutSeconds 8 -Description 'A-10の最大化状態復元' -Condition {
+            foreach ($candidate in (Get-ProcessWindows -ProcessId $process.Id)) {
+                try {
+                    $pattern = $candidate.GetCurrentPattern([System.Windows.Automation.WindowPattern]::Pattern)
+                    if ($candidate.Current.Name -eq 'MangaMeeya Next' -and
+                        $pattern.Current.WindowVisualState -eq [System.Windows.Automation.WindowVisualState]::Maximized) {
+                        return $true
+                    }
+                }
+                catch { }
+            }
+            return $null
+        } | Out-Null
+    }
+    Write-Host '[成功] A-10 原寸表示はリサイズ後も100%を維持'
+    Write-Host '[成功] A-10 初期ウィンドウサイズ・表示状態へ復元'
+
+    $thumbnailSelectionStatus = Invoke-ThumbnailSelectionSmokeTest -MainWindow $mainWindow -ProcessId $process.Id -PageCount $PageCount
+    Write-Host "[成功] MainWindow/GetImageAsync経由のサムネイル一覧・2ページ目選択: $thumbnailSelectionStatus"
+
+    $originalFixedMoveCounts = Read-FixedMoveCounts -MainWindow $mainWindow -ProcessId $process.Id
+    $fixedMoveCountsChanged = $true
+    Set-FixedMoveCounts -MainWindow $mainWindow -ProcessId $process.Id -Small 2 -Medium 4 -Large 6
+    $fixedMoveCounts = Read-FixedMoveCounts -MainWindow $mainWindow -ProcessId $process.Id
+    if ($fixedMoveCounts.Small -ne 2 -or $fixedMoveCounts.Medium -ne 4 -or $fixedMoveCounts.Large -ne 6) {
+        throw "固定移動設定の保存・再読込結果が一致しません。"
+    }
+    Write-Host "[成功] 固定移動設定の保存・再読込: 小=2 / 中=4 / 大=6"
+
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'ViewMenuItem'
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'PageDisplayMenuItem'
+    Ensure-MenuItemChecked -MainWindow $mainWindow -AutomationId 'SpreadPageMenuItem'
+
+    # 設定メニューのToggleStateだけでなく、アプリが見開きレイアウトへ反映したことも確認する。
+    # テスト画像はすべて縦長BMPなので、ページ状態が「N-N / 1200」にならなければ
+    # 固定移動の期待値（設定値×2ページ）を評価してはいけない。
+    $spreadStatus = Wait-For -TimeoutSeconds 15 -Description '見開き表示への切り替え' -Condition {
+        $status = Get-CurrentPageStatusText -ProcessId $process.Id
+        $expectedPattern = "^ページ:\s*\d+-\d+\s*/\s*$PageCount$"
+        if ($status -match $expectedPattern) { return $status }
+        return $null
+    }
+    Write-Host "[成功] 見開き表示を確認: $spreadStatus"
+
+    # ページ送りのUIイベント経路をUI Automationから通し、表示状態まで確認する。
+    # 表紙単独をOFFに固定し、全ページ縦長のテスト書庫で2ページ単位の移動を検証する。
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'ViewMenuItem'
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'PageDisplayMenuItem'
+    Ensure-MenuItemUnchecked -MainWindow $mainWindow -AutomationId 'CoverAloneMenuItem'
+    $firstPagePattern = '^ページ:\s*1-2\s*/\s*' + $PageCount + '$'
+    $secondPagePattern = '^ページ:\s*3-4\s*/\s*' + $PageCount + '$'
+    $gotoFiftyPattern = '^ページ:\s*49-50\s*/\s*' + $PageCount + '$'
+    $gotoFiftyTwoPattern = '^ページ:\s*51-52\s*/\s*' + $PageCount + '$'
+    if (($PageCount % 2) -eq 0) {
+        $lastPagePattern = '^ページ:\s*' + ($PageCount - 1) + '-' + $PageCount + '\s*/\s*' + $PageCount + '$'
+    }
+    else {
+        $lastPagePattern = '^ページ:\s*' + $PageCount + '\s*/\s*' + $PageCount + '$'
+    }
+
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'FirstPageMenuItem'
+    $firstNavigationStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $firstPagePattern -Description '表紙単独OFF後の先頭ページ'
+    Write-Host "[成功] 表紙単独OFF後の先頭ページ: $firstNavigationStatus"
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'NextPageMenuItem'
+    $nextNavigationStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $secondPagePattern -Description '次ページ移動'
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'PreviousPageMenuItem'
+    $previousNavigationStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $firstPagePattern -Description '前ページ移動'
+    Write-Host "[成功] 先頭／次／前ページ移動: $firstNavigationStatus → $nextNavigationStatus → $previousNavigationStatus"
+
+    # 最終ページ判定中に表示モードを切り替え、古い要求が後から表示位置を上書きしないことを確認する。
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'LastPageMenuItem'
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'ViewMenuItem'
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'PageDisplayMenuItem'
+    Ensure-MenuItemChecked -MainWindow $mainWindow -AutomationId 'SinglePageMenuItem'
+    $singlePagePattern = '^ページ:\s*\d+\s*/\s*' + $PageCount + '$'
+    $singlePageStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $singlePagePattern -Description 'ページ移動中の単ページ表示への切替'
+    $singlePageExactPattern = '^' + [regex]::Escape($singlePageStatus) + '$'
+    Assert-PageStatusStable -ProcessId $process.Id -Pattern $singlePageExactPattern -Description '単ページ表示切替後のページ位置'
+
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'ViewMenuItem'
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'PageDisplayMenuItem'
+    Ensure-MenuItemChecked -MainWindow $mainWindow -AutomationId 'SpreadPageMenuItem'
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'ViewMenuItem'
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'PageDisplayMenuItem'
+    Ensure-MenuItemUnchecked -MainWindow $mainWindow -AutomationId 'CoverAloneMenuItem'
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'FirstPageMenuItem'
+    Wait-ForPageStatus -ProcessId $process.Id -Pattern $firstPagePattern -Description '見開き表示への復帰' | Out-Null
+
+    Invoke-InvalidPageNumberAndCancel -MainWindow $mainWindow -ProcessId $process.Id -PageCount $PageCount
+    Set-PageNumber -MainWindow $mainWindow -ProcessId $process.Id -PageNumber 50
+    $gotoFiftyStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $gotoFiftyPattern -Description 'ページ番号指定'
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'NextPageMenuItem'
+    $gotoNextStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $gotoFiftyTwoPattern -Description 'ページ指定後の次ページ'
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'PreviousPageMenuItem'
+    $gotoPreviousStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $gotoFiftyPattern -Description 'ページ指定後の前ページ'
+    Write-Host "[成功] ページ番号指定・前後移動: $gotoFiftyStatus → $gotoNextStatus → $gotoPreviousStatus"
+
+    # 全ページ判定を伴うページ指定・最終ページ要求へ、すぐに先頭ページ要求を重ねる。
+    # 古い非同期要求が遅れて完了しても、最新の先頭ページ位置を上書きしないことを確認する。
+    Set-PageNumber -MainWindow $mainWindow -ProcessId $process.Id -PageNumber $PageCount
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'FirstPageMenuItem'
+    Assert-PageStatusStable -ProcessId $process.Id -Pattern $firstPagePattern -Description '後続の先頭ページ要求（ページ番号指定のキャンセル）'
+
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'LastPageMenuItem'
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'FirstPageMenuItem'
+    Assert-PageStatusStable -ProcessId $process.Id -Pattern $firstPagePattern -Description '後続の先頭ページ要求（最終ページ移動のキャンセル）'
+
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'LastPageMenuItem'
+    $lastNavigationStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $lastPagePattern -Description '最終ページ移動'
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'FirstPageMenuItem'
+    $firstAfterLastStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $firstPagePattern -Description '最終ページ移動後の先頭ページ'
+    Write-Host "[成功] 最終ページ移動: $lastNavigationStatus → $firstAfterLastStatus"
+
+    $slider = Find-ByAutomationId -Parent $mainWindow -AutomationId 'PageSeekSlider'
+    if ($null -eq $slider) { throw 'ページシークスライダーが見つかりません。' }
+    $range = $slider.GetCurrentPattern([System.Windows.Automation.RangeValuePattern]::Pattern)
+    if ($range.Current.IsReadOnly) { throw 'ページシークスライダーが読み取り専用です。' }
+
+    $seekValues = @(
+        [int]($PageCount * 0.18),
+        [int]($PageCount * 0.82),
+        [int]($PageCount * 0.34),
+        [int]($PageCount * 0.91),
+        [int]($PageCount * 0.75)
+    )
+    foreach ($value in $seekValues) {
+        $range.SetValue([double][Math]::Max(2, [Math]::Min($PageCount, $value)))
+    }
+
+    # 最後の75%指定はページ番号へ正規化され、見開きではそのページを含む表示単位へ移動する。
+    # 縦長画像・表紙単独OFFなので、偶数ページ指定なら直前の奇数ページからの見開きになる。
+    $seekTargetPage = [int]($PageCount * 0.75)
+    $seekTargetPage = [Math]::Max(2, [Math]::Min($PageCount, $seekTargetPage))
+    $expectedSeekStartPage = if (($seekTargetPage % 2) -eq 0) {
+        $seekTargetPage - 1
+    }
+    else {
+        $seekTargetPage
+    }
+    $expectedSeekEndPage = [Math]::Min($expectedSeekStartPage + 1, $PageCount)
+    $expectedSeekPattern = '^ページ:\s*{0}-{1}\s*/\s*{2}$' -f $expectedSeekStartPage, $expectedSeekEndPage, $PageCount
+    $finalStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $expectedSeekPattern -Description '連続シーク後の最終指定ページを含む表示単位'
+    Assert-PageStatusStable -ProcessId $process.Id -Pattern $expectedSeekPattern -Description '高速連続シーク後の最終表示位置'
+    $fixedMoveLevels = @(
+        [pscustomobject]@{ Name = "固定移動・小"; ParentId = "FixedMoveSmallMenuItem"; ForwardId = "FixedMoveSmallForwardMenuItem"; BackwardId = "FixedMoveSmallBackwardMenuItem"; Pages = $fixedMoveCounts.Small },
+        [pscustomobject]@{ Name = "固定移動・中"; ParentId = "FixedMoveMediumMenuItem"; ForwardId = "FixedMoveMediumForwardMenuItem"; BackwardId = "FixedMoveMediumBackwardMenuItem"; Pages = $fixedMoveCounts.Medium },
+        [pscustomobject]@{ Name = "固定移動・大"; ParentId = "FixedMoveLargeMenuItem"; ForwardId = "FixedMoveLargeForwardMenuItem"; BackwardId = "FixedMoveLargeBackwardMenuItem"; Pages = $fixedMoveCounts.Large }
+    )
+    foreach ($level in $fixedMoveLevels) {
+        $beforeStatus = Wait-For -TimeoutSeconds 8 -Description "$($level.Name) 実行前のページ状態" -Condition {
+            $currentStatus = Get-CurrentPageStatusText -ProcessId $process.Id
+            if (-not [string]::IsNullOrWhiteSpace($currentStatus)) { return $currentStatus }
+            return $null
+        }
+        $beforePage = Get-PageStartNumber -StatusText $beforeStatus
+        $pageDelta = [int]$level.Pages * 2
+        if ($beforePage + $pageDelta -gt $PageCount) {
+            Write-Warning "$($level.Name) は設定枚数が大きく、テスト書庫の末尾を越えるため移動確認をスキップ"
+            continue
+        }
+
+        Invoke-NestedMenuItem -MainWindow $mainWindow -TopLevelAutomationId 'NavigationMenuItem' -ParentAutomationId $level.ParentId -ChildAutomationId $level.ForwardId
+        $expectedForwardPage = $beforePage + $pageDelta
+        $script:UiSmokeLastObservedStatus = '(未取得)'
+        try {
+            $forwardStatus = Wait-For -TimeoutSeconds 30 -Description "$($level.Name) の進む動作" -Condition {
+                $name = Get-CurrentPageStatusText -ProcessId $process.Id
+                if (-not [string]::IsNullOrWhiteSpace($name)) { $script:UiSmokeLastObservedStatus = $name }
+                $match = [regex]::Match([string]$name, "^ページ:\s*(\d+)")
+                if ($match.Success -and [int]$match.Groups[1].Value -eq $expectedForwardPage) { return $name }
+                return $null
+            }
+        }
+        catch {
+            throw "$($level.Name) の進む動作を確認できませんでした。開始=$beforeStatus / 期待ページ=$expectedForwardPage / 最終観測=$script:UiSmokeLastObservedStatus。UIA操作またはページ移動処理を確認してください。原因: $($_.Exception.Message)"
+        }
+
+        Invoke-NestedMenuItem -MainWindow $mainWindow -TopLevelAutomationId 'NavigationMenuItem' -ParentAutomationId $level.ParentId -ChildAutomationId $level.BackwardId
+        $script:UiSmokeLastObservedStatus = '(未取得)'
+        try {
+            $returnedStatus = Wait-For -TimeoutSeconds 30 -Description "$($level.Name) の戻る動作" -Condition {
+                $name = Get-CurrentPageStatusText -ProcessId $process.Id
+                if (-not [string]::IsNullOrWhiteSpace($name)) { $script:UiSmokeLastObservedStatus = $name }
+                $match = [regex]::Match([string]$name, "^ページ:\s*(\d+)")
+                if ($match.Success -and [int]$match.Groups[1].Value -eq $beforePage) { return $name }
+                return $null
+            }
+        }
+        catch {
+            throw "$($level.Name) の戻る動作を確認できませんでした。開始=$beforeStatus / 期待ページ=$beforePage / 最終観測=$script:UiSmokeLastObservedStatus。UIA操作またはページ移動処理を確認してください。原因: $($_.Exception.Message)"
+        }
+        Write-Host "[成功] $($level.Name) の進む／戻る（$($level.Pages)表示単位）: $forwardStatus → $returnedStatus"
+    }
+
+    Set-FixedMoveCounts -MainWindow $mainWindow -ProcessId $process.Id -Small $originalFixedMoveCounts.Small -Medium $originalFixedMoveCounts.Medium -Large $originalFixedMoveCounts.Large
+    $fixedMoveCountsChanged = $false
+    $restoredFixedMoveCounts = Read-FixedMoveCounts -MainWindow $mainWindow -ProcessId $process.Id
+    if ($restoredFixedMoveCounts.Small -ne $originalFixedMoveCounts.Small -or
+        $restoredFixedMoveCounts.Medium -ne $originalFixedMoveCounts.Medium -or
+        $restoredFixedMoveCounts.Large -ne $originalFixedMoveCounts.Large) {
+        throw "元の固定移動設定を復元できませんでした。"
+    }
+    Write-Host "[成功] 元の固定移動設定を復元"
+
+    Assert-NoErrorDialog -ProcessId $process.Id -Stage "固定移動"
+    Write-Host "[成功] 固定移動・小中大の進む／戻る"
+
+    Assert-NoErrorDialog -ProcessId $process.Id -Stage '連続シーク'
+    Write-Host "[成功] 見開き表示と高速連続シーク: $finalStatus"
+    Write-Host '[成功] ページ移動エラーダイアログなし'
+
+    # 最終ページ判定中に別書庫を開き、旧書庫の遅延結果が新書庫へ混入しないことを確認する。
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'LastPageMenuItem'
+    Open-TestArchive -MainWindow $mainWindow -ProcessId $process.Id -ArchivePath $alternateArchivePath
+    $alternateFirstPagePattern = '^ページ:\s*1-2\s*/\s*' + $alternatePageCount + '$'
+    $alternateLoadedStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $alternateFirstPagePattern -Description 'ページ移動中の別書庫への切替'
+    Assert-PageStatusStable -ProcessId $process.Id -Pattern $alternateFirstPagePattern -Description '別書庫切替後のページ位置'
+    Write-Host "[成功] 最終ページ移動中の書庫切替: $alternateLoadedStatus"
+
+    Invoke-ToolbarCustomizationSmokeTest -MainWindow $mainWindow -ProcessId $process.Id
+
+    if (-not $process.CloseMainWindow()) { throw 'メインウィンドウへ終了要求を送信できませんでした。' }
+    if (-not $process.WaitForExit(20000)) { throw 'アプリが20秒以内に終了しませんでした。' }
+    Write-Host '[成功] アプリ正常終了'
+
+    if (-not (Test-Path -LiteralPath $settingsFilePath -PathType Leaf)) {
+        throw "終了時にsettings.jsonが保存されていません: $settingsFilePath"
+    }
+    $savedSettings = Get-Content -LiteralPath $settingsFilePath -Raw | ConvertFrom-Json
+    if ($savedSettings.Toolbar.DisplayMode -ne 'TextOnly') {
+        throw "ツールバー表示形式がsettings.jsonへ保存されていません: $($savedSettings.Toolbar.DisplayMode)"
+    }
+    $savedThumbnailButton = @($savedSettings.Toolbar.Buttons | Where-Object { $_.CommandId -eq 'ShowThumbnails' })
+    if ($savedThumbnailButton.Count -ne 1 -or -not [bool]$savedThumbnailButton[0].IsVisible) {
+        throw 'ShowThumbnailsの表示状態がsettings.jsonへ保存されていません。'
+    }
+    Write-Host '[成功] ツールバー設定をsettings.jsonへ保存'
+}
+catch {
+    $testFailed = $true
+    throw
+}
+finally {
+    if ($fixedMoveCountsChanged -and $null -ne $originalFixedMoveCounts -and $null -ne $process) {
+        try {
+            if (-not $process.HasExited) {
+                Set-FixedMoveCounts -MainWindow $mainWindow -ProcessId $process.Id -Small $originalFixedMoveCounts.Small -Medium $originalFixedMoveCounts.Medium -Large $originalFixedMoveCounts.Large
+                $fixedMoveCountsChanged = $false
+                Write-Host "[復元] 元の固定移動設定へ戻しました"
+            }
+        }
+        catch { Write-Warning "元の固定移動設定を自動復元できませんでした。設定画面から元の値へ戻してください: $($_.Exception.Message)" }
+    }
+    if ($null -ne $process) {
+        try {
+            if (-not $process.HasExited) {
+                $process.Kill()
+                $process.WaitForExit(5000) | Out-Null
+            }
+        }
+        catch { }
+        $process.Dispose()
+    }
+
+    if ($settingsSnapshotCaptured) {
+        $settingsRestoreSucceeded = $false
+        try {
+            if (Test-Path -LiteralPath $settingsDirectory) {
+                Remove-Item -LiteralPath $settingsDirectory -Recurse -Force
+            }
+            if ($settingsDirectoryExisted) {
+                $appDataRoot = Split-Path -Parent $settingsDirectory
+                New-Item -ItemType Directory -Path $appDataRoot -Force | Out-Null
+                if (-not (Test-Path -LiteralPath $settingsBackupDirectory -PathType Container)) {
+                    throw "設定バックアップが見つかりません: $settingsBackupDirectory"
+                }
+                Copy-Item -LiteralPath $settingsBackupDirectory -Destination $appDataRoot -Recurse -Force
+            }
+            $settingsRestoreSucceeded = $true
+            Write-Host '[復元] MangaMeeyaNextの設定フォルダー全体をテスト開始前の状態へ復元'
+        }
+        catch {
+            $testFailed = $true
+            Write-Warning "設定フォルダーの自動復元に失敗しました。バックアップを削除せず保持します: $settingsBackupDirectory"
+            throw "設定フォルダーの復元に失敗しました。バックアップを手動で確認してください: $settingsBackupDirectory。原因: $($_.Exception.Message)"
+        }
+        finally {
+            if ($settingsRestoreSucceeded) {
+                $backupParent = Split-Path -Parent $settingsBackupDirectory
+                if (Test-Path -LiteralPath $backupParent) {
+                    Remove-Item -LiteralPath $backupParent -Recurse -Force -ErrorAction SilentlyContinue
+                }
+            }
+        }
+    }
+
+    if (-not $KeepArtifacts -and -not $testFailed -and (Test-Path -LiteralPath $workDirectory)) {
+        Remove-Item -LiteralPath $workDirectory -Recurse -Force
+    }
+    elseif (Test-Path -LiteralPath $workDirectory) {
+        Write-Host 'テスト用書庫を調査用に残しました。'
+    }
+}
+ },
+        [pscustomobject]@{ Name = '高さに合わせる'; Id = 'FitHeightMenuItem'; Pattern = '^倍率:\s*(?!100%$).+%
+
+    # A-10: 実ウィンドウ外形を変更し、ImageViewport_SizeChanged経由で倍率が再計算されることを確認する。
+    # 2x3テスト画像を使い、フィット3方式は十分なサイズ差で倍率表示が変化することを検証する。
+    $initialWindow = Wait-For -TimeoutSeconds 8 -Description 'A-10の初期ウィンドウ状態' -Condition {
+        foreach ($candidate in (Get-ProcessWindows -ProcessId $process.Id)) {
+            if ($candidate.Current.Name -eq 'MangaMeeya Next') { return $candidate }
+        }
+        return $null
+    }
+    $initialWindowPattern = $initialWindow.GetCurrentPattern([System.Windows.Automation.WindowPattern]::Pattern)
+    $initialWindowVisualState = $initialWindowPattern.Current.WindowVisualState
+    if ($initialWindowVisualState -eq [System.Windows.Automation.WindowVisualState]::Minimized) {
+        throw 'A-10の自動テスト開始時にメインウィンドウが最小化されています。通常表示で起動してください。'
+    }
+    if ($initialWindowVisualState -ne [System.Windows.Automation.WindowVisualState]::Normal) {
+        $initialWindowPattern.SetWindowVisualState([System.Windows.Automation.WindowVisualState]::Normal)
+        Wait-For -TimeoutSeconds 8 -Description 'A-10の通常ウィンドウ復帰' -Condition {
+            foreach ($candidate in (Get-ProcessWindows -ProcessId $process.Id)) {
+                try {
+                    $pattern = $candidate.GetCurrentPattern([System.Windows.Automation.WindowPattern]::Pattern)
+                    if ($candidate.Current.Name -eq 'MangaMeeya Next' -and
+                        $pattern.Current.WindowVisualState -eq [System.Windows.Automation.WindowVisualState]::Normal) {
+                        return $true
+                    }
+                }
+                catch { }
+            }
+            return $null
+        } | Out-Null
+    }
+    # 最大化状態からの復帰後に取得した通常矩形を基準とし、最後に元の表示状態へ戻す。
+    $initialWindowBounds = Get-CurrentWindowBounds -ProcessId $process.Id
+    $smallerWindowWidth = [Math]::Max(240, [int][Math]::Floor($initialWindowBounds.Width * 0.70))
+    $smallerWindowHeight = [Math]::Max(240, [int][Math]::Floor($initialWindowBounds.Height * 0.70))
+    if ($smallerWindowWidth -ge $initialWindowBounds.Width -or
+        $smallerWindowHeight -ge $initialWindowBounds.Height) {
+        throw "A-10のリサイズ幅を確保できません。初期サイズ=$($initialWindowBounds.Width)x$($initialWindowBounds.Height)"
+    }
+
+    foreach ($resizeCase in @(
+        [pscustomobject]@{ Name = 'ウィンドウに合わせる'; Id = 'FitWindowMenuItem'; Width = $smallerWindowWidth; Height = $smallerWindowHeight },
+        [pscustomobject]@{ Name = '幅に合わせる'; Id = 'FitWidthMenuItem'; Width = $initialWindowBounds.Width; Height = $initialWindowBounds.Height },
+        [pscustomobject]@{ Name = '高さに合わせる'; Id = 'FitHeightMenuItem'; Width = $smallerWindowWidth; Height = $smallerWindowHeight }
+    )) {
+        Expand-MenuItem -MainWindow $mainWindow -AutomationId 'ZoomMenuItem'
+        Invoke-MenuItem -MainWindow $mainWindow -AutomationId $resizeCase.Id
+        $beforeStatus = Wait-ForZoomStatus -ProcessId $process.Id -Pattern '^倍率:\s*[0-9,]+%$' -Description "$($resizeCase.Name)のリサイズ前倍率"
+        $beforePercent = [int]([regex]::Match($beforeStatus, '[0-9,]+(?=%$)').Value.Replace(',', ''))
+
+        $resizedBounds = Set-ProcessWindowSize -ProcessId $process.Id -Width $resizeCase.Width -Height $resizeCase.Height
+        $afterPercent = Wait-ForZoomChange -ProcessId $process.Id -PreviousPercent $beforePercent -Description "$($resizeCase.Name)のリサイズ後倍率再計算"
+        Write-Host "[成功] A-10 $($resizeCase.Name): $beforePercent% → $afterPercent% ($($resizedBounds.Width)x$($resizedBounds.Height))"
+    }
+
+    # 原寸表示はウィンドウサイズを変えても100%を維持し、最後に初期サイズへ戻す。
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'ZoomMenuItem'
+    Invoke-MenuItem -MainWindow $mainWindow -AutomationId 'OriginalSizeMenuItem'
+    Wait-ForZoomStatus -ProcessId $process.Id -Pattern '^倍率:\s*100%$' -Description '原寸表示のリサイズ前倍率' | Out-Null
+    Set-ProcessWindowSize -ProcessId $process.Id -Width $initialWindowBounds.Width -Height $initialWindowBounds.Height | Out-Null
+    Wait-ForZoomStatus -ProcessId $process.Id -Pattern '^倍率:\s*100%$' -Description '原寸表示のリサイズ後倍率' | Out-Null
+
+    # 指定倍率（拡大/縮小で設定したCustom）はリサイズ後も維持されることを確認する。
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'ZoomMenuItem'
+    Invoke-MenuItem -MainWindow $mainWindow -AutomationId 'ZoomInMenuItem'
+    $customBeforeStatus = Wait-ForZoomStatus -ProcessId $process.Id -Pattern '^倍率:\s*[0-9,]+%$' -Description '指定倍率のリサイズ前表示'
+    $customBeforePercent = Get-CurrentZoomPercent -ProcessId $process.Id
+    if ($null -eq $customBeforePercent -or $customBeforePercent -le 100) {
+        throw "拡大コマンドで指定倍率へ移行しませんでした。表示=$customBeforeStatus"
+    }
+    Set-ProcessWindowSize -ProcessId $process.Id -Width $smallerWindowWidth -Height $smallerWindowHeight | Out-Null
+    $customExpectedPattern = '^倍率:\s*' + [regex]::Escape($customBeforePercent.ToString()) + '%$'
+    Wait-ForZoomStatus -ProcessId $process.Id -Pattern $customExpectedPattern -Description '指定倍率の縮小リサイズ後維持' | Out-Null
+    Set-ProcessWindowSize -ProcessId $process.Id -Width $initialWindowBounds.Width -Height $initialWindowBounds.Height | Out-Null
+    Wait-ForZoomStatus -ProcessId $process.Id -Pattern $customExpectedPattern -Description '指定倍率の元サイズ復帰後維持' | Out-Null
+    Write-Host "[成功] A-10 指定倍率はリサイズ後も$customBeforePercent%を維持"
+
+    # 後続のサムネイル・ページ移動テストに影響しないよう倍率を原寸へ戻す。
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'ZoomMenuItem'
+    Invoke-MenuItem -MainWindow $mainWindow -AutomationId 'OriginalSizeMenuItem'
+    Wait-ForZoomStatus -ProcessId $process.Id -Pattern '^倍率:\s*100%$' -Description '指定倍率テスト後の原寸復帰' | Out-Null
+    if ($initialWindowVisualState -eq [System.Windows.Automation.WindowVisualState]::Maximized) {
+        $restoreWindow = Wait-For -TimeoutSeconds 8 -Description 'A-10の表示状態復元対象' -Condition {
+            foreach ($candidate in (Get-ProcessWindows -ProcessId $process.Id)) {
+                if ($candidate.Current.Name -eq 'MangaMeeya Next') { return $candidate }
+            }
+            return $null
+        }
+        $restoreWindow.GetCurrentPattern([System.Windows.Automation.WindowPattern]::Pattern).SetWindowVisualState(
+            [System.Windows.Automation.WindowVisualState]::Maximized)
+        Wait-For -TimeoutSeconds 8 -Description 'A-10の最大化状態復元' -Condition {
+            foreach ($candidate in (Get-ProcessWindows -ProcessId $process.Id)) {
+                try {
+                    $pattern = $candidate.GetCurrentPattern([System.Windows.Automation.WindowPattern]::Pattern)
+                    if ($candidate.Current.Name -eq 'MangaMeeya Next' -and
+                        $pattern.Current.WindowVisualState -eq [System.Windows.Automation.WindowVisualState]::Maximized) {
+                        return $true
+                    }
+                }
+                catch { }
+            }
+            return $null
+        } | Out-Null
+    }
+    Write-Host '[成功] A-10 原寸表示はリサイズ後も100%を維持'
+    Write-Host '[成功] A-10 初期ウィンドウサイズ・表示状態へ復元'
+
+    $thumbnailSelectionStatus = Invoke-ThumbnailSelectionSmokeTest -MainWindow $mainWindow -ProcessId $process.Id -PageCount $PageCount
+    Write-Host "[成功] MainWindow/GetImageAsync経由のサムネイル一覧・2ページ目選択: $thumbnailSelectionStatus"
+
+    $originalFixedMoveCounts = Read-FixedMoveCounts -MainWindow $mainWindow -ProcessId $process.Id
+    $fixedMoveCountsChanged = $true
+    Set-FixedMoveCounts -MainWindow $mainWindow -ProcessId $process.Id -Small 2 -Medium 4 -Large 6
+    $fixedMoveCounts = Read-FixedMoveCounts -MainWindow $mainWindow -ProcessId $process.Id
+    if ($fixedMoveCounts.Small -ne 2 -or $fixedMoveCounts.Medium -ne 4 -or $fixedMoveCounts.Large -ne 6) {
+        throw "固定移動設定の保存・再読込結果が一致しません。"
+    }
+    Write-Host "[成功] 固定移動設定の保存・再読込: 小=2 / 中=4 / 大=6"
+
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'ViewMenuItem'
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'PageDisplayMenuItem'
+    Ensure-MenuItemChecked -MainWindow $mainWindow -AutomationId 'SpreadPageMenuItem'
+
+    # 設定メニューのToggleStateだけでなく、アプリが見開きレイアウトへ反映したことも確認する。
+    # テスト画像はすべて縦長BMPなので、ページ状態が「N-N / 1200」にならなければ
+    # 固定移動の期待値（設定値×2ページ）を評価してはいけない。
+    $spreadStatus = Wait-For -TimeoutSeconds 15 -Description '見開き表示への切り替え' -Condition {
+        $status = Get-CurrentPageStatusText -ProcessId $process.Id
+        $expectedPattern = "^ページ:\s*\d+-\d+\s*/\s*$PageCount$"
+        if ($status -match $expectedPattern) { return $status }
+        return $null
+    }
+    Write-Host "[成功] 見開き表示を確認: $spreadStatus"
+
+    # ページ送りのUIイベント経路をUI Automationから通し、表示状態まで確認する。
+    # 表紙単独をOFFに固定し、全ページ縦長のテスト書庫で2ページ単位の移動を検証する。
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'ViewMenuItem'
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'PageDisplayMenuItem'
+    Ensure-MenuItemUnchecked -MainWindow $mainWindow -AutomationId 'CoverAloneMenuItem'
+    $firstPagePattern = '^ページ:\s*1-2\s*/\s*' + $PageCount + '$'
+    $secondPagePattern = '^ページ:\s*3-4\s*/\s*' + $PageCount + '$'
+    $gotoFiftyPattern = '^ページ:\s*49-50\s*/\s*' + $PageCount + '$'
+    $gotoFiftyTwoPattern = '^ページ:\s*51-52\s*/\s*' + $PageCount + '$'
+    if (($PageCount % 2) -eq 0) {
+        $lastPagePattern = '^ページ:\s*' + ($PageCount - 1) + '-' + $PageCount + '\s*/\s*' + $PageCount + '$'
+    }
+    else {
+        $lastPagePattern = '^ページ:\s*' + $PageCount + '\s*/\s*' + $PageCount + '$'
+    }
+
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'FirstPageMenuItem'
+    $firstNavigationStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $firstPagePattern -Description '表紙単独OFF後の先頭ページ'
+    Write-Host "[成功] 表紙単独OFF後の先頭ページ: $firstNavigationStatus"
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'NextPageMenuItem'
+    $nextNavigationStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $secondPagePattern -Description '次ページ移動'
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'PreviousPageMenuItem'
+    $previousNavigationStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $firstPagePattern -Description '前ページ移動'
+    Write-Host "[成功] 先頭／次／前ページ移動: $firstNavigationStatus → $nextNavigationStatus → $previousNavigationStatus"
+
+    # 最終ページ判定中に表示モードを切り替え、古い要求が後から表示位置を上書きしないことを確認する。
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'LastPageMenuItem'
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'ViewMenuItem'
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'PageDisplayMenuItem'
+    Ensure-MenuItemChecked -MainWindow $mainWindow -AutomationId 'SinglePageMenuItem'
+    $singlePagePattern = '^ページ:\s*\d+\s*/\s*' + $PageCount + '$'
+    $singlePageStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $singlePagePattern -Description 'ページ移動中の単ページ表示への切替'
+    $singlePageExactPattern = '^' + [regex]::Escape($singlePageStatus) + '$'
+    Assert-PageStatusStable -ProcessId $process.Id -Pattern $singlePageExactPattern -Description '単ページ表示切替後のページ位置'
+
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'ViewMenuItem'
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'PageDisplayMenuItem'
+    Ensure-MenuItemChecked -MainWindow $mainWindow -AutomationId 'SpreadPageMenuItem'
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'ViewMenuItem'
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'PageDisplayMenuItem'
+    Ensure-MenuItemUnchecked -MainWindow $mainWindow -AutomationId 'CoverAloneMenuItem'
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'FirstPageMenuItem'
+    Wait-ForPageStatus -ProcessId $process.Id -Pattern $firstPagePattern -Description '見開き表示への復帰' | Out-Null
+
+    Invoke-InvalidPageNumberAndCancel -MainWindow $mainWindow -ProcessId $process.Id -PageCount $PageCount
+    Set-PageNumber -MainWindow $mainWindow -ProcessId $process.Id -PageNumber 50
+    $gotoFiftyStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $gotoFiftyPattern -Description 'ページ番号指定'
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'NextPageMenuItem'
+    $gotoNextStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $gotoFiftyTwoPattern -Description 'ページ指定後の次ページ'
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'PreviousPageMenuItem'
+    $gotoPreviousStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $gotoFiftyPattern -Description 'ページ指定後の前ページ'
+    Write-Host "[成功] ページ番号指定・前後移動: $gotoFiftyStatus → $gotoNextStatus → $gotoPreviousStatus"
+
+    # 全ページ判定を伴うページ指定・最終ページ要求へ、すぐに先頭ページ要求を重ねる。
+    # 古い非同期要求が遅れて完了しても、最新の先頭ページ位置を上書きしないことを確認する。
+    Set-PageNumber -MainWindow $mainWindow -ProcessId $process.Id -PageNumber $PageCount
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'FirstPageMenuItem'
+    Assert-PageStatusStable -ProcessId $process.Id -Pattern $firstPagePattern -Description '後続の先頭ページ要求（ページ番号指定のキャンセル）'
+
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'LastPageMenuItem'
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'FirstPageMenuItem'
+    Assert-PageStatusStable -ProcessId $process.Id -Pattern $firstPagePattern -Description '後続の先頭ページ要求（最終ページ移動のキャンセル）'
+
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'LastPageMenuItem'
+    $lastNavigationStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $lastPagePattern -Description '最終ページ移動'
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'FirstPageMenuItem'
+    $firstAfterLastStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $firstPagePattern -Description '最終ページ移動後の先頭ページ'
+    Write-Host "[成功] 最終ページ移動: $lastNavigationStatus → $firstAfterLastStatus"
+
+    $slider = Find-ByAutomationId -Parent $mainWindow -AutomationId 'PageSeekSlider'
+    if ($null -eq $slider) { throw 'ページシークスライダーが見つかりません。' }
+    $range = $slider.GetCurrentPattern([System.Windows.Automation.RangeValuePattern]::Pattern)
+    if ($range.Current.IsReadOnly) { throw 'ページシークスライダーが読み取り専用です。' }
+
+    $seekValues = @(
+        [int]($PageCount * 0.18),
+        [int]($PageCount * 0.82),
+        [int]($PageCount * 0.34),
+        [int]($PageCount * 0.91),
+        [int]($PageCount * 0.75)
+    )
+    foreach ($value in $seekValues) {
+        $range.SetValue([double][Math]::Max(2, [Math]::Min($PageCount, $value)))
+    }
+
+    # 最後の75%指定はページ番号へ正規化され、見開きではそのページを含む表示単位へ移動する。
+    # 縦長画像・表紙単独OFFなので、偶数ページ指定なら直前の奇数ページからの見開きになる。
+    $seekTargetPage = [int]($PageCount * 0.75)
+    $seekTargetPage = [Math]::Max(2, [Math]::Min($PageCount, $seekTargetPage))
+    $expectedSeekStartPage = if (($seekTargetPage % 2) -eq 0) {
+        $seekTargetPage - 1
+    }
+    else {
+        $seekTargetPage
+    }
+    $expectedSeekEndPage = [Math]::Min($expectedSeekStartPage + 1, $PageCount)
+    $expectedSeekPattern = '^ページ:\s*{0}-{1}\s*/\s*{2}$' -f $expectedSeekStartPage, $expectedSeekEndPage, $PageCount
+    $finalStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $expectedSeekPattern -Description '連続シーク後の最終指定ページを含む表示単位'
+    Assert-PageStatusStable -ProcessId $process.Id -Pattern $expectedSeekPattern -Description '高速連続シーク後の最終表示位置'
+    $fixedMoveLevels = @(
+        [pscustomobject]@{ Name = "固定移動・小"; ParentId = "FixedMoveSmallMenuItem"; ForwardId = "FixedMoveSmallForwardMenuItem"; BackwardId = "FixedMoveSmallBackwardMenuItem"; Pages = $fixedMoveCounts.Small },
+        [pscustomobject]@{ Name = "固定移動・中"; ParentId = "FixedMoveMediumMenuItem"; ForwardId = "FixedMoveMediumForwardMenuItem"; BackwardId = "FixedMoveMediumBackwardMenuItem"; Pages = $fixedMoveCounts.Medium },
+        [pscustomobject]@{ Name = "固定移動・大"; ParentId = "FixedMoveLargeMenuItem"; ForwardId = "FixedMoveLargeForwardMenuItem"; BackwardId = "FixedMoveLargeBackwardMenuItem"; Pages = $fixedMoveCounts.Large }
+    )
+    foreach ($level in $fixedMoveLevels) {
+        $beforeStatus = Wait-For -TimeoutSeconds 8 -Description "$($level.Name) 実行前のページ状態" -Condition {
+            $currentStatus = Get-CurrentPageStatusText -ProcessId $process.Id
+            if (-not [string]::IsNullOrWhiteSpace($currentStatus)) { return $currentStatus }
+            return $null
+        }
+        $beforePage = Get-PageStartNumber -StatusText $beforeStatus
+        $pageDelta = [int]$level.Pages * 2
+        if ($beforePage + $pageDelta -gt $PageCount) {
+            Write-Warning "$($level.Name) は設定枚数が大きく、テスト書庫の末尾を越えるため移動確認をスキップ"
+            continue
+        }
+
+        Invoke-NestedMenuItem -MainWindow $mainWindow -TopLevelAutomationId 'NavigationMenuItem' -ParentAutomationId $level.ParentId -ChildAutomationId $level.ForwardId
+        $expectedForwardPage = $beforePage + $pageDelta
+        $script:UiSmokeLastObservedStatus = '(未取得)'
+        try {
+            $forwardStatus = Wait-For -TimeoutSeconds 30 -Description "$($level.Name) の進む動作" -Condition {
+                $name = Get-CurrentPageStatusText -ProcessId $process.Id
+                if (-not [string]::IsNullOrWhiteSpace($name)) { $script:UiSmokeLastObservedStatus = $name }
+                $match = [regex]::Match([string]$name, "^ページ:\s*(\d+)")
+                if ($match.Success -and [int]$match.Groups[1].Value -eq $expectedForwardPage) { return $name }
+                return $null
+            }
+        }
+        catch {
+            throw "$($level.Name) の進む動作を確認できませんでした。開始=$beforeStatus / 期待ページ=$expectedForwardPage / 最終観測=$script:UiSmokeLastObservedStatus。UIA操作またはページ移動処理を確認してください。原因: $($_.Exception.Message)"
+        }
+
+        Invoke-NestedMenuItem -MainWindow $mainWindow -TopLevelAutomationId 'NavigationMenuItem' -ParentAutomationId $level.ParentId -ChildAutomationId $level.BackwardId
+        $script:UiSmokeLastObservedStatus = '(未取得)'
+        try {
+            $returnedStatus = Wait-For -TimeoutSeconds 30 -Description "$($level.Name) の戻る動作" -Condition {
+                $name = Get-CurrentPageStatusText -ProcessId $process.Id
+                if (-not [string]::IsNullOrWhiteSpace($name)) { $script:UiSmokeLastObservedStatus = $name }
+                $match = [regex]::Match([string]$name, "^ページ:\s*(\d+)")
+                if ($match.Success -and [int]$match.Groups[1].Value -eq $beforePage) { return $name }
+                return $null
+            }
+        }
+        catch {
+            throw "$($level.Name) の戻る動作を確認できませんでした。開始=$beforeStatus / 期待ページ=$beforePage / 最終観測=$script:UiSmokeLastObservedStatus。UIA操作またはページ移動処理を確認してください。原因: $($_.Exception.Message)"
+        }
+        Write-Host "[成功] $($level.Name) の進む／戻る（$($level.Pages)表示単位）: $forwardStatus → $returnedStatus"
+    }
+
+    Set-FixedMoveCounts -MainWindow $mainWindow -ProcessId $process.Id -Small $originalFixedMoveCounts.Small -Medium $originalFixedMoveCounts.Medium -Large $originalFixedMoveCounts.Large
+    $fixedMoveCountsChanged = $false
+    $restoredFixedMoveCounts = Read-FixedMoveCounts -MainWindow $mainWindow -ProcessId $process.Id
+    if ($restoredFixedMoveCounts.Small -ne $originalFixedMoveCounts.Small -or
+        $restoredFixedMoveCounts.Medium -ne $originalFixedMoveCounts.Medium -or
+        $restoredFixedMoveCounts.Large -ne $originalFixedMoveCounts.Large) {
+        throw "元の固定移動設定を復元できませんでした。"
+    }
+    Write-Host "[成功] 元の固定移動設定を復元"
+
+    Assert-NoErrorDialog -ProcessId $process.Id -Stage "固定移動"
+    Write-Host "[成功] 固定移動・小中大の進む／戻る"
+
+    Assert-NoErrorDialog -ProcessId $process.Id -Stage '連続シーク'
+    Write-Host "[成功] 見開き表示と高速連続シーク: $finalStatus"
+    Write-Host '[成功] ページ移動エラーダイアログなし'
+
+    # 最終ページ判定中に別書庫を開き、旧書庫の遅延結果が新書庫へ混入しないことを確認する。
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'LastPageMenuItem'
+    Open-TestArchive -MainWindow $mainWindow -ProcessId $process.Id -ArchivePath $alternateArchivePath
+    $alternateFirstPagePattern = '^ページ:\s*1-2\s*/\s*' + $alternatePageCount + '$'
+    $alternateLoadedStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $alternateFirstPagePattern -Description 'ページ移動中の別書庫への切替'
+    Assert-PageStatusStable -ProcessId $process.Id -Pattern $alternateFirstPagePattern -Description '別書庫切替後のページ位置'
+    Write-Host "[成功] 最終ページ移動中の書庫切替: $alternateLoadedStatus"
+
+    Invoke-ToolbarCustomizationSmokeTest -MainWindow $mainWindow -ProcessId $process.Id
+
+    if (-not $process.CloseMainWindow()) { throw 'メインウィンドウへ終了要求を送信できませんでした。' }
+    if (-not $process.WaitForExit(20000)) { throw 'アプリが20秒以内に終了しませんでした。' }
+    Write-Host '[成功] アプリ正常終了'
+
+    if (-not (Test-Path -LiteralPath $settingsFilePath -PathType Leaf)) {
+        throw "終了時にsettings.jsonが保存されていません: $settingsFilePath"
+    }
+    $savedSettings = Get-Content -LiteralPath $settingsFilePath -Raw | ConvertFrom-Json
+    if ($savedSettings.Toolbar.DisplayMode -ne 'TextOnly') {
+        throw "ツールバー表示形式がsettings.jsonへ保存されていません: $($savedSettings.Toolbar.DisplayMode)"
+    }
+    $savedThumbnailButton = @($savedSettings.Toolbar.Buttons | Where-Object { $_.CommandId -eq 'ShowThumbnails' })
+    if ($savedThumbnailButton.Count -ne 1 -or -not [bool]$savedThumbnailButton[0].IsVisible) {
+        throw 'ShowThumbnailsの表示状態がsettings.jsonへ保存されていません。'
+    }
+    Write-Host '[成功] ツールバー設定をsettings.jsonへ保存'
+}
+catch {
+    $testFailed = $true
+    throw
+}
+finally {
+    if ($fixedMoveCountsChanged -and $null -ne $originalFixedMoveCounts -and $null -ne $process) {
+        try {
+            if (-not $process.HasExited) {
+                Set-FixedMoveCounts -MainWindow $mainWindow -ProcessId $process.Id -Small $originalFixedMoveCounts.Small -Medium $originalFixedMoveCounts.Medium -Large $originalFixedMoveCounts.Large
+                $fixedMoveCountsChanged = $false
+                Write-Host "[復元] 元の固定移動設定へ戻しました"
+            }
+        }
+        catch { Write-Warning "元の固定移動設定を自動復元できませんでした。設定画面から元の値へ戻してください: $($_.Exception.Message)" }
+    }
+    if ($null -ne $process) {
+        try {
+            if (-not $process.HasExited) {
+                $process.Kill()
+                $process.WaitForExit(5000) | Out-Null
+            }
+        }
+        catch { }
+        $process.Dispose()
+    }
+
+    if ($settingsSnapshotCaptured) {
+        $settingsRestoreSucceeded = $false
+        try {
+            if (Test-Path -LiteralPath $settingsDirectory) {
+                Remove-Item -LiteralPath $settingsDirectory -Recurse -Force
+            }
+            if ($settingsDirectoryExisted) {
+                $appDataRoot = Split-Path -Parent $settingsDirectory
+                New-Item -ItemType Directory -Path $appDataRoot -Force | Out-Null
+                if (-not (Test-Path -LiteralPath $settingsBackupDirectory -PathType Container)) {
+                    throw "設定バックアップが見つかりません: $settingsBackupDirectory"
+                }
+                Copy-Item -LiteralPath $settingsBackupDirectory -Destination $appDataRoot -Recurse -Force
+            }
+            $settingsRestoreSucceeded = $true
+            Write-Host '[復元] MangaMeeyaNextの設定フォルダー全体をテスト開始前の状態へ復元'
+        }
+        catch {
+            $testFailed = $true
+            Write-Warning "設定フォルダーの自動復元に失敗しました。バックアップを削除せず保持します: $settingsBackupDirectory"
+            throw "設定フォルダーの復元に失敗しました。バックアップを手動で確認してください: $settingsBackupDirectory。原因: $($_.Exception.Message)"
+        }
+        finally {
+            if ($settingsRestoreSucceeded) {
+                $backupParent = Split-Path -Parent $settingsBackupDirectory
+                if (Test-Path -LiteralPath $backupParent) {
+                    Remove-Item -LiteralPath $backupParent -Recurse -Force -ErrorAction SilentlyContinue
+                }
+            }
+        }
+    }
+
+    if (-not $KeepArtifacts -and -not $testFailed -and (Test-Path -LiteralPath $workDirectory)) {
+        Remove-Item -LiteralPath $workDirectory -Recurse -Force
+    }
+    elseif (Test-Path -LiteralPath $workDirectory) {
+        Write-Host 'テスト用書庫を調査用に残しました。'
+    }
+}
+ },
+        [pscustomobject]@{ Name = '原寸表示'; Id = 'OriginalSizeMenuItem'; Pattern = '^倍率:\s*100%
+
+    # A-10: 実ウィンドウ外形を変更し、ImageViewport_SizeChanged経由で倍率が再計算されることを確認する。
+    # 2x3テスト画像を使い、フィット3方式は十分なサイズ差で倍率表示が変化することを検証する。
+    $initialWindow = Wait-For -TimeoutSeconds 8 -Description 'A-10の初期ウィンドウ状態' -Condition {
+        foreach ($candidate in (Get-ProcessWindows -ProcessId $process.Id)) {
+            if ($candidate.Current.Name -eq 'MangaMeeya Next') { return $candidate }
+        }
+        return $null
+    }
+    $initialWindowPattern = $initialWindow.GetCurrentPattern([System.Windows.Automation.WindowPattern]::Pattern)
+    $initialWindowVisualState = $initialWindowPattern.Current.WindowVisualState
+    if ($initialWindowVisualState -eq [System.Windows.Automation.WindowVisualState]::Minimized) {
+        throw 'A-10の自動テスト開始時にメインウィンドウが最小化されています。通常表示で起動してください。'
+    }
+    if ($initialWindowVisualState -ne [System.Windows.Automation.WindowVisualState]::Normal) {
+        $initialWindowPattern.SetWindowVisualState([System.Windows.Automation.WindowVisualState]::Normal)
+        Wait-For -TimeoutSeconds 8 -Description 'A-10の通常ウィンドウ復帰' -Condition {
+            foreach ($candidate in (Get-ProcessWindows -ProcessId $process.Id)) {
+                try {
+                    $pattern = $candidate.GetCurrentPattern([System.Windows.Automation.WindowPattern]::Pattern)
+                    if ($candidate.Current.Name -eq 'MangaMeeya Next' -and
+                        $pattern.Current.WindowVisualState -eq [System.Windows.Automation.WindowVisualState]::Normal) {
+                        return $true
+                    }
+                }
+                catch { }
+            }
+            return $null
+        } | Out-Null
+    }
+    # 最大化状態からの復帰後に取得した通常矩形を基準とし、最後に元の表示状態へ戻す。
+    $initialWindowBounds = Get-CurrentWindowBounds -ProcessId $process.Id
+    $smallerWindowWidth = [Math]::Max(240, [int][Math]::Floor($initialWindowBounds.Width * 0.70))
+    $smallerWindowHeight = [Math]::Max(240, [int][Math]::Floor($initialWindowBounds.Height * 0.70))
+    if ($smallerWindowWidth -ge $initialWindowBounds.Width -or
+        $smallerWindowHeight -ge $initialWindowBounds.Height) {
+        throw "A-10のリサイズ幅を確保できません。初期サイズ=$($initialWindowBounds.Width)x$($initialWindowBounds.Height)"
+    }
+
+    foreach ($resizeCase in @(
+        [pscustomobject]@{ Name = 'ウィンドウに合わせる'; Id = 'FitWindowMenuItem'; Width = $smallerWindowWidth; Height = $smallerWindowHeight },
+        [pscustomobject]@{ Name = '幅に合わせる'; Id = 'FitWidthMenuItem'; Width = $initialWindowBounds.Width; Height = $initialWindowBounds.Height },
+        [pscustomobject]@{ Name = '高さに合わせる'; Id = 'FitHeightMenuItem'; Width = $smallerWindowWidth; Height = $smallerWindowHeight }
+    )) {
+        Expand-MenuItem -MainWindow $mainWindow -AutomationId 'ZoomMenuItem'
+        Invoke-MenuItem -MainWindow $mainWindow -AutomationId $resizeCase.Id
+        $beforeStatus = Wait-ForZoomStatus -ProcessId $process.Id -Pattern '^倍率:\s*[0-9,]+%$' -Description "$($resizeCase.Name)のリサイズ前倍率"
+        $beforePercent = [int]([regex]::Match($beforeStatus, '[0-9,]+(?=%$)').Value.Replace(',', ''))
+
+        $resizedBounds = Set-ProcessWindowSize -ProcessId $process.Id -Width $resizeCase.Width -Height $resizeCase.Height
+        $afterPercent = Wait-ForZoomChange -ProcessId $process.Id -PreviousPercent $beforePercent -Description "$($resizeCase.Name)のリサイズ後倍率再計算"
+        Write-Host "[成功] A-10 $($resizeCase.Name): $beforePercent% → $afterPercent% ($($resizedBounds.Width)x$($resizedBounds.Height))"
+    }
+
+    # 原寸表示はウィンドウサイズを変えても100%を維持し、最後に初期サイズへ戻す。
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'ZoomMenuItem'
+    Invoke-MenuItem -MainWindow $mainWindow -AutomationId 'OriginalSizeMenuItem'
+    Wait-ForZoomStatus -ProcessId $process.Id -Pattern '^倍率:\s*100%$' -Description '原寸表示のリサイズ前倍率' | Out-Null
+    Set-ProcessWindowSize -ProcessId $process.Id -Width $initialWindowBounds.Width -Height $initialWindowBounds.Height | Out-Null
+    Wait-ForZoomStatus -ProcessId $process.Id -Pattern '^倍率:\s*100%$' -Description '原寸表示のリサイズ後倍率' | Out-Null
+
+    # 指定倍率（拡大/縮小で設定したCustom）はリサイズ後も維持されることを確認する。
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'ZoomMenuItem'
+    Invoke-MenuItem -MainWindow $mainWindow -AutomationId 'ZoomInMenuItem'
+    $customBeforeStatus = Wait-ForZoomStatus -ProcessId $process.Id -Pattern '^倍率:\s*[0-9,]+%$' -Description '指定倍率のリサイズ前表示'
+    $customBeforePercent = Get-CurrentZoomPercent -ProcessId $process.Id
+    if ($null -eq $customBeforePercent -or $customBeforePercent -le 100) {
+        throw "拡大コマンドで指定倍率へ移行しませんでした。表示=$customBeforeStatus"
+    }
+    Set-ProcessWindowSize -ProcessId $process.Id -Width $smallerWindowWidth -Height $smallerWindowHeight | Out-Null
+    $customExpectedPattern = '^倍率:\s*' + [regex]::Escape($customBeforePercent.ToString()) + '%$'
+    Wait-ForZoomStatus -ProcessId $process.Id -Pattern $customExpectedPattern -Description '指定倍率の縮小リサイズ後維持' | Out-Null
+    Set-ProcessWindowSize -ProcessId $process.Id -Width $initialWindowBounds.Width -Height $initialWindowBounds.Height | Out-Null
+    Wait-ForZoomStatus -ProcessId $process.Id -Pattern $customExpectedPattern -Description '指定倍率の元サイズ復帰後維持' | Out-Null
+    Write-Host "[成功] A-10 指定倍率はリサイズ後も$customBeforePercent%を維持"
+
+    # 後続のサムネイル・ページ移動テストに影響しないよう倍率を原寸へ戻す。
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'ZoomMenuItem'
+    Invoke-MenuItem -MainWindow $mainWindow -AutomationId 'OriginalSizeMenuItem'
+    Wait-ForZoomStatus -ProcessId $process.Id -Pattern '^倍率:\s*100%$' -Description '指定倍率テスト後の原寸復帰' | Out-Null
+    if ($initialWindowVisualState -eq [System.Windows.Automation.WindowVisualState]::Maximized) {
+        $restoreWindow = Wait-For -TimeoutSeconds 8 -Description 'A-10の表示状態復元対象' -Condition {
+            foreach ($candidate in (Get-ProcessWindows -ProcessId $process.Id)) {
+                if ($candidate.Current.Name -eq 'MangaMeeya Next') { return $candidate }
+            }
+            return $null
+        }
+        $restoreWindow.GetCurrentPattern([System.Windows.Automation.WindowPattern]::Pattern).SetWindowVisualState(
+            [System.Windows.Automation.WindowVisualState]::Maximized)
+        Wait-For -TimeoutSeconds 8 -Description 'A-10の最大化状態復元' -Condition {
+            foreach ($candidate in (Get-ProcessWindows -ProcessId $process.Id)) {
+                try {
+                    $pattern = $candidate.GetCurrentPattern([System.Windows.Automation.WindowPattern]::Pattern)
+                    if ($candidate.Current.Name -eq 'MangaMeeya Next' -and
+                        $pattern.Current.WindowVisualState -eq [System.Windows.Automation.WindowVisualState]::Maximized) {
+                        return $true
+                    }
+                }
+                catch { }
+            }
+            return $null
+        } | Out-Null
+    }
+    Write-Host '[成功] A-10 原寸表示はリサイズ後も100%を維持'
+    Write-Host '[成功] A-10 初期ウィンドウサイズ・表示状態へ復元'
+
+    $thumbnailSelectionStatus = Invoke-ThumbnailSelectionSmokeTest -MainWindow $mainWindow -ProcessId $process.Id -PageCount $PageCount
+    Write-Host "[成功] MainWindow/GetImageAsync経由のサムネイル一覧・2ページ目選択: $thumbnailSelectionStatus"
+
+    $originalFixedMoveCounts = Read-FixedMoveCounts -MainWindow $mainWindow -ProcessId $process.Id
+    $fixedMoveCountsChanged = $true
+    Set-FixedMoveCounts -MainWindow $mainWindow -ProcessId $process.Id -Small 2 -Medium 4 -Large 6
+    $fixedMoveCounts = Read-FixedMoveCounts -MainWindow $mainWindow -ProcessId $process.Id
+    if ($fixedMoveCounts.Small -ne 2 -or $fixedMoveCounts.Medium -ne 4 -or $fixedMoveCounts.Large -ne 6) {
+        throw "固定移動設定の保存・再読込結果が一致しません。"
+    }
+    Write-Host "[成功] 固定移動設定の保存・再読込: 小=2 / 中=4 / 大=6"
+
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'ViewMenuItem'
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'PageDisplayMenuItem'
+    Ensure-MenuItemChecked -MainWindow $mainWindow -AutomationId 'SpreadPageMenuItem'
+
+    # 設定メニューのToggleStateだけでなく、アプリが見開きレイアウトへ反映したことも確認する。
+    # テスト画像はすべて縦長BMPなので、ページ状態が「N-N / 1200」にならなければ
+    # 固定移動の期待値（設定値×2ページ）を評価してはいけない。
+    $spreadStatus = Wait-For -TimeoutSeconds 15 -Description '見開き表示への切り替え' -Condition {
+        $status = Get-CurrentPageStatusText -ProcessId $process.Id
+        $expectedPattern = "^ページ:\s*\d+-\d+\s*/\s*$PageCount$"
+        if ($status -match $expectedPattern) { return $status }
+        return $null
+    }
+    Write-Host "[成功] 見開き表示を確認: $spreadStatus"
+
+    # ページ送りのUIイベント経路をUI Automationから通し、表示状態まで確認する。
+    # 表紙単独をOFFに固定し、全ページ縦長のテスト書庫で2ページ単位の移動を検証する。
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'ViewMenuItem'
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'PageDisplayMenuItem'
+    Ensure-MenuItemUnchecked -MainWindow $mainWindow -AutomationId 'CoverAloneMenuItem'
+    $firstPagePattern = '^ページ:\s*1-2\s*/\s*' + $PageCount + '$'
+    $secondPagePattern = '^ページ:\s*3-4\s*/\s*' + $PageCount + '$'
+    $gotoFiftyPattern = '^ページ:\s*49-50\s*/\s*' + $PageCount + '$'
+    $gotoFiftyTwoPattern = '^ページ:\s*51-52\s*/\s*' + $PageCount + '$'
+    if (($PageCount % 2) -eq 0) {
+        $lastPagePattern = '^ページ:\s*' + ($PageCount - 1) + '-' + $PageCount + '\s*/\s*' + $PageCount + '$'
+    }
+    else {
+        $lastPagePattern = '^ページ:\s*' + $PageCount + '\s*/\s*' + $PageCount + '$'
+    }
+
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'FirstPageMenuItem'
+    $firstNavigationStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $firstPagePattern -Description '表紙単独OFF後の先頭ページ'
+    Write-Host "[成功] 表紙単独OFF後の先頭ページ: $firstNavigationStatus"
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'NextPageMenuItem'
+    $nextNavigationStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $secondPagePattern -Description '次ページ移動'
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'PreviousPageMenuItem'
+    $previousNavigationStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $firstPagePattern -Description '前ページ移動'
+    Write-Host "[成功] 先頭／次／前ページ移動: $firstNavigationStatus → $nextNavigationStatus → $previousNavigationStatus"
+
+    # 最終ページ判定中に表示モードを切り替え、古い要求が後から表示位置を上書きしないことを確認する。
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'LastPageMenuItem'
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'ViewMenuItem'
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'PageDisplayMenuItem'
+    Ensure-MenuItemChecked -MainWindow $mainWindow -AutomationId 'SinglePageMenuItem'
+    $singlePagePattern = '^ページ:\s*\d+\s*/\s*' + $PageCount + '$'
+    $singlePageStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $singlePagePattern -Description 'ページ移動中の単ページ表示への切替'
+    $singlePageExactPattern = '^' + [regex]::Escape($singlePageStatus) + '$'
+    Assert-PageStatusStable -ProcessId $process.Id -Pattern $singlePageExactPattern -Description '単ページ表示切替後のページ位置'
+
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'ViewMenuItem'
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'PageDisplayMenuItem'
+    Ensure-MenuItemChecked -MainWindow $mainWindow -AutomationId 'SpreadPageMenuItem'
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'ViewMenuItem'
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'PageDisplayMenuItem'
+    Ensure-MenuItemUnchecked -MainWindow $mainWindow -AutomationId 'CoverAloneMenuItem'
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'FirstPageMenuItem'
+    Wait-ForPageStatus -ProcessId $process.Id -Pattern $firstPagePattern -Description '見開き表示への復帰' | Out-Null
+
+    Invoke-InvalidPageNumberAndCancel -MainWindow $mainWindow -ProcessId $process.Id -PageCount $PageCount
+    Set-PageNumber -MainWindow $mainWindow -ProcessId $process.Id -PageNumber 50
+    $gotoFiftyStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $gotoFiftyPattern -Description 'ページ番号指定'
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'NextPageMenuItem'
+    $gotoNextStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $gotoFiftyTwoPattern -Description 'ページ指定後の次ページ'
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'PreviousPageMenuItem'
+    $gotoPreviousStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $gotoFiftyPattern -Description 'ページ指定後の前ページ'
+    Write-Host "[成功] ページ番号指定・前後移動: $gotoFiftyStatus → $gotoNextStatus → $gotoPreviousStatus"
+
+    # 全ページ判定を伴うページ指定・最終ページ要求へ、すぐに先頭ページ要求を重ねる。
+    # 古い非同期要求が遅れて完了しても、最新の先頭ページ位置を上書きしないことを確認する。
+    Set-PageNumber -MainWindow $mainWindow -ProcessId $process.Id -PageNumber $PageCount
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'FirstPageMenuItem'
+    Assert-PageStatusStable -ProcessId $process.Id -Pattern $firstPagePattern -Description '後続の先頭ページ要求（ページ番号指定のキャンセル）'
+
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'LastPageMenuItem'
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'FirstPageMenuItem'
+    Assert-PageStatusStable -ProcessId $process.Id -Pattern $firstPagePattern -Description '後続の先頭ページ要求（最終ページ移動のキャンセル）'
+
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'LastPageMenuItem'
+    $lastNavigationStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $lastPagePattern -Description '最終ページ移動'
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'FirstPageMenuItem'
+    $firstAfterLastStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $firstPagePattern -Description '最終ページ移動後の先頭ページ'
+    Write-Host "[成功] 最終ページ移動: $lastNavigationStatus → $firstAfterLastStatus"
+
+    $slider = Find-ByAutomationId -Parent $mainWindow -AutomationId 'PageSeekSlider'
+    if ($null -eq $slider) { throw 'ページシークスライダーが見つかりません。' }
+    $range = $slider.GetCurrentPattern([System.Windows.Automation.RangeValuePattern]::Pattern)
+    if ($range.Current.IsReadOnly) { throw 'ページシークスライダーが読み取り専用です。' }
+
+    $seekValues = @(
+        [int]($PageCount * 0.18),
+        [int]($PageCount * 0.82),
+        [int]($PageCount * 0.34),
+        [int]($PageCount * 0.91),
+        [int]($PageCount * 0.75)
+    )
+    foreach ($value in $seekValues) {
+        $range.SetValue([double][Math]::Max(2, [Math]::Min($PageCount, $value)))
+    }
+
+    # 最後の75%指定はページ番号へ正規化され、見開きではそのページを含む表示単位へ移動する。
+    # 縦長画像・表紙単独OFFなので、偶数ページ指定なら直前の奇数ページからの見開きになる。
+    $seekTargetPage = [int]($PageCount * 0.75)
+    $seekTargetPage = [Math]::Max(2, [Math]::Min($PageCount, $seekTargetPage))
+    $expectedSeekStartPage = if (($seekTargetPage % 2) -eq 0) {
+        $seekTargetPage - 1
+    }
+    else {
+        $seekTargetPage
+    }
+    $expectedSeekEndPage = [Math]::Min($expectedSeekStartPage + 1, $PageCount)
+    $expectedSeekPattern = '^ページ:\s*{0}-{1}\s*/\s*{2}$' -f $expectedSeekStartPage, $expectedSeekEndPage, $PageCount
+    $finalStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $expectedSeekPattern -Description '連続シーク後の最終指定ページを含む表示単位'
+    Assert-PageStatusStable -ProcessId $process.Id -Pattern $expectedSeekPattern -Description '高速連続シーク後の最終表示位置'
+    $fixedMoveLevels = @(
+        [pscustomobject]@{ Name = "固定移動・小"; ParentId = "FixedMoveSmallMenuItem"; ForwardId = "FixedMoveSmallForwardMenuItem"; BackwardId = "FixedMoveSmallBackwardMenuItem"; Pages = $fixedMoveCounts.Small },
+        [pscustomobject]@{ Name = "固定移動・中"; ParentId = "FixedMoveMediumMenuItem"; ForwardId = "FixedMoveMediumForwardMenuItem"; BackwardId = "FixedMoveMediumBackwardMenuItem"; Pages = $fixedMoveCounts.Medium },
+        [pscustomobject]@{ Name = "固定移動・大"; ParentId = "FixedMoveLargeMenuItem"; ForwardId = "FixedMoveLargeForwardMenuItem"; BackwardId = "FixedMoveLargeBackwardMenuItem"; Pages = $fixedMoveCounts.Large }
+    )
+    foreach ($level in $fixedMoveLevels) {
+        $beforeStatus = Wait-For -TimeoutSeconds 8 -Description "$($level.Name) 実行前のページ状態" -Condition {
+            $currentStatus = Get-CurrentPageStatusText -ProcessId $process.Id
+            if (-not [string]::IsNullOrWhiteSpace($currentStatus)) { return $currentStatus }
+            return $null
+        }
+        $beforePage = Get-PageStartNumber -StatusText $beforeStatus
+        $pageDelta = [int]$level.Pages * 2
+        if ($beforePage + $pageDelta -gt $PageCount) {
+            Write-Warning "$($level.Name) は設定枚数が大きく、テスト書庫の末尾を越えるため移動確認をスキップ"
+            continue
+        }
+
+        Invoke-NestedMenuItem -MainWindow $mainWindow -TopLevelAutomationId 'NavigationMenuItem' -ParentAutomationId $level.ParentId -ChildAutomationId $level.ForwardId
+        $expectedForwardPage = $beforePage + $pageDelta
+        $script:UiSmokeLastObservedStatus = '(未取得)'
+        try {
+            $forwardStatus = Wait-For -TimeoutSeconds 30 -Description "$($level.Name) の進む動作" -Condition {
+                $name = Get-CurrentPageStatusText -ProcessId $process.Id
+                if (-not [string]::IsNullOrWhiteSpace($name)) { $script:UiSmokeLastObservedStatus = $name }
+                $match = [regex]::Match([string]$name, "^ページ:\s*(\d+)")
+                if ($match.Success -and [int]$match.Groups[1].Value -eq $expectedForwardPage) { return $name }
+                return $null
+            }
+        }
+        catch {
+            throw "$($level.Name) の進む動作を確認できませんでした。開始=$beforeStatus / 期待ページ=$expectedForwardPage / 最終観測=$script:UiSmokeLastObservedStatus。UIA操作またはページ移動処理を確認してください。原因: $($_.Exception.Message)"
+        }
+
+        Invoke-NestedMenuItem -MainWindow $mainWindow -TopLevelAutomationId 'NavigationMenuItem' -ParentAutomationId $level.ParentId -ChildAutomationId $level.BackwardId
+        $script:UiSmokeLastObservedStatus = '(未取得)'
+        try {
+            $returnedStatus = Wait-For -TimeoutSeconds 30 -Description "$($level.Name) の戻る動作" -Condition {
+                $name = Get-CurrentPageStatusText -ProcessId $process.Id
+                if (-not [string]::IsNullOrWhiteSpace($name)) { $script:UiSmokeLastObservedStatus = $name }
+                $match = [regex]::Match([string]$name, "^ページ:\s*(\d+)")
+                if ($match.Success -and [int]$match.Groups[1].Value -eq $beforePage) { return $name }
+                return $null
+            }
+        }
+        catch {
+            throw "$($level.Name) の戻る動作を確認できませんでした。開始=$beforeStatus / 期待ページ=$beforePage / 最終観測=$script:UiSmokeLastObservedStatus。UIA操作またはページ移動処理を確認してください。原因: $($_.Exception.Message)"
+        }
+        Write-Host "[成功] $($level.Name) の進む／戻る（$($level.Pages)表示単位）: $forwardStatus → $returnedStatus"
+    }
+
+    Set-FixedMoveCounts -MainWindow $mainWindow -ProcessId $process.Id -Small $originalFixedMoveCounts.Small -Medium $originalFixedMoveCounts.Medium -Large $originalFixedMoveCounts.Large
+    $fixedMoveCountsChanged = $false
+    $restoredFixedMoveCounts = Read-FixedMoveCounts -MainWindow $mainWindow -ProcessId $process.Id
+    if ($restoredFixedMoveCounts.Small -ne $originalFixedMoveCounts.Small -or
+        $restoredFixedMoveCounts.Medium -ne $originalFixedMoveCounts.Medium -or
+        $restoredFixedMoveCounts.Large -ne $originalFixedMoveCounts.Large) {
+        throw "元の固定移動設定を復元できませんでした。"
+    }
+    Write-Host "[成功] 元の固定移動設定を復元"
+
+    Assert-NoErrorDialog -ProcessId $process.Id -Stage "固定移動"
+    Write-Host "[成功] 固定移動・小中大の進む／戻る"
+
+    Assert-NoErrorDialog -ProcessId $process.Id -Stage '連続シーク'
+    Write-Host "[成功] 見開き表示と高速連続シーク: $finalStatus"
+    Write-Host '[成功] ページ移動エラーダイアログなし'
+
+    # 最終ページ判定中に別書庫を開き、旧書庫の遅延結果が新書庫へ混入しないことを確認する。
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'LastPageMenuItem'
+    Open-TestArchive -MainWindow $mainWindow -ProcessId $process.Id -ArchivePath $alternateArchivePath
+    $alternateFirstPagePattern = '^ページ:\s*1-2\s*/\s*' + $alternatePageCount + '$'
+    $alternateLoadedStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $alternateFirstPagePattern -Description 'ページ移動中の別書庫への切替'
+    Assert-PageStatusStable -ProcessId $process.Id -Pattern $alternateFirstPagePattern -Description '別書庫切替後のページ位置'
+    Write-Host "[成功] 最終ページ移動中の書庫切替: $alternateLoadedStatus"
+
+    Invoke-ToolbarCustomizationSmokeTest -MainWindow $mainWindow -ProcessId $process.Id
+
+    if (-not $process.CloseMainWindow()) { throw 'メインウィンドウへ終了要求を送信できませんでした。' }
+    if (-not $process.WaitForExit(20000)) { throw 'アプリが20秒以内に終了しませんでした。' }
+    Write-Host '[成功] アプリ正常終了'
+
+    if (-not (Test-Path -LiteralPath $settingsFilePath -PathType Leaf)) {
+        throw "終了時にsettings.jsonが保存されていません: $settingsFilePath"
+    }
+    $savedSettings = Get-Content -LiteralPath $settingsFilePath -Raw | ConvertFrom-Json
+    if ($savedSettings.Toolbar.DisplayMode -ne 'TextOnly') {
+        throw "ツールバー表示形式がsettings.jsonへ保存されていません: $($savedSettings.Toolbar.DisplayMode)"
+    }
+    $savedThumbnailButton = @($savedSettings.Toolbar.Buttons | Where-Object { $_.CommandId -eq 'ShowThumbnails' })
+    if ($savedThumbnailButton.Count -ne 1 -or -not [bool]$savedThumbnailButton[0].IsVisible) {
+        throw 'ShowThumbnailsの表示状態がsettings.jsonへ保存されていません。'
+    }
+    Write-Host '[成功] ツールバー設定をsettings.jsonへ保存'
+}
+catch {
+    $testFailed = $true
+    throw
+}
+finally {
+    if ($fixedMoveCountsChanged -and $null -ne $originalFixedMoveCounts -and $null -ne $process) {
+        try {
+            if (-not $process.HasExited) {
+                Set-FixedMoveCounts -MainWindow $mainWindow -ProcessId $process.Id -Small $originalFixedMoveCounts.Small -Medium $originalFixedMoveCounts.Medium -Large $originalFixedMoveCounts.Large
+                $fixedMoveCountsChanged = $false
+                Write-Host "[復元] 元の固定移動設定へ戻しました"
+            }
+        }
+        catch { Write-Warning "元の固定移動設定を自動復元できませんでした。設定画面から元の値へ戻してください: $($_.Exception.Message)" }
+    }
+    if ($null -ne $process) {
+        try {
+            if (-not $process.HasExited) {
+                $process.Kill()
+                $process.WaitForExit(5000) | Out-Null
+            }
+        }
+        catch { }
+        $process.Dispose()
+    }
+
+    if ($settingsSnapshotCaptured) {
+        $settingsRestoreSucceeded = $false
+        try {
+            if (Test-Path -LiteralPath $settingsDirectory) {
+                Remove-Item -LiteralPath $settingsDirectory -Recurse -Force
+            }
+            if ($settingsDirectoryExisted) {
+                $appDataRoot = Split-Path -Parent $settingsDirectory
+                New-Item -ItemType Directory -Path $appDataRoot -Force | Out-Null
+                if (-not (Test-Path -LiteralPath $settingsBackupDirectory -PathType Container)) {
+                    throw "設定バックアップが見つかりません: $settingsBackupDirectory"
+                }
+                Copy-Item -LiteralPath $settingsBackupDirectory -Destination $appDataRoot -Recurse -Force
+            }
+            $settingsRestoreSucceeded = $true
+            Write-Host '[復元] MangaMeeyaNextの設定フォルダー全体をテスト開始前の状態へ復元'
+        }
+        catch {
+            $testFailed = $true
+            Write-Warning "設定フォルダーの自動復元に失敗しました。バックアップを削除せず保持します: $settingsBackupDirectory"
+            throw "設定フォルダーの復元に失敗しました。バックアップを手動で確認してください: $settingsBackupDirectory。原因: $($_.Exception.Message)"
+        }
+        finally {
+            if ($settingsRestoreSucceeded) {
+                $backupParent = Split-Path -Parent $settingsBackupDirectory
+                if (Test-Path -LiteralPath $backupParent) {
+                    Remove-Item -LiteralPath $backupParent -Recurse -Force -ErrorAction SilentlyContinue
+                }
+            }
+        }
+    }
+
+    if (-not $KeepArtifacts -and -not $testFailed -and (Test-Path -LiteralPath $workDirectory)) {
+        Remove-Item -LiteralPath $workDirectory -Recurse -Force
+    }
+    elseif (Test-Path -LiteralPath $workDirectory) {
+        Write-Host 'テスト用書庫を調査用に残しました。'
+    }
+}
+ }
+    )) {
+        Expand-MenuItem -MainWindow $mainWindow -AutomationId 'ZoomMenuItem'
+        Invoke-MenuItem -MainWindow $mainWindow -AutomationId $zoomCase.Id
+        $zoomStatus = Wait-ForZoomStatus -ProcessId $process.Id -Pattern $zoomCase.Pattern -Description "$($zoomCase.Name)の倍率表示更新"
+        if ($zoomCase.Id -eq 'FitWidthMenuItem') {
+            $singlePageFitWidthPercent = Get-CurrentZoomPercent -ProcessId $process.Id
+        }
+        elseif ($zoomCase.Id -eq 'FitHeightMenuItem') {
+            $singlePageFitHeightPercent = Get-CurrentZoomPercent -ProcessId $process.Id
+        }
+        Write-Host "[成功] $($zoomCase.Name): $zoomStatus"
+    }
+
+    # A-10: 実ウィンドウ外形を変更し、ImageViewport_SizeChanged経由で倍率が再計算されることを確認する。
+    # 2x3テスト画像を使い、フィット3方式は十分なサイズ差で倍率表示が変化することを検証する。
+    $initialWindow = Wait-For -TimeoutSeconds 8 -Description 'A-10の初期ウィンドウ状態' -Condition {
+        foreach ($candidate in (Get-ProcessWindows -ProcessId $process.Id)) {
+            if ($candidate.Current.Name -eq 'MangaMeeya Next') { return $candidate }
+        }
+        return $null
+    }
+    $initialWindowPattern = $initialWindow.GetCurrentPattern([System.Windows.Automation.WindowPattern]::Pattern)
+    $initialWindowVisualState = $initialWindowPattern.Current.WindowVisualState
+    if ($initialWindowVisualState -eq [System.Windows.Automation.WindowVisualState]::Minimized) {
+        throw 'A-10の自動テスト開始時にメインウィンドウが最小化されています。通常表示で起動してください。'
+    }
+    if ($initialWindowVisualState -ne [System.Windows.Automation.WindowVisualState]::Normal) {
+        $initialWindowPattern.SetWindowVisualState([System.Windows.Automation.WindowVisualState]::Normal)
+        Wait-For -TimeoutSeconds 8 -Description 'A-10の通常ウィンドウ復帰' -Condition {
+            foreach ($candidate in (Get-ProcessWindows -ProcessId $process.Id)) {
+                try {
+                    $pattern = $candidate.GetCurrentPattern([System.Windows.Automation.WindowPattern]::Pattern)
+                    if ($candidate.Current.Name -eq 'MangaMeeya Next' -and
+                        $pattern.Current.WindowVisualState -eq [System.Windows.Automation.WindowVisualState]::Normal) {
+                        return $true
+                    }
+                }
+                catch { }
+            }
+            return $null
+        } | Out-Null
+    }
+    # 最大化状態からの復帰後に取得した通常矩形を基準とし、最後に元の表示状態へ戻す。
+    $initialWindowBounds = Get-CurrentWindowBounds -ProcessId $process.Id
+    $smallerWindowWidth = [Math]::Max(240, [int][Math]::Floor($initialWindowBounds.Width * 0.70))
+    $smallerWindowHeight = [Math]::Max(240, [int][Math]::Floor($initialWindowBounds.Height * 0.70))
+    if ($smallerWindowWidth -ge $initialWindowBounds.Width -or
+        $smallerWindowHeight -ge $initialWindowBounds.Height) {
+        throw "A-10のリサイズ幅を確保できません。初期サイズ=$($initialWindowBounds.Width)x$($initialWindowBounds.Height)"
+    }
+
+    foreach ($resizeCase in @(
+        [pscustomobject]@{ Name = 'ウィンドウに合わせる'; Id = 'FitWindowMenuItem'; Width = $smallerWindowWidth; Height = $smallerWindowHeight },
+        [pscustomobject]@{ Name = '幅に合わせる'; Id = 'FitWidthMenuItem'; Width = $initialWindowBounds.Width; Height = $initialWindowBounds.Height },
+        [pscustomobject]@{ Name = '高さに合わせる'; Id = 'FitHeightMenuItem'; Width = $smallerWindowWidth; Height = $smallerWindowHeight }
+    )) {
+        Expand-MenuItem -MainWindow $mainWindow -AutomationId 'ZoomMenuItem'
+        Invoke-MenuItem -MainWindow $mainWindow -AutomationId $resizeCase.Id
+        $beforeStatus = Wait-ForZoomStatus -ProcessId $process.Id -Pattern '^倍率:\s*[0-9,]+%$' -Description "$($resizeCase.Name)のリサイズ前倍率"
+        $beforePercent = [int]([regex]::Match($beforeStatus, '[0-9,]+(?=%$)').Value.Replace(',', ''))
+
+        $resizedBounds = Set-ProcessWindowSize -ProcessId $process.Id -Width $resizeCase.Width -Height $resizeCase.Height
+        $afterPercent = Wait-ForZoomChange -ProcessId $process.Id -PreviousPercent $beforePercent -Description "$($resizeCase.Name)のリサイズ後倍率再計算"
+        Write-Host "[成功] A-10 $($resizeCase.Name): $beforePercent% → $afterPercent% ($($resizedBounds.Width)x$($resizedBounds.Height))"
+    }
+
+    # 原寸表示はウィンドウサイズを変えても100%を維持し、最後に初期サイズへ戻す。
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'ZoomMenuItem'
+    Invoke-MenuItem -MainWindow $mainWindow -AutomationId 'OriginalSizeMenuItem'
+    Wait-ForZoomStatus -ProcessId $process.Id -Pattern '^倍率:\s*100%$' -Description '原寸表示のリサイズ前倍率' | Out-Null
+    Set-ProcessWindowSize -ProcessId $process.Id -Width $initialWindowBounds.Width -Height $initialWindowBounds.Height | Out-Null
+    Wait-ForZoomStatus -ProcessId $process.Id -Pattern '^倍率:\s*100%$' -Description '原寸表示のリサイズ後倍率' | Out-Null
+
+    # 指定倍率（拡大/縮小で設定したCustom）はリサイズ後も維持されることを確認する。
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'ZoomMenuItem'
+    Invoke-MenuItem -MainWindow $mainWindow -AutomationId 'ZoomInMenuItem'
+    $customBeforeStatus = Wait-ForZoomStatus -ProcessId $process.Id -Pattern '^倍率:\s*[0-9,]+%$' -Description '指定倍率のリサイズ前表示'
+    $customBeforePercent = Get-CurrentZoomPercent -ProcessId $process.Id
+    if ($null -eq $customBeforePercent -or $customBeforePercent -le 100) {
+        throw "拡大コマンドで指定倍率へ移行しませんでした。表示=$customBeforeStatus"
+    }
+    Set-ProcessWindowSize -ProcessId $process.Id -Width $smallerWindowWidth -Height $smallerWindowHeight | Out-Null
+    $customExpectedPattern = '^倍率:\s*' + [regex]::Escape($customBeforePercent.ToString()) + '%$'
+    Wait-ForZoomStatus -ProcessId $process.Id -Pattern $customExpectedPattern -Description '指定倍率の縮小リサイズ後維持' | Out-Null
+    Set-ProcessWindowSize -ProcessId $process.Id -Width $initialWindowBounds.Width -Height $initialWindowBounds.Height | Out-Null
+    Wait-ForZoomStatus -ProcessId $process.Id -Pattern $customExpectedPattern -Description '指定倍率の元サイズ復帰後維持' | Out-Null
+    Write-Host "[成功] A-10 指定倍率はリサイズ後も$customBeforePercent%を維持"
+
+    # 後続のサムネイル・ページ移動テストに影響しないよう倍率を原寸へ戻す。
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'ZoomMenuItem'
+    Invoke-MenuItem -MainWindow $mainWindow -AutomationId 'OriginalSizeMenuItem'
+    Wait-ForZoomStatus -ProcessId $process.Id -Pattern '^倍率:\s*100%$' -Description '指定倍率テスト後の原寸復帰' | Out-Null
+    if ($initialWindowVisualState -eq [System.Windows.Automation.WindowVisualState]::Maximized) {
+        $restoreWindow = Wait-For -TimeoutSeconds 8 -Description 'A-10の表示状態復元対象' -Condition {
+            foreach ($candidate in (Get-ProcessWindows -ProcessId $process.Id)) {
+                if ($candidate.Current.Name -eq 'MangaMeeya Next') { return $candidate }
+            }
+            return $null
+        }
+        $restoreWindow.GetCurrentPattern([System.Windows.Automation.WindowPattern]::Pattern).SetWindowVisualState(
+            [System.Windows.Automation.WindowVisualState]::Maximized)
+        Wait-For -TimeoutSeconds 8 -Description 'A-10の最大化状態復元' -Condition {
+            foreach ($candidate in (Get-ProcessWindows -ProcessId $process.Id)) {
+                try {
+                    $pattern = $candidate.GetCurrentPattern([System.Windows.Automation.WindowPattern]::Pattern)
+                    if ($candidate.Current.Name -eq 'MangaMeeya Next' -and
+                        $pattern.Current.WindowVisualState -eq [System.Windows.Automation.WindowVisualState]::Maximized) {
+                        return $true
+                    }
+                }
+                catch { }
+            }
+            return $null
+        } | Out-Null
+    }
+    Write-Host '[成功] A-10 原寸表示はリサイズ後も100%を維持'
+    Write-Host '[成功] A-10 初期ウィンドウサイズ・表示状態へ復元'
+
+    $thumbnailSelectionStatus = Invoke-ThumbnailSelectionSmokeTest -MainWindow $mainWindow -ProcessId $process.Id -PageCount $PageCount
+    Write-Host "[成功] MainWindow/GetImageAsync経由のサムネイル一覧・2ページ目選択: $thumbnailSelectionStatus"
+
+    $originalFixedMoveCounts = Read-FixedMoveCounts -MainWindow $mainWindow -ProcessId $process.Id
+    $fixedMoveCountsChanged = $true
+    Set-FixedMoveCounts -MainWindow $mainWindow -ProcessId $process.Id -Small 2 -Medium 4 -Large 6
+    $fixedMoveCounts = Read-FixedMoveCounts -MainWindow $mainWindow -ProcessId $process.Id
+    if ($fixedMoveCounts.Small -ne 2 -or $fixedMoveCounts.Medium -ne 4 -or $fixedMoveCounts.Large -ne 6) {
+        throw "固定移動設定の保存・再読込結果が一致しません。"
+    }
+    Write-Host "[成功] 固定移動設定の保存・再読込: 小=2 / 中=4 / 大=6"
+
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'ViewMenuItem'
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'PageDisplayMenuItem'
+    Ensure-MenuItemChecked -MainWindow $mainWindow -AutomationId 'SpreadPageMenuItem'
+
+    # 設定メニューのToggleStateだけでなく、アプリが見開きレイアウトへ反映したことも確認する。
+    # テスト画像はすべて縦長BMPなので、ページ状態が「N-N / 1200」にならなければ
+    # 固定移動の期待値（設定値×2ページ）を評価してはいけない。
+    $spreadStatus = Wait-For -TimeoutSeconds 15 -Description '見開き表示への切り替え' -Condition {
+        $status = Get-CurrentPageStatusText -ProcessId $process.Id
+        $expectedPattern = "^ページ:\s*\d+-\d+\s*/\s*$PageCount$"
+        if ($status -match $expectedPattern) { return $status }
+        return $null
+    }
+    Write-Host "[成功] 見開き表示を確認: $spreadStatus"
+
+    # ページ送りのUIイベント経路をUI Automationから通し、表示状態まで確認する。
+    # 表紙単独をOFFに固定し、全ページ縦長のテスト書庫で2ページ単位の移動を検証する。
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'ViewMenuItem'
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'PageDisplayMenuItem'
+    Ensure-MenuItemUnchecked -MainWindow $mainWindow -AutomationId 'CoverAloneMenuItem'
+    $firstPagePattern = '^ページ:\s*1-2\s*/\s*' + $PageCount + '$'
+    $secondPagePattern = '^ページ:\s*3-4\s*/\s*' + $PageCount + '$'
+    $gotoFiftyPattern = '^ページ:\s*49-50\s*/\s*' + $PageCount + '$'
+    $gotoFiftyTwoPattern = '^ページ:\s*51-52\s*/\s*' + $PageCount + '$'
+    if (($PageCount % 2) -eq 0) {
+        $lastPagePattern = '^ページ:\s*' + ($PageCount - 1) + '-' + $PageCount + '\s*/\s*' + $PageCount + '$'
+    }
+    else {
+        $lastPagePattern = '^ページ:\s*' + $PageCount + '\s*/\s*' + $PageCount + '$'
+    }
+
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'FirstPageMenuItem'
+    $firstNavigationStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $firstPagePattern -Description '表紙単独OFF後の先頭ページ'
+    Write-Host "[成功] 表紙単独OFF後の先頭ページ: $firstNavigationStatus"
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'NextPageMenuItem'
+    $nextNavigationStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $secondPagePattern -Description '次ページ移動'
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'PreviousPageMenuItem'
+    $previousNavigationStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $firstPagePattern -Description '前ページ移動'
+    Write-Host "[成功] 先頭／次／前ページ移動: $firstNavigationStatus → $nextNavigationStatus → $previousNavigationStatus"
+
+    # 最終ページ判定中に表示モードを切り替え、古い要求が後から表示位置を上書きしないことを確認する。
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'LastPageMenuItem'
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'ViewMenuItem'
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'PageDisplayMenuItem'
+    Ensure-MenuItemChecked -MainWindow $mainWindow -AutomationId 'SinglePageMenuItem'
+    $singlePagePattern = '^ページ:\s*\d+\s*/\s*' + $PageCount + '$'
+    $singlePageStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $singlePagePattern -Description 'ページ移動中の単ページ表示への切替'
+    $singlePageExactPattern = '^' + [regex]::Escape($singlePageStatus) + '$'
+    Assert-PageStatusStable -ProcessId $process.Id -Pattern $singlePageExactPattern -Description '単ページ表示切替後のページ位置'
+
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'ViewMenuItem'
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'PageDisplayMenuItem'
+    Ensure-MenuItemChecked -MainWindow $mainWindow -AutomationId 'SpreadPageMenuItem'
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'ViewMenuItem'
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'PageDisplayMenuItem'
+    Ensure-MenuItemUnchecked -MainWindow $mainWindow -AutomationId 'CoverAloneMenuItem'
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'FirstPageMenuItem'
+    Wait-ForPageStatus -ProcessId $process.Id -Pattern $firstPagePattern -Description '見開き表示への復帰' | Out-Null
+
+    Invoke-InvalidPageNumberAndCancel -MainWindow $mainWindow -ProcessId $process.Id -PageCount $PageCount
+    Set-PageNumber -MainWindow $mainWindow -ProcessId $process.Id -PageNumber 50
+    $gotoFiftyStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $gotoFiftyPattern -Description 'ページ番号指定'
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'NextPageMenuItem'
+    $gotoNextStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $gotoFiftyTwoPattern -Description 'ページ指定後の次ページ'
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'PreviousPageMenuItem'
+    $gotoPreviousStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $gotoFiftyPattern -Description 'ページ指定後の前ページ'
+    Write-Host "[成功] ページ番号指定・前後移動: $gotoFiftyStatus → $gotoNextStatus → $gotoPreviousStatus"
+
+    # 全ページ判定を伴うページ指定・最終ページ要求へ、すぐに先頭ページ要求を重ねる。
+    # 古い非同期要求が遅れて完了しても、最新の先頭ページ位置を上書きしないことを確認する。
+    Set-PageNumber -MainWindow $mainWindow -ProcessId $process.Id -PageNumber $PageCount
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'FirstPageMenuItem'
+    Assert-PageStatusStable -ProcessId $process.Id -Pattern $firstPagePattern -Description '後続の先頭ページ要求（ページ番号指定のキャンセル）'
+
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'LastPageMenuItem'
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'FirstPageMenuItem'
+    Assert-PageStatusStable -ProcessId $process.Id -Pattern $firstPagePattern -Description '後続の先頭ページ要求（最終ページ移動のキャンセル）'
+
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'LastPageMenuItem'
+    $lastNavigationStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $lastPagePattern -Description '最終ページ移動'
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'FirstPageMenuItem'
+    $firstAfterLastStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $firstPagePattern -Description '最終ページ移動後の先頭ページ'
+    Write-Host "[成功] 最終ページ移動: $lastNavigationStatus → $firstAfterLastStatus"
+
+    $slider = Find-ByAutomationId -Parent $mainWindow -AutomationId 'PageSeekSlider'
+    if ($null -eq $slider) { throw 'ページシークスライダーが見つかりません。' }
+    $range = $slider.GetCurrentPattern([System.Windows.Automation.RangeValuePattern]::Pattern)
+    if ($range.Current.IsReadOnly) { throw 'ページシークスライダーが読み取り専用です。' }
+
+    $seekValues = @(
+        [int]($PageCount * 0.18),
+        [int]($PageCount * 0.82),
+        [int]($PageCount * 0.34),
+        [int]($PageCount * 0.91),
+        [int]($PageCount * 0.75)
+    )
+    foreach ($value in $seekValues) {
+        $range.SetValue([double][Math]::Max(2, [Math]::Min($PageCount, $value)))
+    }
+
+    # 最後の75%指定はページ番号へ正規化され、見開きではそのページを含む表示単位へ移動する。
+    # 縦長画像・表紙単独OFFなので、偶数ページ指定なら直前の奇数ページからの見開きになる。
+    $seekTargetPage = [int]($PageCount * 0.75)
+    $seekTargetPage = [Math]::Max(2, [Math]::Min($PageCount, $seekTargetPage))
+    $expectedSeekStartPage = if (($seekTargetPage % 2) -eq 0) {
+        $seekTargetPage - 1
+    }
+    else {
+        $seekTargetPage
+    }
+    $expectedSeekEndPage = [Math]::Min($expectedSeekStartPage + 1, $PageCount)
+    $expectedSeekPattern = '^ページ:\s*{0}-{1}\s*/\s*{2}$' -f $expectedSeekStartPage, $expectedSeekEndPage, $PageCount
+    $finalStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $expectedSeekPattern -Description '連続シーク後の最終指定ページを含む表示単位'
+    Assert-PageStatusStable -ProcessId $process.Id -Pattern $expectedSeekPattern -Description '高速連続シーク後の最終表示位置'
+    $fixedMoveLevels = @(
+        [pscustomobject]@{ Name = "固定移動・小"; ParentId = "FixedMoveSmallMenuItem"; ForwardId = "FixedMoveSmallForwardMenuItem"; BackwardId = "FixedMoveSmallBackwardMenuItem"; Pages = $fixedMoveCounts.Small },
+        [pscustomobject]@{ Name = "固定移動・中"; ParentId = "FixedMoveMediumMenuItem"; ForwardId = "FixedMoveMediumForwardMenuItem"; BackwardId = "FixedMoveMediumBackwardMenuItem"; Pages = $fixedMoveCounts.Medium },
+        [pscustomobject]@{ Name = "固定移動・大"; ParentId = "FixedMoveLargeMenuItem"; ForwardId = "FixedMoveLargeForwardMenuItem"; BackwardId = "FixedMoveLargeBackwardMenuItem"; Pages = $fixedMoveCounts.Large }
+    )
+    foreach ($level in $fixedMoveLevels) {
+        $beforeStatus = Wait-For -TimeoutSeconds 8 -Description "$($level.Name) 実行前のページ状態" -Condition {
+            $currentStatus = Get-CurrentPageStatusText -ProcessId $process.Id
+            if (-not [string]::IsNullOrWhiteSpace($currentStatus)) { return $currentStatus }
+            return $null
+        }
+        $beforePage = Get-PageStartNumber -StatusText $beforeStatus
+        $pageDelta = [int]$level.Pages * 2
+        if ($beforePage + $pageDelta -gt $PageCount) {
+            Write-Warning "$($level.Name) は設定枚数が大きく、テスト書庫の末尾を越えるため移動確認をスキップ"
+            continue
+        }
+
+        Invoke-NestedMenuItem -MainWindow $mainWindow -TopLevelAutomationId 'NavigationMenuItem' -ParentAutomationId $level.ParentId -ChildAutomationId $level.ForwardId
+        $expectedForwardPage = $beforePage + $pageDelta
+        $script:UiSmokeLastObservedStatus = '(未取得)'
+        try {
+            $forwardStatus = Wait-For -TimeoutSeconds 30 -Description "$($level.Name) の進む動作" -Condition {
+                $name = Get-CurrentPageStatusText -ProcessId $process.Id
+                if (-not [string]::IsNullOrWhiteSpace($name)) { $script:UiSmokeLastObservedStatus = $name }
+                $match = [regex]::Match([string]$name, "^ページ:\s*(\d+)")
+                if ($match.Success -and [int]$match.Groups[1].Value -eq $expectedForwardPage) { return $name }
+                return $null
+            }
+        }
+        catch {
+            throw "$($level.Name) の進む動作を確認できませんでした。開始=$beforeStatus / 期待ページ=$expectedForwardPage / 最終観測=$script:UiSmokeLastObservedStatus。UIA操作またはページ移動処理を確認してください。原因: $($_.Exception.Message)"
+        }
+
+        Invoke-NestedMenuItem -MainWindow $mainWindow -TopLevelAutomationId 'NavigationMenuItem' -ParentAutomationId $level.ParentId -ChildAutomationId $level.BackwardId
+        $script:UiSmokeLastObservedStatus = '(未取得)'
+        try {
+            $returnedStatus = Wait-For -TimeoutSeconds 30 -Description "$($level.Name) の戻る動作" -Condition {
+                $name = Get-CurrentPageStatusText -ProcessId $process.Id
+                if (-not [string]::IsNullOrWhiteSpace($name)) { $script:UiSmokeLastObservedStatus = $name }
+                $match = [regex]::Match([string]$name, "^ページ:\s*(\d+)")
+                if ($match.Success -and [int]$match.Groups[1].Value -eq $beforePage) { return $name }
+                return $null
+            }
+        }
+        catch {
+            throw "$($level.Name) の戻る動作を確認できませんでした。開始=$beforeStatus / 期待ページ=$beforePage / 最終観測=$script:UiSmokeLastObservedStatus。UIA操作またはページ移動処理を確認してください。原因: $($_.Exception.Message)"
+        }
+        Write-Host "[成功] $($level.Name) の進む／戻る（$($level.Pages)表示単位）: $forwardStatus → $returnedStatus"
+    }
+
+    Set-FixedMoveCounts -MainWindow $mainWindow -ProcessId $process.Id -Small $originalFixedMoveCounts.Small -Medium $originalFixedMoveCounts.Medium -Large $originalFixedMoveCounts.Large
+    $fixedMoveCountsChanged = $false
+    $restoredFixedMoveCounts = Read-FixedMoveCounts -MainWindow $mainWindow -ProcessId $process.Id
+    if ($restoredFixedMoveCounts.Small -ne $originalFixedMoveCounts.Small -or
+        $restoredFixedMoveCounts.Medium -ne $originalFixedMoveCounts.Medium -or
+        $restoredFixedMoveCounts.Large -ne $originalFixedMoveCounts.Large) {
+        throw "元の固定移動設定を復元できませんでした。"
+    }
+    Write-Host "[成功] 元の固定移動設定を復元"
+
+    Assert-NoErrorDialog -ProcessId $process.Id -Stage "固定移動"
+    Write-Host "[成功] 固定移動・小中大の進む／戻る"
+
+    Assert-NoErrorDialog -ProcessId $process.Id -Stage '連続シーク'
+    Write-Host "[成功] 見開き表示と高速連続シーク: $finalStatus"
+    Write-Host '[成功] ページ移動エラーダイアログなし'
+
+    # 最終ページ判定中に別書庫を開き、旧書庫の遅延結果が新書庫へ混入しないことを確認する。
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'LastPageMenuItem'
+    Open-TestArchive -MainWindow $mainWindow -ProcessId $process.Id -ArchivePath $alternateArchivePath
+    $alternateFirstPagePattern = '^ページ:\s*1-2\s*/\s*' + $alternatePageCount + '$'
+    $alternateLoadedStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $alternateFirstPagePattern -Description 'ページ移動中の別書庫への切替'
+    Assert-PageStatusStable -ProcessId $process.Id -Pattern $alternateFirstPagePattern -Description '別書庫切替後のページ位置'
+    Write-Host "[成功] 最終ページ移動中の書庫切替: $alternateLoadedStatus"
+
+    Invoke-ToolbarCustomizationSmokeTest -MainWindow $mainWindow -ProcessId $process.Id
+
+    if (-not $process.CloseMainWindow()) { throw 'メインウィンドウへ終了要求を送信できませんでした。' }
+    if (-not $process.WaitForExit(20000)) { throw 'アプリが20秒以内に終了しませんでした。' }
+    Write-Host '[成功] アプリ正常終了'
+
+    if (-not (Test-Path -LiteralPath $settingsFilePath -PathType Leaf)) {
+        throw "終了時にsettings.jsonが保存されていません: $settingsFilePath"
+    }
+    $savedSettings = Get-Content -LiteralPath $settingsFilePath -Raw | ConvertFrom-Json
+    if ($savedSettings.Toolbar.DisplayMode -ne 'TextOnly') {
+        throw "ツールバー表示形式がsettings.jsonへ保存されていません: $($savedSettings.Toolbar.DisplayMode)"
+    }
+    $savedThumbnailButton = @($savedSettings.Toolbar.Buttons | Where-Object { $_.CommandId -eq 'ShowThumbnails' })
+    if ($savedThumbnailButton.Count -ne 1 -or -not [bool]$savedThumbnailButton[0].IsVisible) {
+        throw 'ShowThumbnailsの表示状態がsettings.jsonへ保存されていません。'
+    }
+    Write-Host '[成功] ツールバー設定をsettings.jsonへ保存'
+}
+catch {
+    $testFailed = $true
+    throw
+}
+finally {
+    if ($fixedMoveCountsChanged -and $null -ne $originalFixedMoveCounts -and $null -ne $process) {
+        try {
+            if (-not $process.HasExited) {
+                Set-FixedMoveCounts -MainWindow $mainWindow -ProcessId $process.Id -Small $originalFixedMoveCounts.Small -Medium $originalFixedMoveCounts.Medium -Large $originalFixedMoveCounts.Large
+                $fixedMoveCountsChanged = $false
+                Write-Host "[復元] 元の固定移動設定へ戻しました"
+            }
+        }
+        catch { Write-Warning "元の固定移動設定を自動復元できませんでした。設定画面から元の値へ戻してください: $($_.Exception.Message)" }
+    }
+    if ($null -ne $process) {
+        try {
+            if (-not $process.HasExited) {
+                $process.Kill()
+                $process.WaitForExit(5000) | Out-Null
+            }
+        }
+        catch { }
+        $process.Dispose()
+    }
+
+    if ($settingsSnapshotCaptured) {
+        $settingsRestoreSucceeded = $false
+        try {
+            if (Test-Path -LiteralPath $settingsDirectory) {
+                Remove-Item -LiteralPath $settingsDirectory -Recurse -Force
+            }
+            if ($settingsDirectoryExisted) {
+                $appDataRoot = Split-Path -Parent $settingsDirectory
+                New-Item -ItemType Directory -Path $appDataRoot -Force | Out-Null
+                if (-not (Test-Path -LiteralPath $settingsBackupDirectory -PathType Container)) {
+                    throw "設定バックアップが見つかりません: $settingsBackupDirectory"
+                }
+                Copy-Item -LiteralPath $settingsBackupDirectory -Destination $appDataRoot -Recurse -Force
+            }
+            $settingsRestoreSucceeded = $true
+            Write-Host '[復元] MangaMeeyaNextの設定フォルダー全体をテスト開始前の状態へ復元'
+        }
+        catch {
+            $testFailed = $true
+            Write-Warning "設定フォルダーの自動復元に失敗しました。バックアップを削除せず保持します: $settingsBackupDirectory"
+            throw "設定フォルダーの復元に失敗しました。バックアップを手動で確認してください: $settingsBackupDirectory。原因: $($_.Exception.Message)"
+        }
+        finally {
+            if ($settingsRestoreSucceeded) {
+                $backupParent = Split-Path -Parent $settingsBackupDirectory
+                if (Test-Path -LiteralPath $backupParent) {
+                    Remove-Item -LiteralPath $backupParent -Recurse -Force -ErrorAction SilentlyContinue
+                }
+            }
+        }
+    }
+
+    if (-not $KeepArtifacts -and -not $testFailed -and (Test-Path -LiteralPath $workDirectory)) {
+        Remove-Item -LiteralPath $workDirectory -Recurse -Force
+    }
+    elseif (Test-Path -LiteralPath $workDirectory) {
+        Write-Host 'テスト用書庫を調査用に残しました。'
+    }
+}
+ -Description '見開きFitHeight倍率' | Out-Null
+    $spreadFitHeightPercent = Get-CurrentZoomPercent -ProcessId $process.Id
+    if ([Math]::Abs($spreadFitHeightPercent - $singlePageFitHeightPercent) -gt 2) {
+        throw "見開きFitHeightがページ高さに一致しません。単ページ=$singlePageFitHeightPercent% / 見開き=$spreadFitHeightPercent%"
+    }
+
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'ZoomMenuItem'
+    Invoke-MenuItem -MainWindow $mainWindow -AutomationId 'FitWindowMenuItem'
+    Wait-ForZoomStatus -ProcessId $process.Id -Pattern '^倍率:\s*[0-9,]+%
+    # 表紙単独をOFFに固定し、全ページ縦長のテスト書庫で2ページ単位の移動を検証する。
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'ViewMenuItem'
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'PageDisplayMenuItem'
+    Ensure-MenuItemUnchecked -MainWindow $mainWindow -AutomationId 'CoverAloneMenuItem'
+    $firstPagePattern = '^ページ:\s*1-2\s*/\s*' + $PageCount + '$'
+    $secondPagePattern = '^ページ:\s*3-4\s*/\s*' + $PageCount + '$'
+    $gotoFiftyPattern = '^ページ:\s*49-50\s*/\s*' + $PageCount + '$'
+    $gotoFiftyTwoPattern = '^ページ:\s*51-52\s*/\s*' + $PageCount + '$'
+    if (($PageCount % 2) -eq 0) {
+        $lastPagePattern = '^ページ:\s*' + ($PageCount - 1) + '-' + $PageCount + '\s*/\s*' + $PageCount + '$'
+    }
+    else {
+        $lastPagePattern = '^ページ:\s*' + $PageCount + '\s*/\s*' + $PageCount + '$'
+    }
+
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'FirstPageMenuItem'
+    $firstNavigationStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $firstPagePattern -Description '表紙単独OFF後の先頭ページ'
+    Write-Host "[成功] 表紙単独OFF後の先頭ページ: $firstNavigationStatus"
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'NextPageMenuItem'
+    $nextNavigationStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $secondPagePattern -Description '次ページ移動'
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'PreviousPageMenuItem'
+    $previousNavigationStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $firstPagePattern -Description '前ページ移動'
+    Write-Host "[成功] 先頭／次／前ページ移動: $firstNavigationStatus → $nextNavigationStatus → $previousNavigationStatus"
+
+    # 最終ページ判定中に表示モードを切り替え、古い要求が後から表示位置を上書きしないことを確認する。
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'LastPageMenuItem'
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'ViewMenuItem'
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'PageDisplayMenuItem'
+    Ensure-MenuItemChecked -MainWindow $mainWindow -AutomationId 'SinglePageMenuItem'
+    $singlePagePattern = '^ページ:\s*\d+\s*/\s*' + $PageCount + '$'
+    $singlePageStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $singlePagePattern -Description 'ページ移動中の単ページ表示への切替'
+    $singlePageExactPattern = '^' + [regex]::Escape($singlePageStatus) + '$'
+    Assert-PageStatusStable -ProcessId $process.Id -Pattern $singlePageExactPattern -Description '単ページ表示切替後のページ位置'
+
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'ViewMenuItem'
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'PageDisplayMenuItem'
+    Ensure-MenuItemChecked -MainWindow $mainWindow -AutomationId 'SpreadPageMenuItem'
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'ViewMenuItem'
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'PageDisplayMenuItem'
+    Ensure-MenuItemUnchecked -MainWindow $mainWindow -AutomationId 'CoverAloneMenuItem'
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'FirstPageMenuItem'
+    Wait-ForPageStatus -ProcessId $process.Id -Pattern $firstPagePattern -Description '見開き表示への復帰' | Out-Null
+
+    Invoke-InvalidPageNumberAndCancel -MainWindow $mainWindow -ProcessId $process.Id -PageCount $PageCount
+    Set-PageNumber -MainWindow $mainWindow -ProcessId $process.Id -PageNumber 50
+    $gotoFiftyStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $gotoFiftyPattern -Description 'ページ番号指定'
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'NextPageMenuItem'
+    $gotoNextStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $gotoFiftyTwoPattern -Description 'ページ指定後の次ページ'
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'PreviousPageMenuItem'
+    $gotoPreviousStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $gotoFiftyPattern -Description 'ページ指定後の前ページ'
+    Write-Host "[成功] ページ番号指定・前後移動: $gotoFiftyStatus → $gotoNextStatus → $gotoPreviousStatus"
+
+    # 全ページ判定を伴うページ指定・最終ページ要求へ、すぐに先頭ページ要求を重ねる。
+    # 古い非同期要求が遅れて完了しても、最新の先頭ページ位置を上書きしないことを確認する。
+    Set-PageNumber -MainWindow $mainWindow -ProcessId $process.Id -PageNumber $PageCount
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'FirstPageMenuItem'
+    Assert-PageStatusStable -ProcessId $process.Id -Pattern $firstPagePattern -Description '後続の先頭ページ要求（ページ番号指定のキャンセル）'
+
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'LastPageMenuItem'
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'FirstPageMenuItem'
+    Assert-PageStatusStable -ProcessId $process.Id -Pattern $firstPagePattern -Description '後続の先頭ページ要求（最終ページ移動のキャンセル）'
+
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'LastPageMenuItem'
+    $lastNavigationStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $lastPagePattern -Description '最終ページ移動'
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'FirstPageMenuItem'
+    $firstAfterLastStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $firstPagePattern -Description '最終ページ移動後の先頭ページ'
+    Write-Host "[成功] 最終ページ移動: $lastNavigationStatus → $firstAfterLastStatus"
+
+    $slider = Find-ByAutomationId -Parent $mainWindow -AutomationId 'PageSeekSlider'
+    if ($null -eq $slider) { throw 'ページシークスライダーが見つかりません。' }
+    $range = $slider.GetCurrentPattern([System.Windows.Automation.RangeValuePattern]::Pattern)
+    if ($range.Current.IsReadOnly) { throw 'ページシークスライダーが読み取り専用です。' }
+
+    $seekValues = @(
+        [int]($PageCount * 0.18),
+        [int]($PageCount * 0.82),
+        [int]($PageCount * 0.34),
+        [int]($PageCount * 0.91),
+        [int]($PageCount * 0.75)
+    )
+    foreach ($value in $seekValues) {
+        $range.SetValue([double][Math]::Max(2, [Math]::Min($PageCount, $value)))
+    }
+
+    # 最後の75%指定はページ番号へ正規化され、見開きではそのページを含む表示単位へ移動する。
+    # 縦長画像・表紙単独OFFなので、偶数ページ指定なら直前の奇数ページからの見開きになる。
+    $seekTargetPage = [int]($PageCount * 0.75)
+    $seekTargetPage = [Math]::Max(2, [Math]::Min($PageCount, $seekTargetPage))
+    $expectedSeekStartPage = if (($seekTargetPage % 2) -eq 0) {
+        $seekTargetPage - 1
+    }
+    else {
+        $seekTargetPage
+    }
+    $expectedSeekEndPage = [Math]::Min($expectedSeekStartPage + 1, $PageCount)
+    $expectedSeekPattern = '^ページ:\s*{0}-{1}\s*/\s*{2}$' -f $expectedSeekStartPage, $expectedSeekEndPage, $PageCount
+    $finalStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $expectedSeekPattern -Description '連続シーク後の最終指定ページを含む表示単位'
+    Assert-PageStatusStable -ProcessId $process.Id -Pattern $expectedSeekPattern -Description '高速連続シーク後の最終表示位置'
+    $fixedMoveLevels = @(
+        [pscustomobject]@{ Name = "固定移動・小"; ParentId = "FixedMoveSmallMenuItem"; ForwardId = "FixedMoveSmallForwardMenuItem"; BackwardId = "FixedMoveSmallBackwardMenuItem"; Pages = $fixedMoveCounts.Small },
+        [pscustomobject]@{ Name = "固定移動・中"; ParentId = "FixedMoveMediumMenuItem"; ForwardId = "FixedMoveMediumForwardMenuItem"; BackwardId = "FixedMoveMediumBackwardMenuItem"; Pages = $fixedMoveCounts.Medium },
+        [pscustomobject]@{ Name = "固定移動・大"; ParentId = "FixedMoveLargeMenuItem"; ForwardId = "FixedMoveLargeForwardMenuItem"; BackwardId = "FixedMoveLargeBackwardMenuItem"; Pages = $fixedMoveCounts.Large }
+    )
+    foreach ($level in $fixedMoveLevels) {
+        $beforeStatus = Wait-For -TimeoutSeconds 8 -Description "$($level.Name) 実行前のページ状態" -Condition {
+            $currentStatus = Get-CurrentPageStatusText -ProcessId $process.Id
+            if (-not [string]::IsNullOrWhiteSpace($currentStatus)) { return $currentStatus }
+            return $null
+        }
+        $beforePage = Get-PageStartNumber -StatusText $beforeStatus
+        $pageDelta = [int]$level.Pages * 2
+        if ($beforePage + $pageDelta -gt $PageCount) {
+            Write-Warning "$($level.Name) は設定枚数が大きく、テスト書庫の末尾を越えるため移動確認をスキップ"
+            continue
+        }
+
+        Invoke-NestedMenuItem -MainWindow $mainWindow -TopLevelAutomationId 'NavigationMenuItem' -ParentAutomationId $level.ParentId -ChildAutomationId $level.ForwardId
+        $expectedForwardPage = $beforePage + $pageDelta
+        $script:UiSmokeLastObservedStatus = '(未取得)'
+        try {
+            $forwardStatus = Wait-For -TimeoutSeconds 30 -Description "$($level.Name) の進む動作" -Condition {
+                $name = Get-CurrentPageStatusText -ProcessId $process.Id
+                if (-not [string]::IsNullOrWhiteSpace($name)) { $script:UiSmokeLastObservedStatus = $name }
+                $match = [regex]::Match([string]$name, "^ページ:\s*(\d+)")
+                if ($match.Success -and [int]$match.Groups[1].Value -eq $expectedForwardPage) { return $name }
+                return $null
+            }
+        }
+        catch {
+            throw "$($level.Name) の進む動作を確認できませんでした。開始=$beforeStatus / 期待ページ=$expectedForwardPage / 最終観測=$script:UiSmokeLastObservedStatus。UIA操作またはページ移動処理を確認してください。原因: $($_.Exception.Message)"
+        }
+
+        Invoke-NestedMenuItem -MainWindow $mainWindow -TopLevelAutomationId 'NavigationMenuItem' -ParentAutomationId $level.ParentId -ChildAutomationId $level.BackwardId
+        $script:UiSmokeLastObservedStatus = '(未取得)'
+        try {
+            $returnedStatus = Wait-For -TimeoutSeconds 30 -Description "$($level.Name) の戻る動作" -Condition {
+                $name = Get-CurrentPageStatusText -ProcessId $process.Id
+                if (-not [string]::IsNullOrWhiteSpace($name)) { $script:UiSmokeLastObservedStatus = $name }
+                $match = [regex]::Match([string]$name, "^ページ:\s*(\d+)")
+                if ($match.Success -and [int]$match.Groups[1].Value -eq $beforePage) { return $name }
+                return $null
+            }
+        }
+        catch {
+            throw "$($level.Name) の戻る動作を確認できませんでした。開始=$beforeStatus / 期待ページ=$beforePage / 最終観測=$script:UiSmokeLastObservedStatus。UIA操作またはページ移動処理を確認してください。原因: $($_.Exception.Message)"
+        }
+        Write-Host "[成功] $($level.Name) の進む／戻る（$($level.Pages)表示単位）: $forwardStatus → $returnedStatus"
+    }
+
+    Set-FixedMoveCounts -MainWindow $mainWindow -ProcessId $process.Id -Small $originalFixedMoveCounts.Small -Medium $originalFixedMoveCounts.Medium -Large $originalFixedMoveCounts.Large
+    $fixedMoveCountsChanged = $false
+    $restoredFixedMoveCounts = Read-FixedMoveCounts -MainWindow $mainWindow -ProcessId $process.Id
+    if ($restoredFixedMoveCounts.Small -ne $originalFixedMoveCounts.Small -or
+        $restoredFixedMoveCounts.Medium -ne $originalFixedMoveCounts.Medium -or
+        $restoredFixedMoveCounts.Large -ne $originalFixedMoveCounts.Large) {
+        throw "元の固定移動設定を復元できませんでした。"
+    }
+    Write-Host "[成功] 元の固定移動設定を復元"
+
+    Assert-NoErrorDialog -ProcessId $process.Id -Stage "固定移動"
+    Write-Host "[成功] 固定移動・小中大の進む／戻る"
+
+    Assert-NoErrorDialog -ProcessId $process.Id -Stage '連続シーク'
+    Write-Host "[成功] 見開き表示と高速連続シーク: $finalStatus"
+    Write-Host '[成功] ページ移動エラーダイアログなし'
+
+    # 最終ページ判定中に別書庫を開き、旧書庫の遅延結果が新書庫へ混入しないことを確認する。
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'LastPageMenuItem'
+    Open-TestArchive -MainWindow $mainWindow -ProcessId $process.Id -ArchivePath $alternateArchivePath
+    $alternateFirstPagePattern = '^ページ:\s*1-2\s*/\s*' + $alternatePageCount + '$'
+    $alternateLoadedStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $alternateFirstPagePattern -Description 'ページ移動中の別書庫への切替'
+    Assert-PageStatusStable -ProcessId $process.Id -Pattern $alternateFirstPagePattern -Description '別書庫切替後のページ位置'
+    Write-Host "[成功] 最終ページ移動中の書庫切替: $alternateLoadedStatus"
+
+    Invoke-ToolbarCustomizationSmokeTest -MainWindow $mainWindow -ProcessId $process.Id
+
+    if (-not $process.CloseMainWindow()) { throw 'メインウィンドウへ終了要求を送信できませんでした。' }
+    if (-not $process.WaitForExit(20000)) { throw 'アプリが20秒以内に終了しませんでした。' }
+    Write-Host '[成功] アプリ正常終了'
+
+    if (-not (Test-Path -LiteralPath $settingsFilePath -PathType Leaf)) {
+        throw "終了時にsettings.jsonが保存されていません: $settingsFilePath"
+    }
+    $savedSettings = Get-Content -LiteralPath $settingsFilePath -Raw | ConvertFrom-Json
+    if ($savedSettings.Toolbar.DisplayMode -ne 'TextOnly') {
+        throw "ツールバー表示形式がsettings.jsonへ保存されていません: $($savedSettings.Toolbar.DisplayMode)"
+    }
+    $savedThumbnailButton = @($savedSettings.Toolbar.Buttons | Where-Object { $_.CommandId -eq 'ShowThumbnails' })
+    if ($savedThumbnailButton.Count -ne 1 -or -not [bool]$savedThumbnailButton[0].IsVisible) {
+        throw 'ShowThumbnailsの表示状態がsettings.jsonへ保存されていません。'
+    }
+    Write-Host '[成功] ツールバー設定をsettings.jsonへ保存'
+}
+catch {
+    $testFailed = $true
+    throw
+}
+finally {
+    if ($fixedMoveCountsChanged -and $null -ne $originalFixedMoveCounts -and $null -ne $process) {
+        try {
+            if (-not $process.HasExited) {
+                Set-FixedMoveCounts -MainWindow $mainWindow -ProcessId $process.Id -Small $originalFixedMoveCounts.Small -Medium $originalFixedMoveCounts.Medium -Large $originalFixedMoveCounts.Large
+                $fixedMoveCountsChanged = $false
+                Write-Host "[復元] 元の固定移動設定へ戻しました"
+            }
+        }
+        catch { Write-Warning "元の固定移動設定を自動復元できませんでした。設定画面から元の値へ戻してください: $($_.Exception.Message)" }
+    }
+    if ($null -ne $process) {
+        try {
+            if (-not $process.HasExited) {
+                $process.Kill()
+                $process.WaitForExit(5000) | Out-Null
+            }
+        }
+        catch { }
+        $process.Dispose()
+    }
+
+    if ($settingsSnapshotCaptured) {
+        $settingsRestoreSucceeded = $false
+        try {
+            if (Test-Path -LiteralPath $settingsDirectory) {
+                Remove-Item -LiteralPath $settingsDirectory -Recurse -Force
+            }
+            if ($settingsDirectoryExisted) {
+                $appDataRoot = Split-Path -Parent $settingsDirectory
+                New-Item -ItemType Directory -Path $appDataRoot -Force | Out-Null
+                if (-not (Test-Path -LiteralPath $settingsBackupDirectory -PathType Container)) {
+                    throw "設定バックアップが見つかりません: $settingsBackupDirectory"
+                }
+                Copy-Item -LiteralPath $settingsBackupDirectory -Destination $appDataRoot -Recurse -Force
+            }
+            $settingsRestoreSucceeded = $true
+            Write-Host '[復元] MangaMeeyaNextの設定フォルダー全体をテスト開始前の状態へ復元'
+        }
+        catch {
+            $testFailed = $true
+            Write-Warning "設定フォルダーの自動復元に失敗しました。バックアップを削除せず保持します: $settingsBackupDirectory"
+            throw "設定フォルダーの復元に失敗しました。バックアップを手動で確認してください: $settingsBackupDirectory。原因: $($_.Exception.Message)"
+        }
+        finally {
+            if ($settingsRestoreSucceeded) {
+                $backupParent = Split-Path -Parent $settingsBackupDirectory
+                if (Test-Path -LiteralPath $backupParent) {
+                    Remove-Item -LiteralPath $backupParent -Recurse -Force -ErrorAction SilentlyContinue
+                }
+            }
+        }
+    }
+
+    if (-not $KeepArtifacts -and -not $testFailed -and (Test-Path -LiteralPath $workDirectory)) {
+        Remove-Item -LiteralPath $workDirectory -Recurse -Force
+    }
+    elseif (Test-Path -LiteralPath $workDirectory) {
+        Write-Host 'テスト用書庫を調査用に残しました。'
+    }
+}
+ },
+        [pscustomobject]@{ Name = '幅に合わせる'; Id = 'FitWidthMenuItem'; Pattern = '^倍率:\s*(?!100%$).+%
+
+    # A-10: 実ウィンドウ外形を変更し、ImageViewport_SizeChanged経由で倍率が再計算されることを確認する。
+    # 2x3テスト画像を使い、フィット3方式は十分なサイズ差で倍率表示が変化することを検証する。
+    $initialWindow = Wait-For -TimeoutSeconds 8 -Description 'A-10の初期ウィンドウ状態' -Condition {
+        foreach ($candidate in (Get-ProcessWindows -ProcessId $process.Id)) {
+            if ($candidate.Current.Name -eq 'MangaMeeya Next') { return $candidate }
+        }
+        return $null
+    }
+    $initialWindowPattern = $initialWindow.GetCurrentPattern([System.Windows.Automation.WindowPattern]::Pattern)
+    $initialWindowVisualState = $initialWindowPattern.Current.WindowVisualState
+    if ($initialWindowVisualState -eq [System.Windows.Automation.WindowVisualState]::Minimized) {
+        throw 'A-10の自動テスト開始時にメインウィンドウが最小化されています。通常表示で起動してください。'
+    }
+    if ($initialWindowVisualState -ne [System.Windows.Automation.WindowVisualState]::Normal) {
+        $initialWindowPattern.SetWindowVisualState([System.Windows.Automation.WindowVisualState]::Normal)
+        Wait-For -TimeoutSeconds 8 -Description 'A-10の通常ウィンドウ復帰' -Condition {
+            foreach ($candidate in (Get-ProcessWindows -ProcessId $process.Id)) {
+                try {
+                    $pattern = $candidate.GetCurrentPattern([System.Windows.Automation.WindowPattern]::Pattern)
+                    if ($candidate.Current.Name -eq 'MangaMeeya Next' -and
+                        $pattern.Current.WindowVisualState -eq [System.Windows.Automation.WindowVisualState]::Normal) {
+                        return $true
+                    }
+                }
+                catch { }
+            }
+            return $null
+        } | Out-Null
+    }
+    # 最大化状態からの復帰後に取得した通常矩形を基準とし、最後に元の表示状態へ戻す。
+    $initialWindowBounds = Get-CurrentWindowBounds -ProcessId $process.Id
+    $smallerWindowWidth = [Math]::Max(240, [int][Math]::Floor($initialWindowBounds.Width * 0.70))
+    $smallerWindowHeight = [Math]::Max(240, [int][Math]::Floor($initialWindowBounds.Height * 0.70))
+    if ($smallerWindowWidth -ge $initialWindowBounds.Width -or
+        $smallerWindowHeight -ge $initialWindowBounds.Height) {
+        throw "A-10のリサイズ幅を確保できません。初期サイズ=$($initialWindowBounds.Width)x$($initialWindowBounds.Height)"
+    }
+
+    foreach ($resizeCase in @(
+        [pscustomobject]@{ Name = 'ウィンドウに合わせる'; Id = 'FitWindowMenuItem'; Width = $smallerWindowWidth; Height = $smallerWindowHeight },
+        [pscustomobject]@{ Name = '幅に合わせる'; Id = 'FitWidthMenuItem'; Width = $initialWindowBounds.Width; Height = $initialWindowBounds.Height },
+        [pscustomobject]@{ Name = '高さに合わせる'; Id = 'FitHeightMenuItem'; Width = $smallerWindowWidth; Height = $smallerWindowHeight }
+    )) {
+        Expand-MenuItem -MainWindow $mainWindow -AutomationId 'ZoomMenuItem'
+        Invoke-MenuItem -MainWindow $mainWindow -AutomationId $resizeCase.Id
+        $beforeStatus = Wait-ForZoomStatus -ProcessId $process.Id -Pattern '^倍率:\s*[0-9,]+%$' -Description "$($resizeCase.Name)のリサイズ前倍率"
+        $beforePercent = [int]([regex]::Match($beforeStatus, '[0-9,]+(?=%$)').Value.Replace(',', ''))
+
+        $resizedBounds = Set-ProcessWindowSize -ProcessId $process.Id -Width $resizeCase.Width -Height $resizeCase.Height
+        $afterPercent = Wait-ForZoomChange -ProcessId $process.Id -PreviousPercent $beforePercent -Description "$($resizeCase.Name)のリサイズ後倍率再計算"
+        Write-Host "[成功] A-10 $($resizeCase.Name): $beforePercent% → $afterPercent% ($($resizedBounds.Width)x$($resizedBounds.Height))"
+    }
+
+    # 原寸表示はウィンドウサイズを変えても100%を維持し、最後に初期サイズへ戻す。
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'ZoomMenuItem'
+    Invoke-MenuItem -MainWindow $mainWindow -AutomationId 'OriginalSizeMenuItem'
+    Wait-ForZoomStatus -ProcessId $process.Id -Pattern '^倍率:\s*100%$' -Description '原寸表示のリサイズ前倍率' | Out-Null
+    Set-ProcessWindowSize -ProcessId $process.Id -Width $initialWindowBounds.Width -Height $initialWindowBounds.Height | Out-Null
+    Wait-ForZoomStatus -ProcessId $process.Id -Pattern '^倍率:\s*100%$' -Description '原寸表示のリサイズ後倍率' | Out-Null
+
+    # 指定倍率（拡大/縮小で設定したCustom）はリサイズ後も維持されることを確認する。
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'ZoomMenuItem'
+    Invoke-MenuItem -MainWindow $mainWindow -AutomationId 'ZoomInMenuItem'
+    $customBeforeStatus = Wait-ForZoomStatus -ProcessId $process.Id -Pattern '^倍率:\s*[0-9,]+%$' -Description '指定倍率のリサイズ前表示'
+    $customBeforePercent = Get-CurrentZoomPercent -ProcessId $process.Id
+    if ($null -eq $customBeforePercent -or $customBeforePercent -le 100) {
+        throw "拡大コマンドで指定倍率へ移行しませんでした。表示=$customBeforeStatus"
+    }
+    Set-ProcessWindowSize -ProcessId $process.Id -Width $smallerWindowWidth -Height $smallerWindowHeight | Out-Null
+    $customExpectedPattern = '^倍率:\s*' + [regex]::Escape($customBeforePercent.ToString()) + '%$'
+    Wait-ForZoomStatus -ProcessId $process.Id -Pattern $customExpectedPattern -Description '指定倍率の縮小リサイズ後維持' | Out-Null
+    Set-ProcessWindowSize -ProcessId $process.Id -Width $initialWindowBounds.Width -Height $initialWindowBounds.Height | Out-Null
+    Wait-ForZoomStatus -ProcessId $process.Id -Pattern $customExpectedPattern -Description '指定倍率の元サイズ復帰後維持' | Out-Null
+    Write-Host "[成功] A-10 指定倍率はリサイズ後も$customBeforePercent%を維持"
+
+    # 後続のサムネイル・ページ移動テストに影響しないよう倍率を原寸へ戻す。
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'ZoomMenuItem'
+    Invoke-MenuItem -MainWindow $mainWindow -AutomationId 'OriginalSizeMenuItem'
+    Wait-ForZoomStatus -ProcessId $process.Id -Pattern '^倍率:\s*100%$' -Description '指定倍率テスト後の原寸復帰' | Out-Null
+    if ($initialWindowVisualState -eq [System.Windows.Automation.WindowVisualState]::Maximized) {
+        $restoreWindow = Wait-For -TimeoutSeconds 8 -Description 'A-10の表示状態復元対象' -Condition {
+            foreach ($candidate in (Get-ProcessWindows -ProcessId $process.Id)) {
+                if ($candidate.Current.Name -eq 'MangaMeeya Next') { return $candidate }
+            }
+            return $null
+        }
+        $restoreWindow.GetCurrentPattern([System.Windows.Automation.WindowPattern]::Pattern).SetWindowVisualState(
+            [System.Windows.Automation.WindowVisualState]::Maximized)
+        Wait-For -TimeoutSeconds 8 -Description 'A-10の最大化状態復元' -Condition {
+            foreach ($candidate in (Get-ProcessWindows -ProcessId $process.Id)) {
+                try {
+                    $pattern = $candidate.GetCurrentPattern([System.Windows.Automation.WindowPattern]::Pattern)
+                    if ($candidate.Current.Name -eq 'MangaMeeya Next' -and
+                        $pattern.Current.WindowVisualState -eq [System.Windows.Automation.WindowVisualState]::Maximized) {
+                        return $true
+                    }
+                }
+                catch { }
+            }
+            return $null
+        } | Out-Null
+    }
+    Write-Host '[成功] A-10 原寸表示はリサイズ後も100%を維持'
+    Write-Host '[成功] A-10 初期ウィンドウサイズ・表示状態へ復元'
+
+    $thumbnailSelectionStatus = Invoke-ThumbnailSelectionSmokeTest -MainWindow $mainWindow -ProcessId $process.Id -PageCount $PageCount
+    Write-Host "[成功] MainWindow/GetImageAsync経由のサムネイル一覧・2ページ目選択: $thumbnailSelectionStatus"
+
+    $originalFixedMoveCounts = Read-FixedMoveCounts -MainWindow $mainWindow -ProcessId $process.Id
+    $fixedMoveCountsChanged = $true
+    Set-FixedMoveCounts -MainWindow $mainWindow -ProcessId $process.Id -Small 2 -Medium 4 -Large 6
+    $fixedMoveCounts = Read-FixedMoveCounts -MainWindow $mainWindow -ProcessId $process.Id
+    if ($fixedMoveCounts.Small -ne 2 -or $fixedMoveCounts.Medium -ne 4 -or $fixedMoveCounts.Large -ne 6) {
+        throw "固定移動設定の保存・再読込結果が一致しません。"
+    }
+    Write-Host "[成功] 固定移動設定の保存・再読込: 小=2 / 中=4 / 大=6"
+
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'ViewMenuItem'
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'PageDisplayMenuItem'
+    Ensure-MenuItemChecked -MainWindow $mainWindow -AutomationId 'SpreadPageMenuItem'
+
+    # 設定メニューのToggleStateだけでなく、アプリが見開きレイアウトへ反映したことも確認する。
+    # テスト画像はすべて縦長BMPなので、ページ状態が「N-N / 1200」にならなければ
+    # 固定移動の期待値（設定値×2ページ）を評価してはいけない。
+    $spreadStatus = Wait-For -TimeoutSeconds 15 -Description '見開き表示への切り替え' -Condition {
+        $status = Get-CurrentPageStatusText -ProcessId $process.Id
+        $expectedPattern = "^ページ:\s*\d+-\d+\s*/\s*$PageCount$"
+        if ($status -match $expectedPattern) { return $status }
+        return $null
+    }
+    Write-Host "[成功] 見開き表示を確認: $spreadStatus"
+
+    # ページ送りのUIイベント経路をUI Automationから通し、表示状態まで確認する。
+    # 表紙単独をOFFに固定し、全ページ縦長のテスト書庫で2ページ単位の移動を検証する。
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'ViewMenuItem'
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'PageDisplayMenuItem'
+    Ensure-MenuItemUnchecked -MainWindow $mainWindow -AutomationId 'CoverAloneMenuItem'
+    $firstPagePattern = '^ページ:\s*1-2\s*/\s*' + $PageCount + '$'
+    $secondPagePattern = '^ページ:\s*3-4\s*/\s*' + $PageCount + '$'
+    $gotoFiftyPattern = '^ページ:\s*49-50\s*/\s*' + $PageCount + '$'
+    $gotoFiftyTwoPattern = '^ページ:\s*51-52\s*/\s*' + $PageCount + '$'
+    if (($PageCount % 2) -eq 0) {
+        $lastPagePattern = '^ページ:\s*' + ($PageCount - 1) + '-' + $PageCount + '\s*/\s*' + $PageCount + '$'
+    }
+    else {
+        $lastPagePattern = '^ページ:\s*' + $PageCount + '\s*/\s*' + $PageCount + '$'
+    }
+
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'FirstPageMenuItem'
+    $firstNavigationStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $firstPagePattern -Description '表紙単独OFF後の先頭ページ'
+    Write-Host "[成功] 表紙単独OFF後の先頭ページ: $firstNavigationStatus"
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'NextPageMenuItem'
+    $nextNavigationStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $secondPagePattern -Description '次ページ移動'
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'PreviousPageMenuItem'
+    $previousNavigationStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $firstPagePattern -Description '前ページ移動'
+    Write-Host "[成功] 先頭／次／前ページ移動: $firstNavigationStatus → $nextNavigationStatus → $previousNavigationStatus"
+
+    # 最終ページ判定中に表示モードを切り替え、古い要求が後から表示位置を上書きしないことを確認する。
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'LastPageMenuItem'
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'ViewMenuItem'
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'PageDisplayMenuItem'
+    Ensure-MenuItemChecked -MainWindow $mainWindow -AutomationId 'SinglePageMenuItem'
+    $singlePagePattern = '^ページ:\s*\d+\s*/\s*' + $PageCount + '$'
+    $singlePageStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $singlePagePattern -Description 'ページ移動中の単ページ表示への切替'
+    $singlePageExactPattern = '^' + [regex]::Escape($singlePageStatus) + '$'
+    Assert-PageStatusStable -ProcessId $process.Id -Pattern $singlePageExactPattern -Description '単ページ表示切替後のページ位置'
+
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'ViewMenuItem'
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'PageDisplayMenuItem'
+    Ensure-MenuItemChecked -MainWindow $mainWindow -AutomationId 'SpreadPageMenuItem'
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'ViewMenuItem'
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'PageDisplayMenuItem'
+    Ensure-MenuItemUnchecked -MainWindow $mainWindow -AutomationId 'CoverAloneMenuItem'
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'FirstPageMenuItem'
+    Wait-ForPageStatus -ProcessId $process.Id -Pattern $firstPagePattern -Description '見開き表示への復帰' | Out-Null
+
+    Invoke-InvalidPageNumberAndCancel -MainWindow $mainWindow -ProcessId $process.Id -PageCount $PageCount
+    Set-PageNumber -MainWindow $mainWindow -ProcessId $process.Id -PageNumber 50
+    $gotoFiftyStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $gotoFiftyPattern -Description 'ページ番号指定'
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'NextPageMenuItem'
+    $gotoNextStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $gotoFiftyTwoPattern -Description 'ページ指定後の次ページ'
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'PreviousPageMenuItem'
+    $gotoPreviousStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $gotoFiftyPattern -Description 'ページ指定後の前ページ'
+    Write-Host "[成功] ページ番号指定・前後移動: $gotoFiftyStatus → $gotoNextStatus → $gotoPreviousStatus"
+
+    # 全ページ判定を伴うページ指定・最終ページ要求へ、すぐに先頭ページ要求を重ねる。
+    # 古い非同期要求が遅れて完了しても、最新の先頭ページ位置を上書きしないことを確認する。
+    Set-PageNumber -MainWindow $mainWindow -ProcessId $process.Id -PageNumber $PageCount
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'FirstPageMenuItem'
+    Assert-PageStatusStable -ProcessId $process.Id -Pattern $firstPagePattern -Description '後続の先頭ページ要求（ページ番号指定のキャンセル）'
+
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'LastPageMenuItem'
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'FirstPageMenuItem'
+    Assert-PageStatusStable -ProcessId $process.Id -Pattern $firstPagePattern -Description '後続の先頭ページ要求（最終ページ移動のキャンセル）'
+
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'LastPageMenuItem'
+    $lastNavigationStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $lastPagePattern -Description '最終ページ移動'
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'FirstPageMenuItem'
+    $firstAfterLastStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $firstPagePattern -Description '最終ページ移動後の先頭ページ'
+    Write-Host "[成功] 最終ページ移動: $lastNavigationStatus → $firstAfterLastStatus"
+
+    $slider = Find-ByAutomationId -Parent $mainWindow -AutomationId 'PageSeekSlider'
+    if ($null -eq $slider) { throw 'ページシークスライダーが見つかりません。' }
+    $range = $slider.GetCurrentPattern([System.Windows.Automation.RangeValuePattern]::Pattern)
+    if ($range.Current.IsReadOnly) { throw 'ページシークスライダーが読み取り専用です。' }
+
+    $seekValues = @(
+        [int]($PageCount * 0.18),
+        [int]($PageCount * 0.82),
+        [int]($PageCount * 0.34),
+        [int]($PageCount * 0.91),
+        [int]($PageCount * 0.75)
+    )
+    foreach ($value in $seekValues) {
+        $range.SetValue([double][Math]::Max(2, [Math]::Min($PageCount, $value)))
+    }
+
+    # 最後の75%指定はページ番号へ正規化され、見開きではそのページを含む表示単位へ移動する。
+    # 縦長画像・表紙単独OFFなので、偶数ページ指定なら直前の奇数ページからの見開きになる。
+    $seekTargetPage = [int]($PageCount * 0.75)
+    $seekTargetPage = [Math]::Max(2, [Math]::Min($PageCount, $seekTargetPage))
+    $expectedSeekStartPage = if (($seekTargetPage % 2) -eq 0) {
+        $seekTargetPage - 1
+    }
+    else {
+        $seekTargetPage
+    }
+    $expectedSeekEndPage = [Math]::Min($expectedSeekStartPage + 1, $PageCount)
+    $expectedSeekPattern = '^ページ:\s*{0}-{1}\s*/\s*{2}$' -f $expectedSeekStartPage, $expectedSeekEndPage, $PageCount
+    $finalStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $expectedSeekPattern -Description '連続シーク後の最終指定ページを含む表示単位'
+    Assert-PageStatusStable -ProcessId $process.Id -Pattern $expectedSeekPattern -Description '高速連続シーク後の最終表示位置'
+    $fixedMoveLevels = @(
+        [pscustomobject]@{ Name = "固定移動・小"; ParentId = "FixedMoveSmallMenuItem"; ForwardId = "FixedMoveSmallForwardMenuItem"; BackwardId = "FixedMoveSmallBackwardMenuItem"; Pages = $fixedMoveCounts.Small },
+        [pscustomobject]@{ Name = "固定移動・中"; ParentId = "FixedMoveMediumMenuItem"; ForwardId = "FixedMoveMediumForwardMenuItem"; BackwardId = "FixedMoveMediumBackwardMenuItem"; Pages = $fixedMoveCounts.Medium },
+        [pscustomobject]@{ Name = "固定移動・大"; ParentId = "FixedMoveLargeMenuItem"; ForwardId = "FixedMoveLargeForwardMenuItem"; BackwardId = "FixedMoveLargeBackwardMenuItem"; Pages = $fixedMoveCounts.Large }
+    )
+    foreach ($level in $fixedMoveLevels) {
+        $beforeStatus = Wait-For -TimeoutSeconds 8 -Description "$($level.Name) 実行前のページ状態" -Condition {
+            $currentStatus = Get-CurrentPageStatusText -ProcessId $process.Id
+            if (-not [string]::IsNullOrWhiteSpace($currentStatus)) { return $currentStatus }
+            return $null
+        }
+        $beforePage = Get-PageStartNumber -StatusText $beforeStatus
+        $pageDelta = [int]$level.Pages * 2
+        if ($beforePage + $pageDelta -gt $PageCount) {
+            Write-Warning "$($level.Name) は設定枚数が大きく、テスト書庫の末尾を越えるため移動確認をスキップ"
+            continue
+        }
+
+        Invoke-NestedMenuItem -MainWindow $mainWindow -TopLevelAutomationId 'NavigationMenuItem' -ParentAutomationId $level.ParentId -ChildAutomationId $level.ForwardId
+        $expectedForwardPage = $beforePage + $pageDelta
+        $script:UiSmokeLastObservedStatus = '(未取得)'
+        try {
+            $forwardStatus = Wait-For -TimeoutSeconds 30 -Description "$($level.Name) の進む動作" -Condition {
+                $name = Get-CurrentPageStatusText -ProcessId $process.Id
+                if (-not [string]::IsNullOrWhiteSpace($name)) { $script:UiSmokeLastObservedStatus = $name }
+                $match = [regex]::Match([string]$name, "^ページ:\s*(\d+)")
+                if ($match.Success -and [int]$match.Groups[1].Value -eq $expectedForwardPage) { return $name }
+                return $null
+            }
+        }
+        catch {
+            throw "$($level.Name) の進む動作を確認できませんでした。開始=$beforeStatus / 期待ページ=$expectedForwardPage / 最終観測=$script:UiSmokeLastObservedStatus。UIA操作またはページ移動処理を確認してください。原因: $($_.Exception.Message)"
+        }
+
+        Invoke-NestedMenuItem -MainWindow $mainWindow -TopLevelAutomationId 'NavigationMenuItem' -ParentAutomationId $level.ParentId -ChildAutomationId $level.BackwardId
+        $script:UiSmokeLastObservedStatus = '(未取得)'
+        try {
+            $returnedStatus = Wait-For -TimeoutSeconds 30 -Description "$($level.Name) の戻る動作" -Condition {
+                $name = Get-CurrentPageStatusText -ProcessId $process.Id
+                if (-not [string]::IsNullOrWhiteSpace($name)) { $script:UiSmokeLastObservedStatus = $name }
+                $match = [regex]::Match([string]$name, "^ページ:\s*(\d+)")
+                if ($match.Success -and [int]$match.Groups[1].Value -eq $beforePage) { return $name }
+                return $null
+            }
+        }
+        catch {
+            throw "$($level.Name) の戻る動作を確認できませんでした。開始=$beforeStatus / 期待ページ=$beforePage / 最終観測=$script:UiSmokeLastObservedStatus。UIA操作またはページ移動処理を確認してください。原因: $($_.Exception.Message)"
+        }
+        Write-Host "[成功] $($level.Name) の進む／戻る（$($level.Pages)表示単位）: $forwardStatus → $returnedStatus"
+    }
+
+    Set-FixedMoveCounts -MainWindow $mainWindow -ProcessId $process.Id -Small $originalFixedMoveCounts.Small -Medium $originalFixedMoveCounts.Medium -Large $originalFixedMoveCounts.Large
+    $fixedMoveCountsChanged = $false
+    $restoredFixedMoveCounts = Read-FixedMoveCounts -MainWindow $mainWindow -ProcessId $process.Id
+    if ($restoredFixedMoveCounts.Small -ne $originalFixedMoveCounts.Small -or
+        $restoredFixedMoveCounts.Medium -ne $originalFixedMoveCounts.Medium -or
+        $restoredFixedMoveCounts.Large -ne $originalFixedMoveCounts.Large) {
+        throw "元の固定移動設定を復元できませんでした。"
+    }
+    Write-Host "[成功] 元の固定移動設定を復元"
+
+    Assert-NoErrorDialog -ProcessId $process.Id -Stage "固定移動"
+    Write-Host "[成功] 固定移動・小中大の進む／戻る"
+
+    Assert-NoErrorDialog -ProcessId $process.Id -Stage '連続シーク'
+    Write-Host "[成功] 見開き表示と高速連続シーク: $finalStatus"
+    Write-Host '[成功] ページ移動エラーダイアログなし'
+
+    # 最終ページ判定中に別書庫を開き、旧書庫の遅延結果が新書庫へ混入しないことを確認する。
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'LastPageMenuItem'
+    Open-TestArchive -MainWindow $mainWindow -ProcessId $process.Id -ArchivePath $alternateArchivePath
+    $alternateFirstPagePattern = '^ページ:\s*1-2\s*/\s*' + $alternatePageCount + '$'
+    $alternateLoadedStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $alternateFirstPagePattern -Description 'ページ移動中の別書庫への切替'
+    Assert-PageStatusStable -ProcessId $process.Id -Pattern $alternateFirstPagePattern -Description '別書庫切替後のページ位置'
+    Write-Host "[成功] 最終ページ移動中の書庫切替: $alternateLoadedStatus"
+
+    Invoke-ToolbarCustomizationSmokeTest -MainWindow $mainWindow -ProcessId $process.Id
+
+    if (-not $process.CloseMainWindow()) { throw 'メインウィンドウへ終了要求を送信できませんでした。' }
+    if (-not $process.WaitForExit(20000)) { throw 'アプリが20秒以内に終了しませんでした。' }
+    Write-Host '[成功] アプリ正常終了'
+
+    if (-not (Test-Path -LiteralPath $settingsFilePath -PathType Leaf)) {
+        throw "終了時にsettings.jsonが保存されていません: $settingsFilePath"
+    }
+    $savedSettings = Get-Content -LiteralPath $settingsFilePath -Raw | ConvertFrom-Json
+    if ($savedSettings.Toolbar.DisplayMode -ne 'TextOnly') {
+        throw "ツールバー表示形式がsettings.jsonへ保存されていません: $($savedSettings.Toolbar.DisplayMode)"
+    }
+    $savedThumbnailButton = @($savedSettings.Toolbar.Buttons | Where-Object { $_.CommandId -eq 'ShowThumbnails' })
+    if ($savedThumbnailButton.Count -ne 1 -or -not [bool]$savedThumbnailButton[0].IsVisible) {
+        throw 'ShowThumbnailsの表示状態がsettings.jsonへ保存されていません。'
+    }
+    Write-Host '[成功] ツールバー設定をsettings.jsonへ保存'
+}
+catch {
+    $testFailed = $true
+    throw
+}
+finally {
+    if ($fixedMoveCountsChanged -and $null -ne $originalFixedMoveCounts -and $null -ne $process) {
+        try {
+            if (-not $process.HasExited) {
+                Set-FixedMoveCounts -MainWindow $mainWindow -ProcessId $process.Id -Small $originalFixedMoveCounts.Small -Medium $originalFixedMoveCounts.Medium -Large $originalFixedMoveCounts.Large
+                $fixedMoveCountsChanged = $false
+                Write-Host "[復元] 元の固定移動設定へ戻しました"
+            }
+        }
+        catch { Write-Warning "元の固定移動設定を自動復元できませんでした。設定画面から元の値へ戻してください: $($_.Exception.Message)" }
+    }
+    if ($null -ne $process) {
+        try {
+            if (-not $process.HasExited) {
+                $process.Kill()
+                $process.WaitForExit(5000) | Out-Null
+            }
+        }
+        catch { }
+        $process.Dispose()
+    }
+
+    if ($settingsSnapshotCaptured) {
+        $settingsRestoreSucceeded = $false
+        try {
+            if (Test-Path -LiteralPath $settingsDirectory) {
+                Remove-Item -LiteralPath $settingsDirectory -Recurse -Force
+            }
+            if ($settingsDirectoryExisted) {
+                $appDataRoot = Split-Path -Parent $settingsDirectory
+                New-Item -ItemType Directory -Path $appDataRoot -Force | Out-Null
+                if (-not (Test-Path -LiteralPath $settingsBackupDirectory -PathType Container)) {
+                    throw "設定バックアップが見つかりません: $settingsBackupDirectory"
+                }
+                Copy-Item -LiteralPath $settingsBackupDirectory -Destination $appDataRoot -Recurse -Force
+            }
+            $settingsRestoreSucceeded = $true
+            Write-Host '[復元] MangaMeeyaNextの設定フォルダー全体をテスト開始前の状態へ復元'
+        }
+        catch {
+            $testFailed = $true
+            Write-Warning "設定フォルダーの自動復元に失敗しました。バックアップを削除せず保持します: $settingsBackupDirectory"
+            throw "設定フォルダーの復元に失敗しました。バックアップを手動で確認してください: $settingsBackupDirectory。原因: $($_.Exception.Message)"
+        }
+        finally {
+            if ($settingsRestoreSucceeded) {
+                $backupParent = Split-Path -Parent $settingsBackupDirectory
+                if (Test-Path -LiteralPath $backupParent) {
+                    Remove-Item -LiteralPath $backupParent -Recurse -Force -ErrorAction SilentlyContinue
+                }
+            }
+        }
+    }
+
+    if (-not $KeepArtifacts -and -not $testFailed -and (Test-Path -LiteralPath $workDirectory)) {
+        Remove-Item -LiteralPath $workDirectory -Recurse -Force
+    }
+    elseif (Test-Path -LiteralPath $workDirectory) {
+        Write-Host 'テスト用書庫を調査用に残しました。'
+    }
+}
+ },
+        [pscustomobject]@{ Name = '高さに合わせる'; Id = 'FitHeightMenuItem'; Pattern = '^倍率:\s*(?!100%$).+%
+
+    # A-10: 実ウィンドウ外形を変更し、ImageViewport_SizeChanged経由で倍率が再計算されることを確認する。
+    # 2x3テスト画像を使い、フィット3方式は十分なサイズ差で倍率表示が変化することを検証する。
+    $initialWindow = Wait-For -TimeoutSeconds 8 -Description 'A-10の初期ウィンドウ状態' -Condition {
+        foreach ($candidate in (Get-ProcessWindows -ProcessId $process.Id)) {
+            if ($candidate.Current.Name -eq 'MangaMeeya Next') { return $candidate }
+        }
+        return $null
+    }
+    $initialWindowPattern = $initialWindow.GetCurrentPattern([System.Windows.Automation.WindowPattern]::Pattern)
+    $initialWindowVisualState = $initialWindowPattern.Current.WindowVisualState
+    if ($initialWindowVisualState -eq [System.Windows.Automation.WindowVisualState]::Minimized) {
+        throw 'A-10の自動テスト開始時にメインウィンドウが最小化されています。通常表示で起動してください。'
+    }
+    if ($initialWindowVisualState -ne [System.Windows.Automation.WindowVisualState]::Normal) {
+        $initialWindowPattern.SetWindowVisualState([System.Windows.Automation.WindowVisualState]::Normal)
+        Wait-For -TimeoutSeconds 8 -Description 'A-10の通常ウィンドウ復帰' -Condition {
+            foreach ($candidate in (Get-ProcessWindows -ProcessId $process.Id)) {
+                try {
+                    $pattern = $candidate.GetCurrentPattern([System.Windows.Automation.WindowPattern]::Pattern)
+                    if ($candidate.Current.Name -eq 'MangaMeeya Next' -and
+                        $pattern.Current.WindowVisualState -eq [System.Windows.Automation.WindowVisualState]::Normal) {
+                        return $true
+                    }
+                }
+                catch { }
+            }
+            return $null
+        } | Out-Null
+    }
+    # 最大化状態からの復帰後に取得した通常矩形を基準とし、最後に元の表示状態へ戻す。
+    $initialWindowBounds = Get-CurrentWindowBounds -ProcessId $process.Id
+    $smallerWindowWidth = [Math]::Max(240, [int][Math]::Floor($initialWindowBounds.Width * 0.70))
+    $smallerWindowHeight = [Math]::Max(240, [int][Math]::Floor($initialWindowBounds.Height * 0.70))
+    if ($smallerWindowWidth -ge $initialWindowBounds.Width -or
+        $smallerWindowHeight -ge $initialWindowBounds.Height) {
+        throw "A-10のリサイズ幅を確保できません。初期サイズ=$($initialWindowBounds.Width)x$($initialWindowBounds.Height)"
+    }
+
+    foreach ($resizeCase in @(
+        [pscustomobject]@{ Name = 'ウィンドウに合わせる'; Id = 'FitWindowMenuItem'; Width = $smallerWindowWidth; Height = $smallerWindowHeight },
+        [pscustomobject]@{ Name = '幅に合わせる'; Id = 'FitWidthMenuItem'; Width = $initialWindowBounds.Width; Height = $initialWindowBounds.Height },
+        [pscustomobject]@{ Name = '高さに合わせる'; Id = 'FitHeightMenuItem'; Width = $smallerWindowWidth; Height = $smallerWindowHeight }
+    )) {
+        Expand-MenuItem -MainWindow $mainWindow -AutomationId 'ZoomMenuItem'
+        Invoke-MenuItem -MainWindow $mainWindow -AutomationId $resizeCase.Id
+        $beforeStatus = Wait-ForZoomStatus -ProcessId $process.Id -Pattern '^倍率:\s*[0-9,]+%$' -Description "$($resizeCase.Name)のリサイズ前倍率"
+        $beforePercent = [int]([regex]::Match($beforeStatus, '[0-9,]+(?=%$)').Value.Replace(',', ''))
+
+        $resizedBounds = Set-ProcessWindowSize -ProcessId $process.Id -Width $resizeCase.Width -Height $resizeCase.Height
+        $afterPercent = Wait-ForZoomChange -ProcessId $process.Id -PreviousPercent $beforePercent -Description "$($resizeCase.Name)のリサイズ後倍率再計算"
+        Write-Host "[成功] A-10 $($resizeCase.Name): $beforePercent% → $afterPercent% ($($resizedBounds.Width)x$($resizedBounds.Height))"
+    }
+
+    # 原寸表示はウィンドウサイズを変えても100%を維持し、最後に初期サイズへ戻す。
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'ZoomMenuItem'
+    Invoke-MenuItem -MainWindow $mainWindow -AutomationId 'OriginalSizeMenuItem'
+    Wait-ForZoomStatus -ProcessId $process.Id -Pattern '^倍率:\s*100%$' -Description '原寸表示のリサイズ前倍率' | Out-Null
+    Set-ProcessWindowSize -ProcessId $process.Id -Width $initialWindowBounds.Width -Height $initialWindowBounds.Height | Out-Null
+    Wait-ForZoomStatus -ProcessId $process.Id -Pattern '^倍率:\s*100%$' -Description '原寸表示のリサイズ後倍率' | Out-Null
+
+    # 指定倍率（拡大/縮小で設定したCustom）はリサイズ後も維持されることを確認する。
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'ZoomMenuItem'
+    Invoke-MenuItem -MainWindow $mainWindow -AutomationId 'ZoomInMenuItem'
+    $customBeforeStatus = Wait-ForZoomStatus -ProcessId $process.Id -Pattern '^倍率:\s*[0-9,]+%$' -Description '指定倍率のリサイズ前表示'
+    $customBeforePercent = Get-CurrentZoomPercent -ProcessId $process.Id
+    if ($null -eq $customBeforePercent -or $customBeforePercent -le 100) {
+        throw "拡大コマンドで指定倍率へ移行しませんでした。表示=$customBeforeStatus"
+    }
+    Set-ProcessWindowSize -ProcessId $process.Id -Width $smallerWindowWidth -Height $smallerWindowHeight | Out-Null
+    $customExpectedPattern = '^倍率:\s*' + [regex]::Escape($customBeforePercent.ToString()) + '%$'
+    Wait-ForZoomStatus -ProcessId $process.Id -Pattern $customExpectedPattern -Description '指定倍率の縮小リサイズ後維持' | Out-Null
+    Set-ProcessWindowSize -ProcessId $process.Id -Width $initialWindowBounds.Width -Height $initialWindowBounds.Height | Out-Null
+    Wait-ForZoomStatus -ProcessId $process.Id -Pattern $customExpectedPattern -Description '指定倍率の元サイズ復帰後維持' | Out-Null
+    Write-Host "[成功] A-10 指定倍率はリサイズ後も$customBeforePercent%を維持"
+
+    # 後続のサムネイル・ページ移動テストに影響しないよう倍率を原寸へ戻す。
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'ZoomMenuItem'
+    Invoke-MenuItem -MainWindow $mainWindow -AutomationId 'OriginalSizeMenuItem'
+    Wait-ForZoomStatus -ProcessId $process.Id -Pattern '^倍率:\s*100%$' -Description '指定倍率テスト後の原寸復帰' | Out-Null
+    if ($initialWindowVisualState -eq [System.Windows.Automation.WindowVisualState]::Maximized) {
+        $restoreWindow = Wait-For -TimeoutSeconds 8 -Description 'A-10の表示状態復元対象' -Condition {
+            foreach ($candidate in (Get-ProcessWindows -ProcessId $process.Id)) {
+                if ($candidate.Current.Name -eq 'MangaMeeya Next') { return $candidate }
+            }
+            return $null
+        }
+        $restoreWindow.GetCurrentPattern([System.Windows.Automation.WindowPattern]::Pattern).SetWindowVisualState(
+            [System.Windows.Automation.WindowVisualState]::Maximized)
+        Wait-For -TimeoutSeconds 8 -Description 'A-10の最大化状態復元' -Condition {
+            foreach ($candidate in (Get-ProcessWindows -ProcessId $process.Id)) {
+                try {
+                    $pattern = $candidate.GetCurrentPattern([System.Windows.Automation.WindowPattern]::Pattern)
+                    if ($candidate.Current.Name -eq 'MangaMeeya Next' -and
+                        $pattern.Current.WindowVisualState -eq [System.Windows.Automation.WindowVisualState]::Maximized) {
+                        return $true
+                    }
+                }
+                catch { }
+            }
+            return $null
+        } | Out-Null
+    }
+    Write-Host '[成功] A-10 原寸表示はリサイズ後も100%を維持'
+    Write-Host '[成功] A-10 初期ウィンドウサイズ・表示状態へ復元'
+
+    $thumbnailSelectionStatus = Invoke-ThumbnailSelectionSmokeTest -MainWindow $mainWindow -ProcessId $process.Id -PageCount $PageCount
+    Write-Host "[成功] MainWindow/GetImageAsync経由のサムネイル一覧・2ページ目選択: $thumbnailSelectionStatus"
+
+    $originalFixedMoveCounts = Read-FixedMoveCounts -MainWindow $mainWindow -ProcessId $process.Id
+    $fixedMoveCountsChanged = $true
+    Set-FixedMoveCounts -MainWindow $mainWindow -ProcessId $process.Id -Small 2 -Medium 4 -Large 6
+    $fixedMoveCounts = Read-FixedMoveCounts -MainWindow $mainWindow -ProcessId $process.Id
+    if ($fixedMoveCounts.Small -ne 2 -or $fixedMoveCounts.Medium -ne 4 -or $fixedMoveCounts.Large -ne 6) {
+        throw "固定移動設定の保存・再読込結果が一致しません。"
+    }
+    Write-Host "[成功] 固定移動設定の保存・再読込: 小=2 / 中=4 / 大=6"
+
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'ViewMenuItem'
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'PageDisplayMenuItem'
+    Ensure-MenuItemChecked -MainWindow $mainWindow -AutomationId 'SpreadPageMenuItem'
+
+    # 設定メニューのToggleStateだけでなく、アプリが見開きレイアウトへ反映したことも確認する。
+    # テスト画像はすべて縦長BMPなので、ページ状態が「N-N / 1200」にならなければ
+    # 固定移動の期待値（設定値×2ページ）を評価してはいけない。
+    $spreadStatus = Wait-For -TimeoutSeconds 15 -Description '見開き表示への切り替え' -Condition {
+        $status = Get-CurrentPageStatusText -ProcessId $process.Id
+        $expectedPattern = "^ページ:\s*\d+-\d+\s*/\s*$PageCount$"
+        if ($status -match $expectedPattern) { return $status }
+        return $null
+    }
+    Write-Host "[成功] 見開き表示を確認: $spreadStatus"
+
+    # ページ送りのUIイベント経路をUI Automationから通し、表示状態まで確認する。
+    # 表紙単独をOFFに固定し、全ページ縦長のテスト書庫で2ページ単位の移動を検証する。
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'ViewMenuItem'
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'PageDisplayMenuItem'
+    Ensure-MenuItemUnchecked -MainWindow $mainWindow -AutomationId 'CoverAloneMenuItem'
+    $firstPagePattern = '^ページ:\s*1-2\s*/\s*' + $PageCount + '$'
+    $secondPagePattern = '^ページ:\s*3-4\s*/\s*' + $PageCount + '$'
+    $gotoFiftyPattern = '^ページ:\s*49-50\s*/\s*' + $PageCount + '$'
+    $gotoFiftyTwoPattern = '^ページ:\s*51-52\s*/\s*' + $PageCount + '$'
+    if (($PageCount % 2) -eq 0) {
+        $lastPagePattern = '^ページ:\s*' + ($PageCount - 1) + '-' + $PageCount + '\s*/\s*' + $PageCount + '$'
+    }
+    else {
+        $lastPagePattern = '^ページ:\s*' + $PageCount + '\s*/\s*' + $PageCount + '$'
+    }
+
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'FirstPageMenuItem'
+    $firstNavigationStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $firstPagePattern -Description '表紙単独OFF後の先頭ページ'
+    Write-Host "[成功] 表紙単独OFF後の先頭ページ: $firstNavigationStatus"
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'NextPageMenuItem'
+    $nextNavigationStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $secondPagePattern -Description '次ページ移動'
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'PreviousPageMenuItem'
+    $previousNavigationStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $firstPagePattern -Description '前ページ移動'
+    Write-Host "[成功] 先頭／次／前ページ移動: $firstNavigationStatus → $nextNavigationStatus → $previousNavigationStatus"
+
+    # 最終ページ判定中に表示モードを切り替え、古い要求が後から表示位置を上書きしないことを確認する。
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'LastPageMenuItem'
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'ViewMenuItem'
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'PageDisplayMenuItem'
+    Ensure-MenuItemChecked -MainWindow $mainWindow -AutomationId 'SinglePageMenuItem'
+    $singlePagePattern = '^ページ:\s*\d+\s*/\s*' + $PageCount + '$'
+    $singlePageStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $singlePagePattern -Description 'ページ移動中の単ページ表示への切替'
+    $singlePageExactPattern = '^' + [regex]::Escape($singlePageStatus) + '$'
+    Assert-PageStatusStable -ProcessId $process.Id -Pattern $singlePageExactPattern -Description '単ページ表示切替後のページ位置'
+
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'ViewMenuItem'
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'PageDisplayMenuItem'
+    Ensure-MenuItemChecked -MainWindow $mainWindow -AutomationId 'SpreadPageMenuItem'
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'ViewMenuItem'
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'PageDisplayMenuItem'
+    Ensure-MenuItemUnchecked -MainWindow $mainWindow -AutomationId 'CoverAloneMenuItem'
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'FirstPageMenuItem'
+    Wait-ForPageStatus -ProcessId $process.Id -Pattern $firstPagePattern -Description '見開き表示への復帰' | Out-Null
+
+    Invoke-InvalidPageNumberAndCancel -MainWindow $mainWindow -ProcessId $process.Id -PageCount $PageCount
+    Set-PageNumber -MainWindow $mainWindow -ProcessId $process.Id -PageNumber 50
+    $gotoFiftyStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $gotoFiftyPattern -Description 'ページ番号指定'
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'NextPageMenuItem'
+    $gotoNextStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $gotoFiftyTwoPattern -Description 'ページ指定後の次ページ'
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'PreviousPageMenuItem'
+    $gotoPreviousStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $gotoFiftyPattern -Description 'ページ指定後の前ページ'
+    Write-Host "[成功] ページ番号指定・前後移動: $gotoFiftyStatus → $gotoNextStatus → $gotoPreviousStatus"
+
+    # 全ページ判定を伴うページ指定・最終ページ要求へ、すぐに先頭ページ要求を重ねる。
+    # 古い非同期要求が遅れて完了しても、最新の先頭ページ位置を上書きしないことを確認する。
+    Set-PageNumber -MainWindow $mainWindow -ProcessId $process.Id -PageNumber $PageCount
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'FirstPageMenuItem'
+    Assert-PageStatusStable -ProcessId $process.Id -Pattern $firstPagePattern -Description '後続の先頭ページ要求（ページ番号指定のキャンセル）'
+
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'LastPageMenuItem'
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'FirstPageMenuItem'
+    Assert-PageStatusStable -ProcessId $process.Id -Pattern $firstPagePattern -Description '後続の先頭ページ要求（最終ページ移動のキャンセル）'
+
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'LastPageMenuItem'
+    $lastNavigationStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $lastPagePattern -Description '最終ページ移動'
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'FirstPageMenuItem'
+    $firstAfterLastStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $firstPagePattern -Description '最終ページ移動後の先頭ページ'
+    Write-Host "[成功] 最終ページ移動: $lastNavigationStatus → $firstAfterLastStatus"
+
+    $slider = Find-ByAutomationId -Parent $mainWindow -AutomationId 'PageSeekSlider'
+    if ($null -eq $slider) { throw 'ページシークスライダーが見つかりません。' }
+    $range = $slider.GetCurrentPattern([System.Windows.Automation.RangeValuePattern]::Pattern)
+    if ($range.Current.IsReadOnly) { throw 'ページシークスライダーが読み取り専用です。' }
+
+    $seekValues = @(
+        [int]($PageCount * 0.18),
+        [int]($PageCount * 0.82),
+        [int]($PageCount * 0.34),
+        [int]($PageCount * 0.91),
+        [int]($PageCount * 0.75)
+    )
+    foreach ($value in $seekValues) {
+        $range.SetValue([double][Math]::Max(2, [Math]::Min($PageCount, $value)))
+    }
+
+    # 最後の75%指定はページ番号へ正規化され、見開きではそのページを含む表示単位へ移動する。
+    # 縦長画像・表紙単独OFFなので、偶数ページ指定なら直前の奇数ページからの見開きになる。
+    $seekTargetPage = [int]($PageCount * 0.75)
+    $seekTargetPage = [Math]::Max(2, [Math]::Min($PageCount, $seekTargetPage))
+    $expectedSeekStartPage = if (($seekTargetPage % 2) -eq 0) {
+        $seekTargetPage - 1
+    }
+    else {
+        $seekTargetPage
+    }
+    $expectedSeekEndPage = [Math]::Min($expectedSeekStartPage + 1, $PageCount)
+    $expectedSeekPattern = '^ページ:\s*{0}-{1}\s*/\s*{2}$' -f $expectedSeekStartPage, $expectedSeekEndPage, $PageCount
+    $finalStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $expectedSeekPattern -Description '連続シーク後の最終指定ページを含む表示単位'
+    Assert-PageStatusStable -ProcessId $process.Id -Pattern $expectedSeekPattern -Description '高速連続シーク後の最終表示位置'
+    $fixedMoveLevels = @(
+        [pscustomobject]@{ Name = "固定移動・小"; ParentId = "FixedMoveSmallMenuItem"; ForwardId = "FixedMoveSmallForwardMenuItem"; BackwardId = "FixedMoveSmallBackwardMenuItem"; Pages = $fixedMoveCounts.Small },
+        [pscustomobject]@{ Name = "固定移動・中"; ParentId = "FixedMoveMediumMenuItem"; ForwardId = "FixedMoveMediumForwardMenuItem"; BackwardId = "FixedMoveMediumBackwardMenuItem"; Pages = $fixedMoveCounts.Medium },
+        [pscustomobject]@{ Name = "固定移動・大"; ParentId = "FixedMoveLargeMenuItem"; ForwardId = "FixedMoveLargeForwardMenuItem"; BackwardId = "FixedMoveLargeBackwardMenuItem"; Pages = $fixedMoveCounts.Large }
+    )
+    foreach ($level in $fixedMoveLevels) {
+        $beforeStatus = Wait-For -TimeoutSeconds 8 -Description "$($level.Name) 実行前のページ状態" -Condition {
+            $currentStatus = Get-CurrentPageStatusText -ProcessId $process.Id
+            if (-not [string]::IsNullOrWhiteSpace($currentStatus)) { return $currentStatus }
+            return $null
+        }
+        $beforePage = Get-PageStartNumber -StatusText $beforeStatus
+        $pageDelta = [int]$level.Pages * 2
+        if ($beforePage + $pageDelta -gt $PageCount) {
+            Write-Warning "$($level.Name) は設定枚数が大きく、テスト書庫の末尾を越えるため移動確認をスキップ"
+            continue
+        }
+
+        Invoke-NestedMenuItem -MainWindow $mainWindow -TopLevelAutomationId 'NavigationMenuItem' -ParentAutomationId $level.ParentId -ChildAutomationId $level.ForwardId
+        $expectedForwardPage = $beforePage + $pageDelta
+        $script:UiSmokeLastObservedStatus = '(未取得)'
+        try {
+            $forwardStatus = Wait-For -TimeoutSeconds 30 -Description "$($level.Name) の進む動作" -Condition {
+                $name = Get-CurrentPageStatusText -ProcessId $process.Id
+                if (-not [string]::IsNullOrWhiteSpace($name)) { $script:UiSmokeLastObservedStatus = $name }
+                $match = [regex]::Match([string]$name, "^ページ:\s*(\d+)")
+                if ($match.Success -and [int]$match.Groups[1].Value -eq $expectedForwardPage) { return $name }
+                return $null
+            }
+        }
+        catch {
+            throw "$($level.Name) の進む動作を確認できませんでした。開始=$beforeStatus / 期待ページ=$expectedForwardPage / 最終観測=$script:UiSmokeLastObservedStatus。UIA操作またはページ移動処理を確認してください。原因: $($_.Exception.Message)"
+        }
+
+        Invoke-NestedMenuItem -MainWindow $mainWindow -TopLevelAutomationId 'NavigationMenuItem' -ParentAutomationId $level.ParentId -ChildAutomationId $level.BackwardId
+        $script:UiSmokeLastObservedStatus = '(未取得)'
+        try {
+            $returnedStatus = Wait-For -TimeoutSeconds 30 -Description "$($level.Name) の戻る動作" -Condition {
+                $name = Get-CurrentPageStatusText -ProcessId $process.Id
+                if (-not [string]::IsNullOrWhiteSpace($name)) { $script:UiSmokeLastObservedStatus = $name }
+                $match = [regex]::Match([string]$name, "^ページ:\s*(\d+)")
+                if ($match.Success -and [int]$match.Groups[1].Value -eq $beforePage) { return $name }
+                return $null
+            }
+        }
+        catch {
+            throw "$($level.Name) の戻る動作を確認できませんでした。開始=$beforeStatus / 期待ページ=$beforePage / 最終観測=$script:UiSmokeLastObservedStatus。UIA操作またはページ移動処理を確認してください。原因: $($_.Exception.Message)"
+        }
+        Write-Host "[成功] $($level.Name) の進む／戻る（$($level.Pages)表示単位）: $forwardStatus → $returnedStatus"
+    }
+
+    Set-FixedMoveCounts -MainWindow $mainWindow -ProcessId $process.Id -Small $originalFixedMoveCounts.Small -Medium $originalFixedMoveCounts.Medium -Large $originalFixedMoveCounts.Large
+    $fixedMoveCountsChanged = $false
+    $restoredFixedMoveCounts = Read-FixedMoveCounts -MainWindow $mainWindow -ProcessId $process.Id
+    if ($restoredFixedMoveCounts.Small -ne $originalFixedMoveCounts.Small -or
+        $restoredFixedMoveCounts.Medium -ne $originalFixedMoveCounts.Medium -or
+        $restoredFixedMoveCounts.Large -ne $originalFixedMoveCounts.Large) {
+        throw "元の固定移動設定を復元できませんでした。"
+    }
+    Write-Host "[成功] 元の固定移動設定を復元"
+
+    Assert-NoErrorDialog -ProcessId $process.Id -Stage "固定移動"
+    Write-Host "[成功] 固定移動・小中大の進む／戻る"
+
+    Assert-NoErrorDialog -ProcessId $process.Id -Stage '連続シーク'
+    Write-Host "[成功] 見開き表示と高速連続シーク: $finalStatus"
+    Write-Host '[成功] ページ移動エラーダイアログなし'
+
+    # 最終ページ判定中に別書庫を開き、旧書庫の遅延結果が新書庫へ混入しないことを確認する。
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'LastPageMenuItem'
+    Open-TestArchive -MainWindow $mainWindow -ProcessId $process.Id -ArchivePath $alternateArchivePath
+    $alternateFirstPagePattern = '^ページ:\s*1-2\s*/\s*' + $alternatePageCount + '$'
+    $alternateLoadedStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $alternateFirstPagePattern -Description 'ページ移動中の別書庫への切替'
+    Assert-PageStatusStable -ProcessId $process.Id -Pattern $alternateFirstPagePattern -Description '別書庫切替後のページ位置'
+    Write-Host "[成功] 最終ページ移動中の書庫切替: $alternateLoadedStatus"
+
+    Invoke-ToolbarCustomizationSmokeTest -MainWindow $mainWindow -ProcessId $process.Id
+
+    if (-not $process.CloseMainWindow()) { throw 'メインウィンドウへ終了要求を送信できませんでした。' }
+    if (-not $process.WaitForExit(20000)) { throw 'アプリが20秒以内に終了しませんでした。' }
+    Write-Host '[成功] アプリ正常終了'
+
+    if (-not (Test-Path -LiteralPath $settingsFilePath -PathType Leaf)) {
+        throw "終了時にsettings.jsonが保存されていません: $settingsFilePath"
+    }
+    $savedSettings = Get-Content -LiteralPath $settingsFilePath -Raw | ConvertFrom-Json
+    if ($savedSettings.Toolbar.DisplayMode -ne 'TextOnly') {
+        throw "ツールバー表示形式がsettings.jsonへ保存されていません: $($savedSettings.Toolbar.DisplayMode)"
+    }
+    $savedThumbnailButton = @($savedSettings.Toolbar.Buttons | Where-Object { $_.CommandId -eq 'ShowThumbnails' })
+    if ($savedThumbnailButton.Count -ne 1 -or -not [bool]$savedThumbnailButton[0].IsVisible) {
+        throw 'ShowThumbnailsの表示状態がsettings.jsonへ保存されていません。'
+    }
+    Write-Host '[成功] ツールバー設定をsettings.jsonへ保存'
+}
+catch {
+    $testFailed = $true
+    throw
+}
+finally {
+    if ($fixedMoveCountsChanged -and $null -ne $originalFixedMoveCounts -and $null -ne $process) {
+        try {
+            if (-not $process.HasExited) {
+                Set-FixedMoveCounts -MainWindow $mainWindow -ProcessId $process.Id -Small $originalFixedMoveCounts.Small -Medium $originalFixedMoveCounts.Medium -Large $originalFixedMoveCounts.Large
+                $fixedMoveCountsChanged = $false
+                Write-Host "[復元] 元の固定移動設定へ戻しました"
+            }
+        }
+        catch { Write-Warning "元の固定移動設定を自動復元できませんでした。設定画面から元の値へ戻してください: $($_.Exception.Message)" }
+    }
+    if ($null -ne $process) {
+        try {
+            if (-not $process.HasExited) {
+                $process.Kill()
+                $process.WaitForExit(5000) | Out-Null
+            }
+        }
+        catch { }
+        $process.Dispose()
+    }
+
+    if ($settingsSnapshotCaptured) {
+        $settingsRestoreSucceeded = $false
+        try {
+            if (Test-Path -LiteralPath $settingsDirectory) {
+                Remove-Item -LiteralPath $settingsDirectory -Recurse -Force
+            }
+            if ($settingsDirectoryExisted) {
+                $appDataRoot = Split-Path -Parent $settingsDirectory
+                New-Item -ItemType Directory -Path $appDataRoot -Force | Out-Null
+                if (-not (Test-Path -LiteralPath $settingsBackupDirectory -PathType Container)) {
+                    throw "設定バックアップが見つかりません: $settingsBackupDirectory"
+                }
+                Copy-Item -LiteralPath $settingsBackupDirectory -Destination $appDataRoot -Recurse -Force
+            }
+            $settingsRestoreSucceeded = $true
+            Write-Host '[復元] MangaMeeyaNextの設定フォルダー全体をテスト開始前の状態へ復元'
+        }
+        catch {
+            $testFailed = $true
+            Write-Warning "設定フォルダーの自動復元に失敗しました。バックアップを削除せず保持します: $settingsBackupDirectory"
+            throw "設定フォルダーの復元に失敗しました。バックアップを手動で確認してください: $settingsBackupDirectory。原因: $($_.Exception.Message)"
+        }
+        finally {
+            if ($settingsRestoreSucceeded) {
+                $backupParent = Split-Path -Parent $settingsBackupDirectory
+                if (Test-Path -LiteralPath $backupParent) {
+                    Remove-Item -LiteralPath $backupParent -Recurse -Force -ErrorAction SilentlyContinue
+                }
+            }
+        }
+    }
+
+    if (-not $KeepArtifacts -and -not $testFailed -and (Test-Path -LiteralPath $workDirectory)) {
+        Remove-Item -LiteralPath $workDirectory -Recurse -Force
+    }
+    elseif (Test-Path -LiteralPath $workDirectory) {
+        Write-Host 'テスト用書庫を調査用に残しました。'
+    }
+}
+ },
+        [pscustomobject]@{ Name = '原寸表示'; Id = 'OriginalSizeMenuItem'; Pattern = '^倍率:\s*100%
+
+    # A-10: 実ウィンドウ外形を変更し、ImageViewport_SizeChanged経由で倍率が再計算されることを確認する。
+    # 2x3テスト画像を使い、フィット3方式は十分なサイズ差で倍率表示が変化することを検証する。
+    $initialWindow = Wait-For -TimeoutSeconds 8 -Description 'A-10の初期ウィンドウ状態' -Condition {
+        foreach ($candidate in (Get-ProcessWindows -ProcessId $process.Id)) {
+            if ($candidate.Current.Name -eq 'MangaMeeya Next') { return $candidate }
+        }
+        return $null
+    }
+    $initialWindowPattern = $initialWindow.GetCurrentPattern([System.Windows.Automation.WindowPattern]::Pattern)
+    $initialWindowVisualState = $initialWindowPattern.Current.WindowVisualState
+    if ($initialWindowVisualState -eq [System.Windows.Automation.WindowVisualState]::Minimized) {
+        throw 'A-10の自動テスト開始時にメインウィンドウが最小化されています。通常表示で起動してください。'
+    }
+    if ($initialWindowVisualState -ne [System.Windows.Automation.WindowVisualState]::Normal) {
+        $initialWindowPattern.SetWindowVisualState([System.Windows.Automation.WindowVisualState]::Normal)
+        Wait-For -TimeoutSeconds 8 -Description 'A-10の通常ウィンドウ復帰' -Condition {
+            foreach ($candidate in (Get-ProcessWindows -ProcessId $process.Id)) {
+                try {
+                    $pattern = $candidate.GetCurrentPattern([System.Windows.Automation.WindowPattern]::Pattern)
+                    if ($candidate.Current.Name -eq 'MangaMeeya Next' -and
+                        $pattern.Current.WindowVisualState -eq [System.Windows.Automation.WindowVisualState]::Normal) {
+                        return $true
+                    }
+                }
+                catch { }
+            }
+            return $null
+        } | Out-Null
+    }
+    # 最大化状態からの復帰後に取得した通常矩形を基準とし、最後に元の表示状態へ戻す。
+    $initialWindowBounds = Get-CurrentWindowBounds -ProcessId $process.Id
+    $smallerWindowWidth = [Math]::Max(240, [int][Math]::Floor($initialWindowBounds.Width * 0.70))
+    $smallerWindowHeight = [Math]::Max(240, [int][Math]::Floor($initialWindowBounds.Height * 0.70))
+    if ($smallerWindowWidth -ge $initialWindowBounds.Width -or
+        $smallerWindowHeight -ge $initialWindowBounds.Height) {
+        throw "A-10のリサイズ幅を確保できません。初期サイズ=$($initialWindowBounds.Width)x$($initialWindowBounds.Height)"
+    }
+
+    foreach ($resizeCase in @(
+        [pscustomobject]@{ Name = 'ウィンドウに合わせる'; Id = 'FitWindowMenuItem'; Width = $smallerWindowWidth; Height = $smallerWindowHeight },
+        [pscustomobject]@{ Name = '幅に合わせる'; Id = 'FitWidthMenuItem'; Width = $initialWindowBounds.Width; Height = $initialWindowBounds.Height },
+        [pscustomobject]@{ Name = '高さに合わせる'; Id = 'FitHeightMenuItem'; Width = $smallerWindowWidth; Height = $smallerWindowHeight }
+    )) {
+        Expand-MenuItem -MainWindow $mainWindow -AutomationId 'ZoomMenuItem'
+        Invoke-MenuItem -MainWindow $mainWindow -AutomationId $resizeCase.Id
+        $beforeStatus = Wait-ForZoomStatus -ProcessId $process.Id -Pattern '^倍率:\s*[0-9,]+%$' -Description "$($resizeCase.Name)のリサイズ前倍率"
+        $beforePercent = [int]([regex]::Match($beforeStatus, '[0-9,]+(?=%$)').Value.Replace(',', ''))
+
+        $resizedBounds = Set-ProcessWindowSize -ProcessId $process.Id -Width $resizeCase.Width -Height $resizeCase.Height
+        $afterPercent = Wait-ForZoomChange -ProcessId $process.Id -PreviousPercent $beforePercent -Description "$($resizeCase.Name)のリサイズ後倍率再計算"
+        Write-Host "[成功] A-10 $($resizeCase.Name): $beforePercent% → $afterPercent% ($($resizedBounds.Width)x$($resizedBounds.Height))"
+    }
+
+    # 原寸表示はウィンドウサイズを変えても100%を維持し、最後に初期サイズへ戻す。
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'ZoomMenuItem'
+    Invoke-MenuItem -MainWindow $mainWindow -AutomationId 'OriginalSizeMenuItem'
+    Wait-ForZoomStatus -ProcessId $process.Id -Pattern '^倍率:\s*100%$' -Description '原寸表示のリサイズ前倍率' | Out-Null
+    Set-ProcessWindowSize -ProcessId $process.Id -Width $initialWindowBounds.Width -Height $initialWindowBounds.Height | Out-Null
+    Wait-ForZoomStatus -ProcessId $process.Id -Pattern '^倍率:\s*100%$' -Description '原寸表示のリサイズ後倍率' | Out-Null
+
+    # 指定倍率（拡大/縮小で設定したCustom）はリサイズ後も維持されることを確認する。
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'ZoomMenuItem'
+    Invoke-MenuItem -MainWindow $mainWindow -AutomationId 'ZoomInMenuItem'
+    $customBeforeStatus = Wait-ForZoomStatus -ProcessId $process.Id -Pattern '^倍率:\s*[0-9,]+%$' -Description '指定倍率のリサイズ前表示'
+    $customBeforePercent = Get-CurrentZoomPercent -ProcessId $process.Id
+    if ($null -eq $customBeforePercent -or $customBeforePercent -le 100) {
+        throw "拡大コマンドで指定倍率へ移行しませんでした。表示=$customBeforeStatus"
+    }
+    Set-ProcessWindowSize -ProcessId $process.Id -Width $smallerWindowWidth -Height $smallerWindowHeight | Out-Null
+    $customExpectedPattern = '^倍率:\s*' + [regex]::Escape($customBeforePercent.ToString()) + '%$'
+    Wait-ForZoomStatus -ProcessId $process.Id -Pattern $customExpectedPattern -Description '指定倍率の縮小リサイズ後維持' | Out-Null
+    Set-ProcessWindowSize -ProcessId $process.Id -Width $initialWindowBounds.Width -Height $initialWindowBounds.Height | Out-Null
+    Wait-ForZoomStatus -ProcessId $process.Id -Pattern $customExpectedPattern -Description '指定倍率の元サイズ復帰後維持' | Out-Null
+    Write-Host "[成功] A-10 指定倍率はリサイズ後も$customBeforePercent%を維持"
+
+    # 後続のサムネイル・ページ移動テストに影響しないよう倍率を原寸へ戻す。
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'ZoomMenuItem'
+    Invoke-MenuItem -MainWindow $mainWindow -AutomationId 'OriginalSizeMenuItem'
+    Wait-ForZoomStatus -ProcessId $process.Id -Pattern '^倍率:\s*100%$' -Description '指定倍率テスト後の原寸復帰' | Out-Null
+    if ($initialWindowVisualState -eq [System.Windows.Automation.WindowVisualState]::Maximized) {
+        $restoreWindow = Wait-For -TimeoutSeconds 8 -Description 'A-10の表示状態復元対象' -Condition {
+            foreach ($candidate in (Get-ProcessWindows -ProcessId $process.Id)) {
+                if ($candidate.Current.Name -eq 'MangaMeeya Next') { return $candidate }
+            }
+            return $null
+        }
+        $restoreWindow.GetCurrentPattern([System.Windows.Automation.WindowPattern]::Pattern).SetWindowVisualState(
+            [System.Windows.Automation.WindowVisualState]::Maximized)
+        Wait-For -TimeoutSeconds 8 -Description 'A-10の最大化状態復元' -Condition {
+            foreach ($candidate in (Get-ProcessWindows -ProcessId $process.Id)) {
+                try {
+                    $pattern = $candidate.GetCurrentPattern([System.Windows.Automation.WindowPattern]::Pattern)
+                    if ($candidate.Current.Name -eq 'MangaMeeya Next' -and
+                        $pattern.Current.WindowVisualState -eq [System.Windows.Automation.WindowVisualState]::Maximized) {
+                        return $true
+                    }
+                }
+                catch { }
+            }
+            return $null
+        } | Out-Null
+    }
+    Write-Host '[成功] A-10 原寸表示はリサイズ後も100%を維持'
+    Write-Host '[成功] A-10 初期ウィンドウサイズ・表示状態へ復元'
+
+    $thumbnailSelectionStatus = Invoke-ThumbnailSelectionSmokeTest -MainWindow $mainWindow -ProcessId $process.Id -PageCount $PageCount
+    Write-Host "[成功] MainWindow/GetImageAsync経由のサムネイル一覧・2ページ目選択: $thumbnailSelectionStatus"
+
+    $originalFixedMoveCounts = Read-FixedMoveCounts -MainWindow $mainWindow -ProcessId $process.Id
+    $fixedMoveCountsChanged = $true
+    Set-FixedMoveCounts -MainWindow $mainWindow -ProcessId $process.Id -Small 2 -Medium 4 -Large 6
+    $fixedMoveCounts = Read-FixedMoveCounts -MainWindow $mainWindow -ProcessId $process.Id
+    if ($fixedMoveCounts.Small -ne 2 -or $fixedMoveCounts.Medium -ne 4 -or $fixedMoveCounts.Large -ne 6) {
+        throw "固定移動設定の保存・再読込結果が一致しません。"
+    }
+    Write-Host "[成功] 固定移動設定の保存・再読込: 小=2 / 中=4 / 大=6"
+
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'ViewMenuItem'
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'PageDisplayMenuItem'
+    Ensure-MenuItemChecked -MainWindow $mainWindow -AutomationId 'SpreadPageMenuItem'
+
+    # 設定メニューのToggleStateだけでなく、アプリが見開きレイアウトへ反映したことも確認する。
+    # テスト画像はすべて縦長BMPなので、ページ状態が「N-N / 1200」にならなければ
+    # 固定移動の期待値（設定値×2ページ）を評価してはいけない。
+    $spreadStatus = Wait-For -TimeoutSeconds 15 -Description '見開き表示への切り替え' -Condition {
+        $status = Get-CurrentPageStatusText -ProcessId $process.Id
+        $expectedPattern = "^ページ:\s*\d+-\d+\s*/\s*$PageCount$"
+        if ($status -match $expectedPattern) { return $status }
+        return $null
+    }
+    Write-Host "[成功] 見開き表示を確認: $spreadStatus"
+
+    # ページ送りのUIイベント経路をUI Automationから通し、表示状態まで確認する。
+    # 表紙単独をOFFに固定し、全ページ縦長のテスト書庫で2ページ単位の移動を検証する。
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'ViewMenuItem'
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'PageDisplayMenuItem'
+    Ensure-MenuItemUnchecked -MainWindow $mainWindow -AutomationId 'CoverAloneMenuItem'
+    $firstPagePattern = '^ページ:\s*1-2\s*/\s*' + $PageCount + '$'
+    $secondPagePattern = '^ページ:\s*3-4\s*/\s*' + $PageCount + '$'
+    $gotoFiftyPattern = '^ページ:\s*49-50\s*/\s*' + $PageCount + '$'
+    $gotoFiftyTwoPattern = '^ページ:\s*51-52\s*/\s*' + $PageCount + '$'
+    if (($PageCount % 2) -eq 0) {
+        $lastPagePattern = '^ページ:\s*' + ($PageCount - 1) + '-' + $PageCount + '\s*/\s*' + $PageCount + '$'
+    }
+    else {
+        $lastPagePattern = '^ページ:\s*' + $PageCount + '\s*/\s*' + $PageCount + '$'
+    }
+
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'FirstPageMenuItem'
+    $firstNavigationStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $firstPagePattern -Description '表紙単独OFF後の先頭ページ'
+    Write-Host "[成功] 表紙単独OFF後の先頭ページ: $firstNavigationStatus"
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'NextPageMenuItem'
+    $nextNavigationStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $secondPagePattern -Description '次ページ移動'
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'PreviousPageMenuItem'
+    $previousNavigationStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $firstPagePattern -Description '前ページ移動'
+    Write-Host "[成功] 先頭／次／前ページ移動: $firstNavigationStatus → $nextNavigationStatus → $previousNavigationStatus"
+
+    # 最終ページ判定中に表示モードを切り替え、古い要求が後から表示位置を上書きしないことを確認する。
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'LastPageMenuItem'
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'ViewMenuItem'
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'PageDisplayMenuItem'
+    Ensure-MenuItemChecked -MainWindow $mainWindow -AutomationId 'SinglePageMenuItem'
+    $singlePagePattern = '^ページ:\s*\d+\s*/\s*' + $PageCount + '$'
+    $singlePageStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $singlePagePattern -Description 'ページ移動中の単ページ表示への切替'
+    $singlePageExactPattern = '^' + [regex]::Escape($singlePageStatus) + '$'
+    Assert-PageStatusStable -ProcessId $process.Id -Pattern $singlePageExactPattern -Description '単ページ表示切替後のページ位置'
+
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'ViewMenuItem'
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'PageDisplayMenuItem'
+    Ensure-MenuItemChecked -MainWindow $mainWindow -AutomationId 'SpreadPageMenuItem'
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'ViewMenuItem'
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'PageDisplayMenuItem'
+    Ensure-MenuItemUnchecked -MainWindow $mainWindow -AutomationId 'CoverAloneMenuItem'
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'FirstPageMenuItem'
+    Wait-ForPageStatus -ProcessId $process.Id -Pattern $firstPagePattern -Description '見開き表示への復帰' | Out-Null
+
+    Invoke-InvalidPageNumberAndCancel -MainWindow $mainWindow -ProcessId $process.Id -PageCount $PageCount
+    Set-PageNumber -MainWindow $mainWindow -ProcessId $process.Id -PageNumber 50
+    $gotoFiftyStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $gotoFiftyPattern -Description 'ページ番号指定'
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'NextPageMenuItem'
+    $gotoNextStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $gotoFiftyTwoPattern -Description 'ページ指定後の次ページ'
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'PreviousPageMenuItem'
+    $gotoPreviousStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $gotoFiftyPattern -Description 'ページ指定後の前ページ'
+    Write-Host "[成功] ページ番号指定・前後移動: $gotoFiftyStatus → $gotoNextStatus → $gotoPreviousStatus"
+
+    # 全ページ判定を伴うページ指定・最終ページ要求へ、すぐに先頭ページ要求を重ねる。
+    # 古い非同期要求が遅れて完了しても、最新の先頭ページ位置を上書きしないことを確認する。
+    Set-PageNumber -MainWindow $mainWindow -ProcessId $process.Id -PageNumber $PageCount
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'FirstPageMenuItem'
+    Assert-PageStatusStable -ProcessId $process.Id -Pattern $firstPagePattern -Description '後続の先頭ページ要求（ページ番号指定のキャンセル）'
+
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'LastPageMenuItem'
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'FirstPageMenuItem'
+    Assert-PageStatusStable -ProcessId $process.Id -Pattern $firstPagePattern -Description '後続の先頭ページ要求（最終ページ移動のキャンセル）'
+
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'LastPageMenuItem'
+    $lastNavigationStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $lastPagePattern -Description '最終ページ移動'
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'FirstPageMenuItem'
+    $firstAfterLastStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $firstPagePattern -Description '最終ページ移動後の先頭ページ'
+    Write-Host "[成功] 最終ページ移動: $lastNavigationStatus → $firstAfterLastStatus"
+
+    $slider = Find-ByAutomationId -Parent $mainWindow -AutomationId 'PageSeekSlider'
+    if ($null -eq $slider) { throw 'ページシークスライダーが見つかりません。' }
+    $range = $slider.GetCurrentPattern([System.Windows.Automation.RangeValuePattern]::Pattern)
+    if ($range.Current.IsReadOnly) { throw 'ページシークスライダーが読み取り専用です。' }
+
+    $seekValues = @(
+        [int]($PageCount * 0.18),
+        [int]($PageCount * 0.82),
+        [int]($PageCount * 0.34),
+        [int]($PageCount * 0.91),
+        [int]($PageCount * 0.75)
+    )
+    foreach ($value in $seekValues) {
+        $range.SetValue([double][Math]::Max(2, [Math]::Min($PageCount, $value)))
+    }
+
+    # 最後の75%指定はページ番号へ正規化され、見開きではそのページを含む表示単位へ移動する。
+    # 縦長画像・表紙単独OFFなので、偶数ページ指定なら直前の奇数ページからの見開きになる。
+    $seekTargetPage = [int]($PageCount * 0.75)
+    $seekTargetPage = [Math]::Max(2, [Math]::Min($PageCount, $seekTargetPage))
+    $expectedSeekStartPage = if (($seekTargetPage % 2) -eq 0) {
+        $seekTargetPage - 1
+    }
+    else {
+        $seekTargetPage
+    }
+    $expectedSeekEndPage = [Math]::Min($expectedSeekStartPage + 1, $PageCount)
+    $expectedSeekPattern = '^ページ:\s*{0}-{1}\s*/\s*{2}$' -f $expectedSeekStartPage, $expectedSeekEndPage, $PageCount
+    $finalStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $expectedSeekPattern -Description '連続シーク後の最終指定ページを含む表示単位'
+    Assert-PageStatusStable -ProcessId $process.Id -Pattern $expectedSeekPattern -Description '高速連続シーク後の最終表示位置'
+    $fixedMoveLevels = @(
+        [pscustomobject]@{ Name = "固定移動・小"; ParentId = "FixedMoveSmallMenuItem"; ForwardId = "FixedMoveSmallForwardMenuItem"; BackwardId = "FixedMoveSmallBackwardMenuItem"; Pages = $fixedMoveCounts.Small },
+        [pscustomobject]@{ Name = "固定移動・中"; ParentId = "FixedMoveMediumMenuItem"; ForwardId = "FixedMoveMediumForwardMenuItem"; BackwardId = "FixedMoveMediumBackwardMenuItem"; Pages = $fixedMoveCounts.Medium },
+        [pscustomobject]@{ Name = "固定移動・大"; ParentId = "FixedMoveLargeMenuItem"; ForwardId = "FixedMoveLargeForwardMenuItem"; BackwardId = "FixedMoveLargeBackwardMenuItem"; Pages = $fixedMoveCounts.Large }
+    )
+    foreach ($level in $fixedMoveLevels) {
+        $beforeStatus = Wait-For -TimeoutSeconds 8 -Description "$($level.Name) 実行前のページ状態" -Condition {
+            $currentStatus = Get-CurrentPageStatusText -ProcessId $process.Id
+            if (-not [string]::IsNullOrWhiteSpace($currentStatus)) { return $currentStatus }
+            return $null
+        }
+        $beforePage = Get-PageStartNumber -StatusText $beforeStatus
+        $pageDelta = [int]$level.Pages * 2
+        if ($beforePage + $pageDelta -gt $PageCount) {
+            Write-Warning "$($level.Name) は設定枚数が大きく、テスト書庫の末尾を越えるため移動確認をスキップ"
+            continue
+        }
+
+        Invoke-NestedMenuItem -MainWindow $mainWindow -TopLevelAutomationId 'NavigationMenuItem' -ParentAutomationId $level.ParentId -ChildAutomationId $level.ForwardId
+        $expectedForwardPage = $beforePage + $pageDelta
+        $script:UiSmokeLastObservedStatus = '(未取得)'
+        try {
+            $forwardStatus = Wait-For -TimeoutSeconds 30 -Description "$($level.Name) の進む動作" -Condition {
+                $name = Get-CurrentPageStatusText -ProcessId $process.Id
+                if (-not [string]::IsNullOrWhiteSpace($name)) { $script:UiSmokeLastObservedStatus = $name }
+                $match = [regex]::Match([string]$name, "^ページ:\s*(\d+)")
+                if ($match.Success -and [int]$match.Groups[1].Value -eq $expectedForwardPage) { return $name }
+                return $null
+            }
+        }
+        catch {
+            throw "$($level.Name) の進む動作を確認できませんでした。開始=$beforeStatus / 期待ページ=$expectedForwardPage / 最終観測=$script:UiSmokeLastObservedStatus。UIA操作またはページ移動処理を確認してください。原因: $($_.Exception.Message)"
+        }
+
+        Invoke-NestedMenuItem -MainWindow $mainWindow -TopLevelAutomationId 'NavigationMenuItem' -ParentAutomationId $level.ParentId -ChildAutomationId $level.BackwardId
+        $script:UiSmokeLastObservedStatus = '(未取得)'
+        try {
+            $returnedStatus = Wait-For -TimeoutSeconds 30 -Description "$($level.Name) の戻る動作" -Condition {
+                $name = Get-CurrentPageStatusText -ProcessId $process.Id
+                if (-not [string]::IsNullOrWhiteSpace($name)) { $script:UiSmokeLastObservedStatus = $name }
+                $match = [regex]::Match([string]$name, "^ページ:\s*(\d+)")
+                if ($match.Success -and [int]$match.Groups[1].Value -eq $beforePage) { return $name }
+                return $null
+            }
+        }
+        catch {
+            throw "$($level.Name) の戻る動作を確認できませんでした。開始=$beforeStatus / 期待ページ=$beforePage / 最終観測=$script:UiSmokeLastObservedStatus。UIA操作またはページ移動処理を確認してください。原因: $($_.Exception.Message)"
+        }
+        Write-Host "[成功] $($level.Name) の進む／戻る（$($level.Pages)表示単位）: $forwardStatus → $returnedStatus"
+    }
+
+    Set-FixedMoveCounts -MainWindow $mainWindow -ProcessId $process.Id -Small $originalFixedMoveCounts.Small -Medium $originalFixedMoveCounts.Medium -Large $originalFixedMoveCounts.Large
+    $fixedMoveCountsChanged = $false
+    $restoredFixedMoveCounts = Read-FixedMoveCounts -MainWindow $mainWindow -ProcessId $process.Id
+    if ($restoredFixedMoveCounts.Small -ne $originalFixedMoveCounts.Small -or
+        $restoredFixedMoveCounts.Medium -ne $originalFixedMoveCounts.Medium -or
+        $restoredFixedMoveCounts.Large -ne $originalFixedMoveCounts.Large) {
+        throw "元の固定移動設定を復元できませんでした。"
+    }
+    Write-Host "[成功] 元の固定移動設定を復元"
+
+    Assert-NoErrorDialog -ProcessId $process.Id -Stage "固定移動"
+    Write-Host "[成功] 固定移動・小中大の進む／戻る"
+
+    Assert-NoErrorDialog -ProcessId $process.Id -Stage '連続シーク'
+    Write-Host "[成功] 見開き表示と高速連続シーク: $finalStatus"
+    Write-Host '[成功] ページ移動エラーダイアログなし'
+
+    # 最終ページ判定中に別書庫を開き、旧書庫の遅延結果が新書庫へ混入しないことを確認する。
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'LastPageMenuItem'
+    Open-TestArchive -MainWindow $mainWindow -ProcessId $process.Id -ArchivePath $alternateArchivePath
+    $alternateFirstPagePattern = '^ページ:\s*1-2\s*/\s*' + $alternatePageCount + '$'
+    $alternateLoadedStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $alternateFirstPagePattern -Description 'ページ移動中の別書庫への切替'
+    Assert-PageStatusStable -ProcessId $process.Id -Pattern $alternateFirstPagePattern -Description '別書庫切替後のページ位置'
+    Write-Host "[成功] 最終ページ移動中の書庫切替: $alternateLoadedStatus"
+
+    Invoke-ToolbarCustomizationSmokeTest -MainWindow $mainWindow -ProcessId $process.Id
+
+    if (-not $process.CloseMainWindow()) { throw 'メインウィンドウへ終了要求を送信できませんでした。' }
+    if (-not $process.WaitForExit(20000)) { throw 'アプリが20秒以内に終了しませんでした。' }
+    Write-Host '[成功] アプリ正常終了'
+
+    if (-not (Test-Path -LiteralPath $settingsFilePath -PathType Leaf)) {
+        throw "終了時にsettings.jsonが保存されていません: $settingsFilePath"
+    }
+    $savedSettings = Get-Content -LiteralPath $settingsFilePath -Raw | ConvertFrom-Json
+    if ($savedSettings.Toolbar.DisplayMode -ne 'TextOnly') {
+        throw "ツールバー表示形式がsettings.jsonへ保存されていません: $($savedSettings.Toolbar.DisplayMode)"
+    }
+    $savedThumbnailButton = @($savedSettings.Toolbar.Buttons | Where-Object { $_.CommandId -eq 'ShowThumbnails' })
+    if ($savedThumbnailButton.Count -ne 1 -or -not [bool]$savedThumbnailButton[0].IsVisible) {
+        throw 'ShowThumbnailsの表示状態がsettings.jsonへ保存されていません。'
+    }
+    Write-Host '[成功] ツールバー設定をsettings.jsonへ保存'
+}
+catch {
+    $testFailed = $true
+    throw
+}
+finally {
+    if ($fixedMoveCountsChanged -and $null -ne $originalFixedMoveCounts -and $null -ne $process) {
+        try {
+            if (-not $process.HasExited) {
+                Set-FixedMoveCounts -MainWindow $mainWindow -ProcessId $process.Id -Small $originalFixedMoveCounts.Small -Medium $originalFixedMoveCounts.Medium -Large $originalFixedMoveCounts.Large
+                $fixedMoveCountsChanged = $false
+                Write-Host "[復元] 元の固定移動設定へ戻しました"
+            }
+        }
+        catch { Write-Warning "元の固定移動設定を自動復元できませんでした。設定画面から元の値へ戻してください: $($_.Exception.Message)" }
+    }
+    if ($null -ne $process) {
+        try {
+            if (-not $process.HasExited) {
+                $process.Kill()
+                $process.WaitForExit(5000) | Out-Null
+            }
+        }
+        catch { }
+        $process.Dispose()
+    }
+
+    if ($settingsSnapshotCaptured) {
+        $settingsRestoreSucceeded = $false
+        try {
+            if (Test-Path -LiteralPath $settingsDirectory) {
+                Remove-Item -LiteralPath $settingsDirectory -Recurse -Force
+            }
+            if ($settingsDirectoryExisted) {
+                $appDataRoot = Split-Path -Parent $settingsDirectory
+                New-Item -ItemType Directory -Path $appDataRoot -Force | Out-Null
+                if (-not (Test-Path -LiteralPath $settingsBackupDirectory -PathType Container)) {
+                    throw "設定バックアップが見つかりません: $settingsBackupDirectory"
+                }
+                Copy-Item -LiteralPath $settingsBackupDirectory -Destination $appDataRoot -Recurse -Force
+            }
+            $settingsRestoreSucceeded = $true
+            Write-Host '[復元] MangaMeeyaNextの設定フォルダー全体をテスト開始前の状態へ復元'
+        }
+        catch {
+            $testFailed = $true
+            Write-Warning "設定フォルダーの自動復元に失敗しました。バックアップを削除せず保持します: $settingsBackupDirectory"
+            throw "設定フォルダーの復元に失敗しました。バックアップを手動で確認してください: $settingsBackupDirectory。原因: $($_.Exception.Message)"
+        }
+        finally {
+            if ($settingsRestoreSucceeded) {
+                $backupParent = Split-Path -Parent $settingsBackupDirectory
+                if (Test-Path -LiteralPath $backupParent) {
+                    Remove-Item -LiteralPath $backupParent -Recurse -Force -ErrorAction SilentlyContinue
+                }
+            }
+        }
+    }
+
+    if (-not $KeepArtifacts -and -not $testFailed -and (Test-Path -LiteralPath $workDirectory)) {
+        Remove-Item -LiteralPath $workDirectory -Recurse -Force
+    }
+    elseif (Test-Path -LiteralPath $workDirectory) {
+        Write-Host 'テスト用書庫を調査用に残しました。'
+    }
+}
+ }
+    )) {
+        Expand-MenuItem -MainWindow $mainWindow -AutomationId 'ZoomMenuItem'
+        Invoke-MenuItem -MainWindow $mainWindow -AutomationId $zoomCase.Id
+        $zoomStatus = Wait-ForZoomStatus -ProcessId $process.Id -Pattern $zoomCase.Pattern -Description "$($zoomCase.Name)の倍率表示更新"
+        if ($zoomCase.Id -eq 'FitWidthMenuItem') {
+            $singlePageFitWidthPercent = Get-CurrentZoomPercent -ProcessId $process.Id
+        }
+        elseif ($zoomCase.Id -eq 'FitHeightMenuItem') {
+            $singlePageFitHeightPercent = Get-CurrentZoomPercent -ProcessId $process.Id
+        }
+        Write-Host "[成功] $($zoomCase.Name): $zoomStatus"
+    }
+
+    # A-10: 実ウィンドウ外形を変更し、ImageViewport_SizeChanged経由で倍率が再計算されることを確認する。
+    # 2x3テスト画像を使い、フィット3方式は十分なサイズ差で倍率表示が変化することを検証する。
+    $initialWindow = Wait-For -TimeoutSeconds 8 -Description 'A-10の初期ウィンドウ状態' -Condition {
+        foreach ($candidate in (Get-ProcessWindows -ProcessId $process.Id)) {
+            if ($candidate.Current.Name -eq 'MangaMeeya Next') { return $candidate }
+        }
+        return $null
+    }
+    $initialWindowPattern = $initialWindow.GetCurrentPattern([System.Windows.Automation.WindowPattern]::Pattern)
+    $initialWindowVisualState = $initialWindowPattern.Current.WindowVisualState
+    if ($initialWindowVisualState -eq [System.Windows.Automation.WindowVisualState]::Minimized) {
+        throw 'A-10の自動テスト開始時にメインウィンドウが最小化されています。通常表示で起動してください。'
+    }
+    if ($initialWindowVisualState -ne [System.Windows.Automation.WindowVisualState]::Normal) {
+        $initialWindowPattern.SetWindowVisualState([System.Windows.Automation.WindowVisualState]::Normal)
+        Wait-For -TimeoutSeconds 8 -Description 'A-10の通常ウィンドウ復帰' -Condition {
+            foreach ($candidate in (Get-ProcessWindows -ProcessId $process.Id)) {
+                try {
+                    $pattern = $candidate.GetCurrentPattern([System.Windows.Automation.WindowPattern]::Pattern)
+                    if ($candidate.Current.Name -eq 'MangaMeeya Next' -and
+                        $pattern.Current.WindowVisualState -eq [System.Windows.Automation.WindowVisualState]::Normal) {
+                        return $true
+                    }
+                }
+                catch { }
+            }
+            return $null
+        } | Out-Null
+    }
+    # 最大化状態からの復帰後に取得した通常矩形を基準とし、最後に元の表示状態へ戻す。
+    $initialWindowBounds = Get-CurrentWindowBounds -ProcessId $process.Id
+    $smallerWindowWidth = [Math]::Max(240, [int][Math]::Floor($initialWindowBounds.Width * 0.70))
+    $smallerWindowHeight = [Math]::Max(240, [int][Math]::Floor($initialWindowBounds.Height * 0.70))
+    if ($smallerWindowWidth -ge $initialWindowBounds.Width -or
+        $smallerWindowHeight -ge $initialWindowBounds.Height) {
+        throw "A-10のリサイズ幅を確保できません。初期サイズ=$($initialWindowBounds.Width)x$($initialWindowBounds.Height)"
+    }
+
+    foreach ($resizeCase in @(
+        [pscustomobject]@{ Name = 'ウィンドウに合わせる'; Id = 'FitWindowMenuItem'; Width = $smallerWindowWidth; Height = $smallerWindowHeight },
+        [pscustomobject]@{ Name = '幅に合わせる'; Id = 'FitWidthMenuItem'; Width = $initialWindowBounds.Width; Height = $initialWindowBounds.Height },
+        [pscustomobject]@{ Name = '高さに合わせる'; Id = 'FitHeightMenuItem'; Width = $smallerWindowWidth; Height = $smallerWindowHeight }
+    )) {
+        Expand-MenuItem -MainWindow $mainWindow -AutomationId 'ZoomMenuItem'
+        Invoke-MenuItem -MainWindow $mainWindow -AutomationId $resizeCase.Id
+        $beforeStatus = Wait-ForZoomStatus -ProcessId $process.Id -Pattern '^倍率:\s*[0-9,]+%$' -Description "$($resizeCase.Name)のリサイズ前倍率"
+        $beforePercent = [int]([regex]::Match($beforeStatus, '[0-9,]+(?=%$)').Value.Replace(',', ''))
+
+        $resizedBounds = Set-ProcessWindowSize -ProcessId $process.Id -Width $resizeCase.Width -Height $resizeCase.Height
+        $afterPercent = Wait-ForZoomChange -ProcessId $process.Id -PreviousPercent $beforePercent -Description "$($resizeCase.Name)のリサイズ後倍率再計算"
+        Write-Host "[成功] A-10 $($resizeCase.Name): $beforePercent% → $afterPercent% ($($resizedBounds.Width)x$($resizedBounds.Height))"
+    }
+
+    # 原寸表示はウィンドウサイズを変えても100%を維持し、最後に初期サイズへ戻す。
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'ZoomMenuItem'
+    Invoke-MenuItem -MainWindow $mainWindow -AutomationId 'OriginalSizeMenuItem'
+    Wait-ForZoomStatus -ProcessId $process.Id -Pattern '^倍率:\s*100%$' -Description '原寸表示のリサイズ前倍率' | Out-Null
+    Set-ProcessWindowSize -ProcessId $process.Id -Width $initialWindowBounds.Width -Height $initialWindowBounds.Height | Out-Null
+    Wait-ForZoomStatus -ProcessId $process.Id -Pattern '^倍率:\s*100%$' -Description '原寸表示のリサイズ後倍率' | Out-Null
+
+    # 指定倍率（拡大/縮小で設定したCustom）はリサイズ後も維持されることを確認する。
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'ZoomMenuItem'
+    Invoke-MenuItem -MainWindow $mainWindow -AutomationId 'ZoomInMenuItem'
+    $customBeforeStatus = Wait-ForZoomStatus -ProcessId $process.Id -Pattern '^倍率:\s*[0-9,]+%$' -Description '指定倍率のリサイズ前表示'
+    $customBeforePercent = Get-CurrentZoomPercent -ProcessId $process.Id
+    if ($null -eq $customBeforePercent -or $customBeforePercent -le 100) {
+        throw "拡大コマンドで指定倍率へ移行しませんでした。表示=$customBeforeStatus"
+    }
+    Set-ProcessWindowSize -ProcessId $process.Id -Width $smallerWindowWidth -Height $smallerWindowHeight | Out-Null
+    $customExpectedPattern = '^倍率:\s*' + [regex]::Escape($customBeforePercent.ToString()) + '%$'
+    Wait-ForZoomStatus -ProcessId $process.Id -Pattern $customExpectedPattern -Description '指定倍率の縮小リサイズ後維持' | Out-Null
+    Set-ProcessWindowSize -ProcessId $process.Id -Width $initialWindowBounds.Width -Height $initialWindowBounds.Height | Out-Null
+    Wait-ForZoomStatus -ProcessId $process.Id -Pattern $customExpectedPattern -Description '指定倍率の元サイズ復帰後維持' | Out-Null
+    Write-Host "[成功] A-10 指定倍率はリサイズ後も$customBeforePercent%を維持"
+
+    # 後続のサムネイル・ページ移動テストに影響しないよう倍率を原寸へ戻す。
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'ZoomMenuItem'
+    Invoke-MenuItem -MainWindow $mainWindow -AutomationId 'OriginalSizeMenuItem'
+    Wait-ForZoomStatus -ProcessId $process.Id -Pattern '^倍率:\s*100%$' -Description '指定倍率テスト後の原寸復帰' | Out-Null
+    if ($initialWindowVisualState -eq [System.Windows.Automation.WindowVisualState]::Maximized) {
+        $restoreWindow = Wait-For -TimeoutSeconds 8 -Description 'A-10の表示状態復元対象' -Condition {
+            foreach ($candidate in (Get-ProcessWindows -ProcessId $process.Id)) {
+                if ($candidate.Current.Name -eq 'MangaMeeya Next') { return $candidate }
+            }
+            return $null
+        }
+        $restoreWindow.GetCurrentPattern([System.Windows.Automation.WindowPattern]::Pattern).SetWindowVisualState(
+            [System.Windows.Automation.WindowVisualState]::Maximized)
+        Wait-For -TimeoutSeconds 8 -Description 'A-10の最大化状態復元' -Condition {
+            foreach ($candidate in (Get-ProcessWindows -ProcessId $process.Id)) {
+                try {
+                    $pattern = $candidate.GetCurrentPattern([System.Windows.Automation.WindowPattern]::Pattern)
+                    if ($candidate.Current.Name -eq 'MangaMeeya Next' -and
+                        $pattern.Current.WindowVisualState -eq [System.Windows.Automation.WindowVisualState]::Maximized) {
+                        return $true
+                    }
+                }
+                catch { }
+            }
+            return $null
+        } | Out-Null
+    }
+    Write-Host '[成功] A-10 原寸表示はリサイズ後も100%を維持'
+    Write-Host '[成功] A-10 初期ウィンドウサイズ・表示状態へ復元'
+
+    $thumbnailSelectionStatus = Invoke-ThumbnailSelectionSmokeTest -MainWindow $mainWindow -ProcessId $process.Id -PageCount $PageCount
+    Write-Host "[成功] MainWindow/GetImageAsync経由のサムネイル一覧・2ページ目選択: $thumbnailSelectionStatus"
+
+    $originalFixedMoveCounts = Read-FixedMoveCounts -MainWindow $mainWindow -ProcessId $process.Id
+    $fixedMoveCountsChanged = $true
+    Set-FixedMoveCounts -MainWindow $mainWindow -ProcessId $process.Id -Small 2 -Medium 4 -Large 6
+    $fixedMoveCounts = Read-FixedMoveCounts -MainWindow $mainWindow -ProcessId $process.Id
+    if ($fixedMoveCounts.Small -ne 2 -or $fixedMoveCounts.Medium -ne 4 -or $fixedMoveCounts.Large -ne 6) {
+        throw "固定移動設定の保存・再読込結果が一致しません。"
+    }
+    Write-Host "[成功] 固定移動設定の保存・再読込: 小=2 / 中=4 / 大=6"
+
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'ViewMenuItem'
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'PageDisplayMenuItem'
+    Ensure-MenuItemChecked -MainWindow $mainWindow -AutomationId 'SpreadPageMenuItem'
+
+    # 設定メニューのToggleStateだけでなく、アプリが見開きレイアウトへ反映したことも確認する。
+    # テスト画像はすべて縦長BMPなので、ページ状態が「N-N / 1200」にならなければ
+    # 固定移動の期待値（設定値×2ページ）を評価してはいけない。
+    $spreadStatus = Wait-For -TimeoutSeconds 15 -Description '見開き表示への切り替え' -Condition {
+        $status = Get-CurrentPageStatusText -ProcessId $process.Id
+        $expectedPattern = "^ページ:\s*\d+-\d+\s*/\s*$PageCount$"
+        if ($status -match $expectedPattern) { return $status }
+        return $null
+    }
+    Write-Host "[成功] 見開き表示を確認: $spreadStatus"
+
+    # ページ送りのUIイベント経路をUI Automationから通し、表示状態まで確認する。
+    # 表紙単独をOFFに固定し、全ページ縦長のテスト書庫で2ページ単位の移動を検証する。
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'ViewMenuItem'
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'PageDisplayMenuItem'
+    Ensure-MenuItemUnchecked -MainWindow $mainWindow -AutomationId 'CoverAloneMenuItem'
+    $firstPagePattern = '^ページ:\s*1-2\s*/\s*' + $PageCount + '$'
+    $secondPagePattern = '^ページ:\s*3-4\s*/\s*' + $PageCount + '$'
+    $gotoFiftyPattern = '^ページ:\s*49-50\s*/\s*' + $PageCount + '$'
+    $gotoFiftyTwoPattern = '^ページ:\s*51-52\s*/\s*' + $PageCount + '$'
+    if (($PageCount % 2) -eq 0) {
+        $lastPagePattern = '^ページ:\s*' + ($PageCount - 1) + '-' + $PageCount + '\s*/\s*' + $PageCount + '$'
+    }
+    else {
+        $lastPagePattern = '^ページ:\s*' + $PageCount + '\s*/\s*' + $PageCount + '$'
+    }
+
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'FirstPageMenuItem'
+    $firstNavigationStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $firstPagePattern -Description '表紙単独OFF後の先頭ページ'
+    Write-Host "[成功] 表紙単独OFF後の先頭ページ: $firstNavigationStatus"
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'NextPageMenuItem'
+    $nextNavigationStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $secondPagePattern -Description '次ページ移動'
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'PreviousPageMenuItem'
+    $previousNavigationStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $firstPagePattern -Description '前ページ移動'
+    Write-Host "[成功] 先頭／次／前ページ移動: $firstNavigationStatus → $nextNavigationStatus → $previousNavigationStatus"
+
+    # 最終ページ判定中に表示モードを切り替え、古い要求が後から表示位置を上書きしないことを確認する。
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'LastPageMenuItem'
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'ViewMenuItem'
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'PageDisplayMenuItem'
+    Ensure-MenuItemChecked -MainWindow $mainWindow -AutomationId 'SinglePageMenuItem'
+    $singlePagePattern = '^ページ:\s*\d+\s*/\s*' + $PageCount + '$'
+    $singlePageStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $singlePagePattern -Description 'ページ移動中の単ページ表示への切替'
+    $singlePageExactPattern = '^' + [regex]::Escape($singlePageStatus) + '$'
+    Assert-PageStatusStable -ProcessId $process.Id -Pattern $singlePageExactPattern -Description '単ページ表示切替後のページ位置'
+
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'ViewMenuItem'
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'PageDisplayMenuItem'
+    Ensure-MenuItemChecked -MainWindow $mainWindow -AutomationId 'SpreadPageMenuItem'
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'ViewMenuItem'
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'PageDisplayMenuItem'
+    Ensure-MenuItemUnchecked -MainWindow $mainWindow -AutomationId 'CoverAloneMenuItem'
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'FirstPageMenuItem'
+    Wait-ForPageStatus -ProcessId $process.Id -Pattern $firstPagePattern -Description '見開き表示への復帰' | Out-Null
+
+    Invoke-InvalidPageNumberAndCancel -MainWindow $mainWindow -ProcessId $process.Id -PageCount $PageCount
+    Set-PageNumber -MainWindow $mainWindow -ProcessId $process.Id -PageNumber 50
+    $gotoFiftyStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $gotoFiftyPattern -Description 'ページ番号指定'
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'NextPageMenuItem'
+    $gotoNextStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $gotoFiftyTwoPattern -Description 'ページ指定後の次ページ'
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'PreviousPageMenuItem'
+    $gotoPreviousStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $gotoFiftyPattern -Description 'ページ指定後の前ページ'
+    Write-Host "[成功] ページ番号指定・前後移動: $gotoFiftyStatus → $gotoNextStatus → $gotoPreviousStatus"
+
+    # 全ページ判定を伴うページ指定・最終ページ要求へ、すぐに先頭ページ要求を重ねる。
+    # 古い非同期要求が遅れて完了しても、最新の先頭ページ位置を上書きしないことを確認する。
+    Set-PageNumber -MainWindow $mainWindow -ProcessId $process.Id -PageNumber $PageCount
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'FirstPageMenuItem'
+    Assert-PageStatusStable -ProcessId $process.Id -Pattern $firstPagePattern -Description '後続の先頭ページ要求（ページ番号指定のキャンセル）'
+
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'LastPageMenuItem'
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'FirstPageMenuItem'
+    Assert-PageStatusStable -ProcessId $process.Id -Pattern $firstPagePattern -Description '後続の先頭ページ要求（最終ページ移動のキャンセル）'
+
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'LastPageMenuItem'
+    $lastNavigationStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $lastPagePattern -Description '最終ページ移動'
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'FirstPageMenuItem'
+    $firstAfterLastStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $firstPagePattern -Description '最終ページ移動後の先頭ページ'
+    Write-Host "[成功] 最終ページ移動: $lastNavigationStatus → $firstAfterLastStatus"
+
+    $slider = Find-ByAutomationId -Parent $mainWindow -AutomationId 'PageSeekSlider'
+    if ($null -eq $slider) { throw 'ページシークスライダーが見つかりません。' }
+    $range = $slider.GetCurrentPattern([System.Windows.Automation.RangeValuePattern]::Pattern)
+    if ($range.Current.IsReadOnly) { throw 'ページシークスライダーが読み取り専用です。' }
+
+    $seekValues = @(
+        [int]($PageCount * 0.18),
+        [int]($PageCount * 0.82),
+        [int]($PageCount * 0.34),
+        [int]($PageCount * 0.91),
+        [int]($PageCount * 0.75)
+    )
+    foreach ($value in $seekValues) {
+        $range.SetValue([double][Math]::Max(2, [Math]::Min($PageCount, $value)))
+    }
+
+    # 最後の75%指定はページ番号へ正規化され、見開きではそのページを含む表示単位へ移動する。
+    # 縦長画像・表紙単独OFFなので、偶数ページ指定なら直前の奇数ページからの見開きになる。
+    $seekTargetPage = [int]($PageCount * 0.75)
+    $seekTargetPage = [Math]::Max(2, [Math]::Min($PageCount, $seekTargetPage))
+    $expectedSeekStartPage = if (($seekTargetPage % 2) -eq 0) {
+        $seekTargetPage - 1
+    }
+    else {
+        $seekTargetPage
+    }
+    $expectedSeekEndPage = [Math]::Min($expectedSeekStartPage + 1, $PageCount)
+    $expectedSeekPattern = '^ページ:\s*{0}-{1}\s*/\s*{2}$' -f $expectedSeekStartPage, $expectedSeekEndPage, $PageCount
+    $finalStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $expectedSeekPattern -Description '連続シーク後の最終指定ページを含む表示単位'
+    Assert-PageStatusStable -ProcessId $process.Id -Pattern $expectedSeekPattern -Description '高速連続シーク後の最終表示位置'
+    $fixedMoveLevels = @(
+        [pscustomobject]@{ Name = "固定移動・小"; ParentId = "FixedMoveSmallMenuItem"; ForwardId = "FixedMoveSmallForwardMenuItem"; BackwardId = "FixedMoveSmallBackwardMenuItem"; Pages = $fixedMoveCounts.Small },
+        [pscustomobject]@{ Name = "固定移動・中"; ParentId = "FixedMoveMediumMenuItem"; ForwardId = "FixedMoveMediumForwardMenuItem"; BackwardId = "FixedMoveMediumBackwardMenuItem"; Pages = $fixedMoveCounts.Medium },
+        [pscustomobject]@{ Name = "固定移動・大"; ParentId = "FixedMoveLargeMenuItem"; ForwardId = "FixedMoveLargeForwardMenuItem"; BackwardId = "FixedMoveLargeBackwardMenuItem"; Pages = $fixedMoveCounts.Large }
+    )
+    foreach ($level in $fixedMoveLevels) {
+        $beforeStatus = Wait-For -TimeoutSeconds 8 -Description "$($level.Name) 実行前のページ状態" -Condition {
+            $currentStatus = Get-CurrentPageStatusText -ProcessId $process.Id
+            if (-not [string]::IsNullOrWhiteSpace($currentStatus)) { return $currentStatus }
+            return $null
+        }
+        $beforePage = Get-PageStartNumber -StatusText $beforeStatus
+        $pageDelta = [int]$level.Pages * 2
+        if ($beforePage + $pageDelta -gt $PageCount) {
+            Write-Warning "$($level.Name) は設定枚数が大きく、テスト書庫の末尾を越えるため移動確認をスキップ"
+            continue
+        }
+
+        Invoke-NestedMenuItem -MainWindow $mainWindow -TopLevelAutomationId 'NavigationMenuItem' -ParentAutomationId $level.ParentId -ChildAutomationId $level.ForwardId
+        $expectedForwardPage = $beforePage + $pageDelta
+        $script:UiSmokeLastObservedStatus = '(未取得)'
+        try {
+            $forwardStatus = Wait-For -TimeoutSeconds 30 -Description "$($level.Name) の進む動作" -Condition {
+                $name = Get-CurrentPageStatusText -ProcessId $process.Id
+                if (-not [string]::IsNullOrWhiteSpace($name)) { $script:UiSmokeLastObservedStatus = $name }
+                $match = [regex]::Match([string]$name, "^ページ:\s*(\d+)")
+                if ($match.Success -and [int]$match.Groups[1].Value -eq $expectedForwardPage) { return $name }
+                return $null
+            }
+        }
+        catch {
+            throw "$($level.Name) の進む動作を確認できませんでした。開始=$beforeStatus / 期待ページ=$expectedForwardPage / 最終観測=$script:UiSmokeLastObservedStatus。UIA操作またはページ移動処理を確認してください。原因: $($_.Exception.Message)"
+        }
+
+        Invoke-NestedMenuItem -MainWindow $mainWindow -TopLevelAutomationId 'NavigationMenuItem' -ParentAutomationId $level.ParentId -ChildAutomationId $level.BackwardId
+        $script:UiSmokeLastObservedStatus = '(未取得)'
+        try {
+            $returnedStatus = Wait-For -TimeoutSeconds 30 -Description "$($level.Name) の戻る動作" -Condition {
+                $name = Get-CurrentPageStatusText -ProcessId $process.Id
+                if (-not [string]::IsNullOrWhiteSpace($name)) { $script:UiSmokeLastObservedStatus = $name }
+                $match = [regex]::Match([string]$name, "^ページ:\s*(\d+)")
+                if ($match.Success -and [int]$match.Groups[1].Value -eq $beforePage) { return $name }
+                return $null
+            }
+        }
+        catch {
+            throw "$($level.Name) の戻る動作を確認できませんでした。開始=$beforeStatus / 期待ページ=$beforePage / 最終観測=$script:UiSmokeLastObservedStatus。UIA操作またはページ移動処理を確認してください。原因: $($_.Exception.Message)"
+        }
+        Write-Host "[成功] $($level.Name) の進む／戻る（$($level.Pages)表示単位）: $forwardStatus → $returnedStatus"
+    }
+
+    Set-FixedMoveCounts -MainWindow $mainWindow -ProcessId $process.Id -Small $originalFixedMoveCounts.Small -Medium $originalFixedMoveCounts.Medium -Large $originalFixedMoveCounts.Large
+    $fixedMoveCountsChanged = $false
+    $restoredFixedMoveCounts = Read-FixedMoveCounts -MainWindow $mainWindow -ProcessId $process.Id
+    if ($restoredFixedMoveCounts.Small -ne $originalFixedMoveCounts.Small -or
+        $restoredFixedMoveCounts.Medium -ne $originalFixedMoveCounts.Medium -or
+        $restoredFixedMoveCounts.Large -ne $originalFixedMoveCounts.Large) {
+        throw "元の固定移動設定を復元できませんでした。"
+    }
+    Write-Host "[成功] 元の固定移動設定を復元"
+
+    Assert-NoErrorDialog -ProcessId $process.Id -Stage "固定移動"
+    Write-Host "[成功] 固定移動・小中大の進む／戻る"
+
+    Assert-NoErrorDialog -ProcessId $process.Id -Stage '連続シーク'
+    Write-Host "[成功] 見開き表示と高速連続シーク: $finalStatus"
+    Write-Host '[成功] ページ移動エラーダイアログなし'
+
+    # 最終ページ判定中に別書庫を開き、旧書庫の遅延結果が新書庫へ混入しないことを確認する。
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'LastPageMenuItem'
+    Open-TestArchive -MainWindow $mainWindow -ProcessId $process.Id -ArchivePath $alternateArchivePath
+    $alternateFirstPagePattern = '^ページ:\s*1-2\s*/\s*' + $alternatePageCount + '$'
+    $alternateLoadedStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $alternateFirstPagePattern -Description 'ページ移動中の別書庫への切替'
+    Assert-PageStatusStable -ProcessId $process.Id -Pattern $alternateFirstPagePattern -Description '別書庫切替後のページ位置'
+    Write-Host "[成功] 最終ページ移動中の書庫切替: $alternateLoadedStatus"
+
+    Invoke-ToolbarCustomizationSmokeTest -MainWindow $mainWindow -ProcessId $process.Id
+
+    if (-not $process.CloseMainWindow()) { throw 'メインウィンドウへ終了要求を送信できませんでした。' }
+    if (-not $process.WaitForExit(20000)) { throw 'アプリが20秒以内に終了しませんでした。' }
+    Write-Host '[成功] アプリ正常終了'
+
+    if (-not (Test-Path -LiteralPath $settingsFilePath -PathType Leaf)) {
+        throw "終了時にsettings.jsonが保存されていません: $settingsFilePath"
+    }
+    $savedSettings = Get-Content -LiteralPath $settingsFilePath -Raw | ConvertFrom-Json
+    if ($savedSettings.Toolbar.DisplayMode -ne 'TextOnly') {
+        throw "ツールバー表示形式がsettings.jsonへ保存されていません: $($savedSettings.Toolbar.DisplayMode)"
+    }
+    $savedThumbnailButton = @($savedSettings.Toolbar.Buttons | Where-Object { $_.CommandId -eq 'ShowThumbnails' })
+    if ($savedThumbnailButton.Count -ne 1 -or -not [bool]$savedThumbnailButton[0].IsVisible) {
+        throw 'ShowThumbnailsの表示状態がsettings.jsonへ保存されていません。'
+    }
+    Write-Host '[成功] ツールバー設定をsettings.jsonへ保存'
+}
+catch {
+    $testFailed = $true
+    throw
+}
+finally {
+    if ($fixedMoveCountsChanged -and $null -ne $originalFixedMoveCounts -and $null -ne $process) {
+        try {
+            if (-not $process.HasExited) {
+                Set-FixedMoveCounts -MainWindow $mainWindow -ProcessId $process.Id -Small $originalFixedMoveCounts.Small -Medium $originalFixedMoveCounts.Medium -Large $originalFixedMoveCounts.Large
+                $fixedMoveCountsChanged = $false
+                Write-Host "[復元] 元の固定移動設定へ戻しました"
+            }
+        }
+        catch { Write-Warning "元の固定移動設定を自動復元できませんでした。設定画面から元の値へ戻してください: $($_.Exception.Message)" }
+    }
+    if ($null -ne $process) {
+        try {
+            if (-not $process.HasExited) {
+                $process.Kill()
+                $process.WaitForExit(5000) | Out-Null
+            }
+        }
+        catch { }
+        $process.Dispose()
+    }
+
+    if ($settingsSnapshotCaptured) {
+        $settingsRestoreSucceeded = $false
+        try {
+            if (Test-Path -LiteralPath $settingsDirectory) {
+                Remove-Item -LiteralPath $settingsDirectory -Recurse -Force
+            }
+            if ($settingsDirectoryExisted) {
+                $appDataRoot = Split-Path -Parent $settingsDirectory
+                New-Item -ItemType Directory -Path $appDataRoot -Force | Out-Null
+                if (-not (Test-Path -LiteralPath $settingsBackupDirectory -PathType Container)) {
+                    throw "設定バックアップが見つかりません: $settingsBackupDirectory"
+                }
+                Copy-Item -LiteralPath $settingsBackupDirectory -Destination $appDataRoot -Recurse -Force
+            }
+            $settingsRestoreSucceeded = $true
+            Write-Host '[復元] MangaMeeyaNextの設定フォルダー全体をテスト開始前の状態へ復元'
+        }
+        catch {
+            $testFailed = $true
+            Write-Warning "設定フォルダーの自動復元に失敗しました。バックアップを削除せず保持します: $settingsBackupDirectory"
+            throw "設定フォルダーの復元に失敗しました。バックアップを手動で確認してください: $settingsBackupDirectory。原因: $($_.Exception.Message)"
+        }
+        finally {
+            if ($settingsRestoreSucceeded) {
+                $backupParent = Split-Path -Parent $settingsBackupDirectory
+                if (Test-Path -LiteralPath $backupParent) {
+                    Remove-Item -LiteralPath $backupParent -Recurse -Force -ErrorAction SilentlyContinue
+                }
+            }
+        }
+    }
+
+    if (-not $KeepArtifacts -and -not $testFailed -and (Test-Path -LiteralPath $workDirectory)) {
+        Remove-Item -LiteralPath $workDirectory -Recurse -Force
+    }
+    elseif (Test-Path -LiteralPath $workDirectory) {
+        Write-Host 'テスト用書庫を調査用に残しました。'
+    }
+}
+ -Description '見開きFitWindow倍率' | Out-Null
+    $spreadFitWindowPercent = Get-CurrentZoomPercent -ProcessId $process.Id
+    $expectedSpreadFitWindowPercent = [Math]::Min($spreadFitWidthPercent, $spreadFitHeightPercent)
+    if ([Math]::Abs($spreadFitWindowPercent - $expectedSpreadFitWindowPercent) -gt 2) {
+        throw "見開きFitWindowが合成領域の内接倍率に一致しません。幅=$spreadFitWidthPercent% / 高さ=$spreadFitHeightPercent% / 実際=$spreadFitWindowPercent%"
+    }
+    Write-Host "[成功] 見開き倍率: FitWidth=$spreadFitWidthPercent% / FitHeight=$spreadFitHeightPercent% / FitWindow=$spreadFitWindowPercent%"
+
+    # 見開きのFitWidthでウィンドウを縮小し、サイズ変更イベント後に倍率が変化することを確認する。
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'ZoomMenuItem'
+    Invoke-MenuItem -MainWindow $mainWindow -AutomationId 'FitWidthMenuItem'
+    $spreadFitWidthBeforeResize = Get-CurrentZoomPercent -ProcessId $process.Id
+    Set-ProcessWindowSize -ProcessId $process.Id -Width $smallerWindowWidth -Height $smallerWindowHeight | Out-Null
+    $spreadFitWidthAfterResize = Wait-ForZoomChange -ProcessId $process.Id -PreviousPercent $spreadFitWidthBeforeResize -Description '見開きFitWidthのリサイズ後倍率再計算'
+    Set-ProcessWindowSize -ProcessId $process.Id -Width $initialWindowBounds.Width -Height $initialWindowBounds.Height | Out-Null
+    $spreadFitWidthRestored = Wait-ForZoomChange -ProcessId $process.Id -PreviousPercent $spreadFitWidthAfterResize -Description '見開きFitWidthの元サイズ復帰'
+    if ([Math]::Abs($spreadFitWidthRestored - $expectedSpreadFitWidthPercent) -gt 2) {
+        throw "見開きFitWidthの元サイズ復帰倍率が一致しません。期待=$expectedSpreadFitWidthPercent% / 実際=$spreadFitWidthRestored%"
+    }
+    Write-Host "[成功] 見開きFitWidthリサイズ: $spreadFitWidthBeforeResize% → $spreadFitWidthAfterResize% → $spreadFitWidthRestored%"
+
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'ZoomMenuItem'
+    Invoke-MenuItem -MainWindow $mainWindow -AutomationId 'OriginalSizeMenuItem'
+    Wait-ForZoomStatus -ProcessId $process.Id -Pattern '^倍率:\s*100%
+    # 表紙単独をOFFに固定し、全ページ縦長のテスト書庫で2ページ単位の移動を検証する。
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'ViewMenuItem'
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'PageDisplayMenuItem'
+    Ensure-MenuItemUnchecked -MainWindow $mainWindow -AutomationId 'CoverAloneMenuItem'
+    $firstPagePattern = '^ページ:\s*1-2\s*/\s*' + $PageCount + '$'
+    $secondPagePattern = '^ページ:\s*3-4\s*/\s*' + $PageCount + '$'
+    $gotoFiftyPattern = '^ページ:\s*49-50\s*/\s*' + $PageCount + '$'
+    $gotoFiftyTwoPattern = '^ページ:\s*51-52\s*/\s*' + $PageCount + '$'
+    if (($PageCount % 2) -eq 0) {
+        $lastPagePattern = '^ページ:\s*' + ($PageCount - 1) + '-' + $PageCount + '\s*/\s*' + $PageCount + '$'
+    }
+    else {
+        $lastPagePattern = '^ページ:\s*' + $PageCount + '\s*/\s*' + $PageCount + '$'
+    }
+
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'FirstPageMenuItem'
+    $firstNavigationStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $firstPagePattern -Description '表紙単独OFF後の先頭ページ'
+    Write-Host "[成功] 表紙単独OFF後の先頭ページ: $firstNavigationStatus"
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'NextPageMenuItem'
+    $nextNavigationStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $secondPagePattern -Description '次ページ移動'
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'PreviousPageMenuItem'
+    $previousNavigationStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $firstPagePattern -Description '前ページ移動'
+    Write-Host "[成功] 先頭／次／前ページ移動: $firstNavigationStatus → $nextNavigationStatus → $previousNavigationStatus"
+
+    # 最終ページ判定中に表示モードを切り替え、古い要求が後から表示位置を上書きしないことを確認する。
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'LastPageMenuItem'
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'ViewMenuItem'
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'PageDisplayMenuItem'
+    Ensure-MenuItemChecked -MainWindow $mainWindow -AutomationId 'SinglePageMenuItem'
+    $singlePagePattern = '^ページ:\s*\d+\s*/\s*' + $PageCount + '$'
+    $singlePageStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $singlePagePattern -Description 'ページ移動中の単ページ表示への切替'
+    $singlePageExactPattern = '^' + [regex]::Escape($singlePageStatus) + '$'
+    Assert-PageStatusStable -ProcessId $process.Id -Pattern $singlePageExactPattern -Description '単ページ表示切替後のページ位置'
+
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'ViewMenuItem'
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'PageDisplayMenuItem'
+    Ensure-MenuItemChecked -MainWindow $mainWindow -AutomationId 'SpreadPageMenuItem'
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'ViewMenuItem'
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'PageDisplayMenuItem'
+    Ensure-MenuItemUnchecked -MainWindow $mainWindow -AutomationId 'CoverAloneMenuItem'
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'FirstPageMenuItem'
+    Wait-ForPageStatus -ProcessId $process.Id -Pattern $firstPagePattern -Description '見開き表示への復帰' | Out-Null
+
+    Invoke-InvalidPageNumberAndCancel -MainWindow $mainWindow -ProcessId $process.Id -PageCount $PageCount
+    Set-PageNumber -MainWindow $mainWindow -ProcessId $process.Id -PageNumber 50
+    $gotoFiftyStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $gotoFiftyPattern -Description 'ページ番号指定'
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'NextPageMenuItem'
+    $gotoNextStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $gotoFiftyTwoPattern -Description 'ページ指定後の次ページ'
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'PreviousPageMenuItem'
+    $gotoPreviousStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $gotoFiftyPattern -Description 'ページ指定後の前ページ'
+    Write-Host "[成功] ページ番号指定・前後移動: $gotoFiftyStatus → $gotoNextStatus → $gotoPreviousStatus"
+
+    # 全ページ判定を伴うページ指定・最終ページ要求へ、すぐに先頭ページ要求を重ねる。
+    # 古い非同期要求が遅れて完了しても、最新の先頭ページ位置を上書きしないことを確認する。
+    Set-PageNumber -MainWindow $mainWindow -ProcessId $process.Id -PageNumber $PageCount
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'FirstPageMenuItem'
+    Assert-PageStatusStable -ProcessId $process.Id -Pattern $firstPagePattern -Description '後続の先頭ページ要求（ページ番号指定のキャンセル）'
+
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'LastPageMenuItem'
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'FirstPageMenuItem'
+    Assert-PageStatusStable -ProcessId $process.Id -Pattern $firstPagePattern -Description '後続の先頭ページ要求（最終ページ移動のキャンセル）'
+
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'LastPageMenuItem'
+    $lastNavigationStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $lastPagePattern -Description '最終ページ移動'
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'FirstPageMenuItem'
+    $firstAfterLastStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $firstPagePattern -Description '最終ページ移動後の先頭ページ'
+    Write-Host "[成功] 最終ページ移動: $lastNavigationStatus → $firstAfterLastStatus"
+
+    $slider = Find-ByAutomationId -Parent $mainWindow -AutomationId 'PageSeekSlider'
+    if ($null -eq $slider) { throw 'ページシークスライダーが見つかりません。' }
+    $range = $slider.GetCurrentPattern([System.Windows.Automation.RangeValuePattern]::Pattern)
+    if ($range.Current.IsReadOnly) { throw 'ページシークスライダーが読み取り専用です。' }
+
+    $seekValues = @(
+        [int]($PageCount * 0.18),
+        [int]($PageCount * 0.82),
+        [int]($PageCount * 0.34),
+        [int]($PageCount * 0.91),
+        [int]($PageCount * 0.75)
+    )
+    foreach ($value in $seekValues) {
+        $range.SetValue([double][Math]::Max(2, [Math]::Min($PageCount, $value)))
+    }
+
+    # 最後の75%指定はページ番号へ正規化され、見開きではそのページを含む表示単位へ移動する。
+    # 縦長画像・表紙単独OFFなので、偶数ページ指定なら直前の奇数ページからの見開きになる。
+    $seekTargetPage = [int]($PageCount * 0.75)
+    $seekTargetPage = [Math]::Max(2, [Math]::Min($PageCount, $seekTargetPage))
+    $expectedSeekStartPage = if (($seekTargetPage % 2) -eq 0) {
+        $seekTargetPage - 1
+    }
+    else {
+        $seekTargetPage
+    }
+    $expectedSeekEndPage = [Math]::Min($expectedSeekStartPage + 1, $PageCount)
+    $expectedSeekPattern = '^ページ:\s*{0}-{1}\s*/\s*{2}$' -f $expectedSeekStartPage, $expectedSeekEndPage, $PageCount
+    $finalStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $expectedSeekPattern -Description '連続シーク後の最終指定ページを含む表示単位'
+    Assert-PageStatusStable -ProcessId $process.Id -Pattern $expectedSeekPattern -Description '高速連続シーク後の最終表示位置'
+    $fixedMoveLevels = @(
+        [pscustomobject]@{ Name = "固定移動・小"; ParentId = "FixedMoveSmallMenuItem"; ForwardId = "FixedMoveSmallForwardMenuItem"; BackwardId = "FixedMoveSmallBackwardMenuItem"; Pages = $fixedMoveCounts.Small },
+        [pscustomobject]@{ Name = "固定移動・中"; ParentId = "FixedMoveMediumMenuItem"; ForwardId = "FixedMoveMediumForwardMenuItem"; BackwardId = "FixedMoveMediumBackwardMenuItem"; Pages = $fixedMoveCounts.Medium },
+        [pscustomobject]@{ Name = "固定移動・大"; ParentId = "FixedMoveLargeMenuItem"; ForwardId = "FixedMoveLargeForwardMenuItem"; BackwardId = "FixedMoveLargeBackwardMenuItem"; Pages = $fixedMoveCounts.Large }
+    )
+    foreach ($level in $fixedMoveLevels) {
+        $beforeStatus = Wait-For -TimeoutSeconds 8 -Description "$($level.Name) 実行前のページ状態" -Condition {
+            $currentStatus = Get-CurrentPageStatusText -ProcessId $process.Id
+            if (-not [string]::IsNullOrWhiteSpace($currentStatus)) { return $currentStatus }
+            return $null
+        }
+        $beforePage = Get-PageStartNumber -StatusText $beforeStatus
+        $pageDelta = [int]$level.Pages * 2
+        if ($beforePage + $pageDelta -gt $PageCount) {
+            Write-Warning "$($level.Name) は設定枚数が大きく、テスト書庫の末尾を越えるため移動確認をスキップ"
+            continue
+        }
+
+        Invoke-NestedMenuItem -MainWindow $mainWindow -TopLevelAutomationId 'NavigationMenuItem' -ParentAutomationId $level.ParentId -ChildAutomationId $level.ForwardId
+        $expectedForwardPage = $beforePage + $pageDelta
+        $script:UiSmokeLastObservedStatus = '(未取得)'
+        try {
+            $forwardStatus = Wait-For -TimeoutSeconds 30 -Description "$($level.Name) の進む動作" -Condition {
+                $name = Get-CurrentPageStatusText -ProcessId $process.Id
+                if (-not [string]::IsNullOrWhiteSpace($name)) { $script:UiSmokeLastObservedStatus = $name }
+                $match = [regex]::Match([string]$name, "^ページ:\s*(\d+)")
+                if ($match.Success -and [int]$match.Groups[1].Value -eq $expectedForwardPage) { return $name }
+                return $null
+            }
+        }
+        catch {
+            throw "$($level.Name) の進む動作を確認できませんでした。開始=$beforeStatus / 期待ページ=$expectedForwardPage / 最終観測=$script:UiSmokeLastObservedStatus。UIA操作またはページ移動処理を確認してください。原因: $($_.Exception.Message)"
+        }
+
+        Invoke-NestedMenuItem -MainWindow $mainWindow -TopLevelAutomationId 'NavigationMenuItem' -ParentAutomationId $level.ParentId -ChildAutomationId $level.BackwardId
+        $script:UiSmokeLastObservedStatus = '(未取得)'
+        try {
+            $returnedStatus = Wait-For -TimeoutSeconds 30 -Description "$($level.Name) の戻る動作" -Condition {
+                $name = Get-CurrentPageStatusText -ProcessId $process.Id
+                if (-not [string]::IsNullOrWhiteSpace($name)) { $script:UiSmokeLastObservedStatus = $name }
+                $match = [regex]::Match([string]$name, "^ページ:\s*(\d+)")
+                if ($match.Success -and [int]$match.Groups[1].Value -eq $beforePage) { return $name }
+                return $null
+            }
+        }
+        catch {
+            throw "$($level.Name) の戻る動作を確認できませんでした。開始=$beforeStatus / 期待ページ=$beforePage / 最終観測=$script:UiSmokeLastObservedStatus。UIA操作またはページ移動処理を確認してください。原因: $($_.Exception.Message)"
+        }
+        Write-Host "[成功] $($level.Name) の進む／戻る（$($level.Pages)表示単位）: $forwardStatus → $returnedStatus"
+    }
+
+    Set-FixedMoveCounts -MainWindow $mainWindow -ProcessId $process.Id -Small $originalFixedMoveCounts.Small -Medium $originalFixedMoveCounts.Medium -Large $originalFixedMoveCounts.Large
+    $fixedMoveCountsChanged = $false
+    $restoredFixedMoveCounts = Read-FixedMoveCounts -MainWindow $mainWindow -ProcessId $process.Id
+    if ($restoredFixedMoveCounts.Small -ne $originalFixedMoveCounts.Small -or
+        $restoredFixedMoveCounts.Medium -ne $originalFixedMoveCounts.Medium -or
+        $restoredFixedMoveCounts.Large -ne $originalFixedMoveCounts.Large) {
+        throw "元の固定移動設定を復元できませんでした。"
+    }
+    Write-Host "[成功] 元の固定移動設定を復元"
+
+    Assert-NoErrorDialog -ProcessId $process.Id -Stage "固定移動"
+    Write-Host "[成功] 固定移動・小中大の進む／戻る"
+
+    Assert-NoErrorDialog -ProcessId $process.Id -Stage '連続シーク'
+    Write-Host "[成功] 見開き表示と高速連続シーク: $finalStatus"
+    Write-Host '[成功] ページ移動エラーダイアログなし'
+
+    # 最終ページ判定中に別書庫を開き、旧書庫の遅延結果が新書庫へ混入しないことを確認する。
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'LastPageMenuItem'
+    Open-TestArchive -MainWindow $mainWindow -ProcessId $process.Id -ArchivePath $alternateArchivePath
+    $alternateFirstPagePattern = '^ページ:\s*1-2\s*/\s*' + $alternatePageCount + '$'
+    $alternateLoadedStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $alternateFirstPagePattern -Description 'ページ移動中の別書庫への切替'
+    Assert-PageStatusStable -ProcessId $process.Id -Pattern $alternateFirstPagePattern -Description '別書庫切替後のページ位置'
+    Write-Host "[成功] 最終ページ移動中の書庫切替: $alternateLoadedStatus"
+
+    Invoke-ToolbarCustomizationSmokeTest -MainWindow $mainWindow -ProcessId $process.Id
+
+    if (-not $process.CloseMainWindow()) { throw 'メインウィンドウへ終了要求を送信できませんでした。' }
+    if (-not $process.WaitForExit(20000)) { throw 'アプリが20秒以内に終了しませんでした。' }
+    Write-Host '[成功] アプリ正常終了'
+
+    if (-not (Test-Path -LiteralPath $settingsFilePath -PathType Leaf)) {
+        throw "終了時にsettings.jsonが保存されていません: $settingsFilePath"
+    }
+    $savedSettings = Get-Content -LiteralPath $settingsFilePath -Raw | ConvertFrom-Json
+    if ($savedSettings.Toolbar.DisplayMode -ne 'TextOnly') {
+        throw "ツールバー表示形式がsettings.jsonへ保存されていません: $($savedSettings.Toolbar.DisplayMode)"
+    }
+    $savedThumbnailButton = @($savedSettings.Toolbar.Buttons | Where-Object { $_.CommandId -eq 'ShowThumbnails' })
+    if ($savedThumbnailButton.Count -ne 1 -or -not [bool]$savedThumbnailButton[0].IsVisible) {
+        throw 'ShowThumbnailsの表示状態がsettings.jsonへ保存されていません。'
+    }
+    Write-Host '[成功] ツールバー設定をsettings.jsonへ保存'
+}
+catch {
+    $testFailed = $true
+    throw
+}
+finally {
+    if ($fixedMoveCountsChanged -and $null -ne $originalFixedMoveCounts -and $null -ne $process) {
+        try {
+            if (-not $process.HasExited) {
+                Set-FixedMoveCounts -MainWindow $mainWindow -ProcessId $process.Id -Small $originalFixedMoveCounts.Small -Medium $originalFixedMoveCounts.Medium -Large $originalFixedMoveCounts.Large
+                $fixedMoveCountsChanged = $false
+                Write-Host "[復元] 元の固定移動設定へ戻しました"
+            }
+        }
+        catch { Write-Warning "元の固定移動設定を自動復元できませんでした。設定画面から元の値へ戻してください: $($_.Exception.Message)" }
+    }
+    if ($null -ne $process) {
+        try {
+            if (-not $process.HasExited) {
+                $process.Kill()
+                $process.WaitForExit(5000) | Out-Null
+            }
+        }
+        catch { }
+        $process.Dispose()
+    }
+
+    if ($settingsSnapshotCaptured) {
+        $settingsRestoreSucceeded = $false
+        try {
+            if (Test-Path -LiteralPath $settingsDirectory) {
+                Remove-Item -LiteralPath $settingsDirectory -Recurse -Force
+            }
+            if ($settingsDirectoryExisted) {
+                $appDataRoot = Split-Path -Parent $settingsDirectory
+                New-Item -ItemType Directory -Path $appDataRoot -Force | Out-Null
+                if (-not (Test-Path -LiteralPath $settingsBackupDirectory -PathType Container)) {
+                    throw "設定バックアップが見つかりません: $settingsBackupDirectory"
+                }
+                Copy-Item -LiteralPath $settingsBackupDirectory -Destination $appDataRoot -Recurse -Force
+            }
+            $settingsRestoreSucceeded = $true
+            Write-Host '[復元] MangaMeeyaNextの設定フォルダー全体をテスト開始前の状態へ復元'
+        }
+        catch {
+            $testFailed = $true
+            Write-Warning "設定フォルダーの自動復元に失敗しました。バックアップを削除せず保持します: $settingsBackupDirectory"
+            throw "設定フォルダーの復元に失敗しました。バックアップを手動で確認してください: $settingsBackupDirectory。原因: $($_.Exception.Message)"
+        }
+        finally {
+            if ($settingsRestoreSucceeded) {
+                $backupParent = Split-Path -Parent $settingsBackupDirectory
+                if (Test-Path -LiteralPath $backupParent) {
+                    Remove-Item -LiteralPath $backupParent -Recurse -Force -ErrorAction SilentlyContinue
+                }
+            }
+        }
+    }
+
+    if (-not $KeepArtifacts -and -not $testFailed -and (Test-Path -LiteralPath $workDirectory)) {
+        Remove-Item -LiteralPath $workDirectory -Recurse -Force
+    }
+    elseif (Test-Path -LiteralPath $workDirectory) {
+        Write-Host 'テスト用書庫を調査用に残しました。'
+    }
+}
+ },
+        [pscustomobject]@{ Name = '幅に合わせる'; Id = 'FitWidthMenuItem'; Pattern = '^倍率:\s*(?!100%$).+%
+
+    # A-10: 実ウィンドウ外形を変更し、ImageViewport_SizeChanged経由で倍率が再計算されることを確認する。
+    # 2x3テスト画像を使い、フィット3方式は十分なサイズ差で倍率表示が変化することを検証する。
+    $initialWindow = Wait-For -TimeoutSeconds 8 -Description 'A-10の初期ウィンドウ状態' -Condition {
+        foreach ($candidate in (Get-ProcessWindows -ProcessId $process.Id)) {
+            if ($candidate.Current.Name -eq 'MangaMeeya Next') { return $candidate }
+        }
+        return $null
+    }
+    $initialWindowPattern = $initialWindow.GetCurrentPattern([System.Windows.Automation.WindowPattern]::Pattern)
+    $initialWindowVisualState = $initialWindowPattern.Current.WindowVisualState
+    if ($initialWindowVisualState -eq [System.Windows.Automation.WindowVisualState]::Minimized) {
+        throw 'A-10の自動テスト開始時にメインウィンドウが最小化されています。通常表示で起動してください。'
+    }
+    if ($initialWindowVisualState -ne [System.Windows.Automation.WindowVisualState]::Normal) {
+        $initialWindowPattern.SetWindowVisualState([System.Windows.Automation.WindowVisualState]::Normal)
+        Wait-For -TimeoutSeconds 8 -Description 'A-10の通常ウィンドウ復帰' -Condition {
+            foreach ($candidate in (Get-ProcessWindows -ProcessId $process.Id)) {
+                try {
+                    $pattern = $candidate.GetCurrentPattern([System.Windows.Automation.WindowPattern]::Pattern)
+                    if ($candidate.Current.Name -eq 'MangaMeeya Next' -and
+                        $pattern.Current.WindowVisualState -eq [System.Windows.Automation.WindowVisualState]::Normal) {
+                        return $true
+                    }
+                }
+                catch { }
+            }
+            return $null
+        } | Out-Null
+    }
+    # 最大化状態からの復帰後に取得した通常矩形を基準とし、最後に元の表示状態へ戻す。
+    $initialWindowBounds = Get-CurrentWindowBounds -ProcessId $process.Id
+    $smallerWindowWidth = [Math]::Max(240, [int][Math]::Floor($initialWindowBounds.Width * 0.70))
+    $smallerWindowHeight = [Math]::Max(240, [int][Math]::Floor($initialWindowBounds.Height * 0.70))
+    if ($smallerWindowWidth -ge $initialWindowBounds.Width -or
+        $smallerWindowHeight -ge $initialWindowBounds.Height) {
+        throw "A-10のリサイズ幅を確保できません。初期サイズ=$($initialWindowBounds.Width)x$($initialWindowBounds.Height)"
+    }
+
+    foreach ($resizeCase in @(
+        [pscustomobject]@{ Name = 'ウィンドウに合わせる'; Id = 'FitWindowMenuItem'; Width = $smallerWindowWidth; Height = $smallerWindowHeight },
+        [pscustomobject]@{ Name = '幅に合わせる'; Id = 'FitWidthMenuItem'; Width = $initialWindowBounds.Width; Height = $initialWindowBounds.Height },
+        [pscustomobject]@{ Name = '高さに合わせる'; Id = 'FitHeightMenuItem'; Width = $smallerWindowWidth; Height = $smallerWindowHeight }
+    )) {
+        Expand-MenuItem -MainWindow $mainWindow -AutomationId 'ZoomMenuItem'
+        Invoke-MenuItem -MainWindow $mainWindow -AutomationId $resizeCase.Id
+        $beforeStatus = Wait-ForZoomStatus -ProcessId $process.Id -Pattern '^倍率:\s*[0-9,]+%$' -Description "$($resizeCase.Name)のリサイズ前倍率"
+        $beforePercent = [int]([regex]::Match($beforeStatus, '[0-9,]+(?=%$)').Value.Replace(',', ''))
+
+        $resizedBounds = Set-ProcessWindowSize -ProcessId $process.Id -Width $resizeCase.Width -Height $resizeCase.Height
+        $afterPercent = Wait-ForZoomChange -ProcessId $process.Id -PreviousPercent $beforePercent -Description "$($resizeCase.Name)のリサイズ後倍率再計算"
+        Write-Host "[成功] A-10 $($resizeCase.Name): $beforePercent% → $afterPercent% ($($resizedBounds.Width)x$($resizedBounds.Height))"
+    }
+
+    # 原寸表示はウィンドウサイズを変えても100%を維持し、最後に初期サイズへ戻す。
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'ZoomMenuItem'
+    Invoke-MenuItem -MainWindow $mainWindow -AutomationId 'OriginalSizeMenuItem'
+    Wait-ForZoomStatus -ProcessId $process.Id -Pattern '^倍率:\s*100%$' -Description '原寸表示のリサイズ前倍率' | Out-Null
+    Set-ProcessWindowSize -ProcessId $process.Id -Width $initialWindowBounds.Width -Height $initialWindowBounds.Height | Out-Null
+    Wait-ForZoomStatus -ProcessId $process.Id -Pattern '^倍率:\s*100%$' -Description '原寸表示のリサイズ後倍率' | Out-Null
+
+    # 指定倍率（拡大/縮小で設定したCustom）はリサイズ後も維持されることを確認する。
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'ZoomMenuItem'
+    Invoke-MenuItem -MainWindow $mainWindow -AutomationId 'ZoomInMenuItem'
+    $customBeforeStatus = Wait-ForZoomStatus -ProcessId $process.Id -Pattern '^倍率:\s*[0-9,]+%$' -Description '指定倍率のリサイズ前表示'
+    $customBeforePercent = Get-CurrentZoomPercent -ProcessId $process.Id
+    if ($null -eq $customBeforePercent -or $customBeforePercent -le 100) {
+        throw "拡大コマンドで指定倍率へ移行しませんでした。表示=$customBeforeStatus"
+    }
+    Set-ProcessWindowSize -ProcessId $process.Id -Width $smallerWindowWidth -Height $smallerWindowHeight | Out-Null
+    $customExpectedPattern = '^倍率:\s*' + [regex]::Escape($customBeforePercent.ToString()) + '%$'
+    Wait-ForZoomStatus -ProcessId $process.Id -Pattern $customExpectedPattern -Description '指定倍率の縮小リサイズ後維持' | Out-Null
+    Set-ProcessWindowSize -ProcessId $process.Id -Width $initialWindowBounds.Width -Height $initialWindowBounds.Height | Out-Null
+    Wait-ForZoomStatus -ProcessId $process.Id -Pattern $customExpectedPattern -Description '指定倍率の元サイズ復帰後維持' | Out-Null
+    Write-Host "[成功] A-10 指定倍率はリサイズ後も$customBeforePercent%を維持"
+
+    # 後続のサムネイル・ページ移動テストに影響しないよう倍率を原寸へ戻す。
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'ZoomMenuItem'
+    Invoke-MenuItem -MainWindow $mainWindow -AutomationId 'OriginalSizeMenuItem'
+    Wait-ForZoomStatus -ProcessId $process.Id -Pattern '^倍率:\s*100%$' -Description '指定倍率テスト後の原寸復帰' | Out-Null
+    if ($initialWindowVisualState -eq [System.Windows.Automation.WindowVisualState]::Maximized) {
+        $restoreWindow = Wait-For -TimeoutSeconds 8 -Description 'A-10の表示状態復元対象' -Condition {
+            foreach ($candidate in (Get-ProcessWindows -ProcessId $process.Id)) {
+                if ($candidate.Current.Name -eq 'MangaMeeya Next') { return $candidate }
+            }
+            return $null
+        }
+        $restoreWindow.GetCurrentPattern([System.Windows.Automation.WindowPattern]::Pattern).SetWindowVisualState(
+            [System.Windows.Automation.WindowVisualState]::Maximized)
+        Wait-For -TimeoutSeconds 8 -Description 'A-10の最大化状態復元' -Condition {
+            foreach ($candidate in (Get-ProcessWindows -ProcessId $process.Id)) {
+                try {
+                    $pattern = $candidate.GetCurrentPattern([System.Windows.Automation.WindowPattern]::Pattern)
+                    if ($candidate.Current.Name -eq 'MangaMeeya Next' -and
+                        $pattern.Current.WindowVisualState -eq [System.Windows.Automation.WindowVisualState]::Maximized) {
+                        return $true
+                    }
+                }
+                catch { }
+            }
+            return $null
+        } | Out-Null
+    }
+    Write-Host '[成功] A-10 原寸表示はリサイズ後も100%を維持'
+    Write-Host '[成功] A-10 初期ウィンドウサイズ・表示状態へ復元'
+
+    $thumbnailSelectionStatus = Invoke-ThumbnailSelectionSmokeTest -MainWindow $mainWindow -ProcessId $process.Id -PageCount $PageCount
+    Write-Host "[成功] MainWindow/GetImageAsync経由のサムネイル一覧・2ページ目選択: $thumbnailSelectionStatus"
+
+    $originalFixedMoveCounts = Read-FixedMoveCounts -MainWindow $mainWindow -ProcessId $process.Id
+    $fixedMoveCountsChanged = $true
+    Set-FixedMoveCounts -MainWindow $mainWindow -ProcessId $process.Id -Small 2 -Medium 4 -Large 6
+    $fixedMoveCounts = Read-FixedMoveCounts -MainWindow $mainWindow -ProcessId $process.Id
+    if ($fixedMoveCounts.Small -ne 2 -or $fixedMoveCounts.Medium -ne 4 -or $fixedMoveCounts.Large -ne 6) {
+        throw "固定移動設定の保存・再読込結果が一致しません。"
+    }
+    Write-Host "[成功] 固定移動設定の保存・再読込: 小=2 / 中=4 / 大=6"
+
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'ViewMenuItem'
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'PageDisplayMenuItem'
+    Ensure-MenuItemChecked -MainWindow $mainWindow -AutomationId 'SpreadPageMenuItem'
+
+    # 設定メニューのToggleStateだけでなく、アプリが見開きレイアウトへ反映したことも確認する。
+    # テスト画像はすべて縦長BMPなので、ページ状態が「N-N / 1200」にならなければ
+    # 固定移動の期待値（設定値×2ページ）を評価してはいけない。
+    $spreadStatus = Wait-For -TimeoutSeconds 15 -Description '見開き表示への切り替え' -Condition {
+        $status = Get-CurrentPageStatusText -ProcessId $process.Id
+        $expectedPattern = "^ページ:\s*\d+-\d+\s*/\s*$PageCount$"
+        if ($status -match $expectedPattern) { return $status }
+        return $null
+    }
+    Write-Host "[成功] 見開き表示を確認: $spreadStatus"
+
+    # ページ送りのUIイベント経路をUI Automationから通し、表示状態まで確認する。
+    # 表紙単独をOFFに固定し、全ページ縦長のテスト書庫で2ページ単位の移動を検証する。
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'ViewMenuItem'
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'PageDisplayMenuItem'
+    Ensure-MenuItemUnchecked -MainWindow $mainWindow -AutomationId 'CoverAloneMenuItem'
+    $firstPagePattern = '^ページ:\s*1-2\s*/\s*' + $PageCount + '$'
+    $secondPagePattern = '^ページ:\s*3-4\s*/\s*' + $PageCount + '$'
+    $gotoFiftyPattern = '^ページ:\s*49-50\s*/\s*' + $PageCount + '$'
+    $gotoFiftyTwoPattern = '^ページ:\s*51-52\s*/\s*' + $PageCount + '$'
+    if (($PageCount % 2) -eq 0) {
+        $lastPagePattern = '^ページ:\s*' + ($PageCount - 1) + '-' + $PageCount + '\s*/\s*' + $PageCount + '$'
+    }
+    else {
+        $lastPagePattern = '^ページ:\s*' + $PageCount + '\s*/\s*' + $PageCount + '$'
+    }
+
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'FirstPageMenuItem'
+    $firstNavigationStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $firstPagePattern -Description '表紙単独OFF後の先頭ページ'
+    Write-Host "[成功] 表紙単独OFF後の先頭ページ: $firstNavigationStatus"
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'NextPageMenuItem'
+    $nextNavigationStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $secondPagePattern -Description '次ページ移動'
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'PreviousPageMenuItem'
+    $previousNavigationStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $firstPagePattern -Description '前ページ移動'
+    Write-Host "[成功] 先頭／次／前ページ移動: $firstNavigationStatus → $nextNavigationStatus → $previousNavigationStatus"
+
+    # 最終ページ判定中に表示モードを切り替え、古い要求が後から表示位置を上書きしないことを確認する。
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'LastPageMenuItem'
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'ViewMenuItem'
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'PageDisplayMenuItem'
+    Ensure-MenuItemChecked -MainWindow $mainWindow -AutomationId 'SinglePageMenuItem'
+    $singlePagePattern = '^ページ:\s*\d+\s*/\s*' + $PageCount + '$'
+    $singlePageStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $singlePagePattern -Description 'ページ移動中の単ページ表示への切替'
+    $singlePageExactPattern = '^' + [regex]::Escape($singlePageStatus) + '$'
+    Assert-PageStatusStable -ProcessId $process.Id -Pattern $singlePageExactPattern -Description '単ページ表示切替後のページ位置'
+
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'ViewMenuItem'
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'PageDisplayMenuItem'
+    Ensure-MenuItemChecked -MainWindow $mainWindow -AutomationId 'SpreadPageMenuItem'
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'ViewMenuItem'
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'PageDisplayMenuItem'
+    Ensure-MenuItemUnchecked -MainWindow $mainWindow -AutomationId 'CoverAloneMenuItem'
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'FirstPageMenuItem'
+    Wait-ForPageStatus -ProcessId $process.Id -Pattern $firstPagePattern -Description '見開き表示への復帰' | Out-Null
+
+    Invoke-InvalidPageNumberAndCancel -MainWindow $mainWindow -ProcessId $process.Id -PageCount $PageCount
+    Set-PageNumber -MainWindow $mainWindow -ProcessId $process.Id -PageNumber 50
+    $gotoFiftyStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $gotoFiftyPattern -Description 'ページ番号指定'
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'NextPageMenuItem'
+    $gotoNextStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $gotoFiftyTwoPattern -Description 'ページ指定後の次ページ'
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'PreviousPageMenuItem'
+    $gotoPreviousStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $gotoFiftyPattern -Description 'ページ指定後の前ページ'
+    Write-Host "[成功] ページ番号指定・前後移動: $gotoFiftyStatus → $gotoNextStatus → $gotoPreviousStatus"
+
+    # 全ページ判定を伴うページ指定・最終ページ要求へ、すぐに先頭ページ要求を重ねる。
+    # 古い非同期要求が遅れて完了しても、最新の先頭ページ位置を上書きしないことを確認する。
+    Set-PageNumber -MainWindow $mainWindow -ProcessId $process.Id -PageNumber $PageCount
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'FirstPageMenuItem'
+    Assert-PageStatusStable -ProcessId $process.Id -Pattern $firstPagePattern -Description '後続の先頭ページ要求（ページ番号指定のキャンセル）'
+
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'LastPageMenuItem'
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'FirstPageMenuItem'
+    Assert-PageStatusStable -ProcessId $process.Id -Pattern $firstPagePattern -Description '後続の先頭ページ要求（最終ページ移動のキャンセル）'
+
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'LastPageMenuItem'
+    $lastNavigationStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $lastPagePattern -Description '最終ページ移動'
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'FirstPageMenuItem'
+    $firstAfterLastStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $firstPagePattern -Description '最終ページ移動後の先頭ページ'
+    Write-Host "[成功] 最終ページ移動: $lastNavigationStatus → $firstAfterLastStatus"
+
+    $slider = Find-ByAutomationId -Parent $mainWindow -AutomationId 'PageSeekSlider'
+    if ($null -eq $slider) { throw 'ページシークスライダーが見つかりません。' }
+    $range = $slider.GetCurrentPattern([System.Windows.Automation.RangeValuePattern]::Pattern)
+    if ($range.Current.IsReadOnly) { throw 'ページシークスライダーが読み取り専用です。' }
+
+    $seekValues = @(
+        [int]($PageCount * 0.18),
+        [int]($PageCount * 0.82),
+        [int]($PageCount * 0.34),
+        [int]($PageCount * 0.91),
+        [int]($PageCount * 0.75)
+    )
+    foreach ($value in $seekValues) {
+        $range.SetValue([double][Math]::Max(2, [Math]::Min($PageCount, $value)))
+    }
+
+    # 最後の75%指定はページ番号へ正規化され、見開きではそのページを含む表示単位へ移動する。
+    # 縦長画像・表紙単独OFFなので、偶数ページ指定なら直前の奇数ページからの見開きになる。
+    $seekTargetPage = [int]($PageCount * 0.75)
+    $seekTargetPage = [Math]::Max(2, [Math]::Min($PageCount, $seekTargetPage))
+    $expectedSeekStartPage = if (($seekTargetPage % 2) -eq 0) {
+        $seekTargetPage - 1
+    }
+    else {
+        $seekTargetPage
+    }
+    $expectedSeekEndPage = [Math]::Min($expectedSeekStartPage + 1, $PageCount)
+    $expectedSeekPattern = '^ページ:\s*{0}-{1}\s*/\s*{2}$' -f $expectedSeekStartPage, $expectedSeekEndPage, $PageCount
+    $finalStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $expectedSeekPattern -Description '連続シーク後の最終指定ページを含む表示単位'
+    Assert-PageStatusStable -ProcessId $process.Id -Pattern $expectedSeekPattern -Description '高速連続シーク後の最終表示位置'
+    $fixedMoveLevels = @(
+        [pscustomobject]@{ Name = "固定移動・小"; ParentId = "FixedMoveSmallMenuItem"; ForwardId = "FixedMoveSmallForwardMenuItem"; BackwardId = "FixedMoveSmallBackwardMenuItem"; Pages = $fixedMoveCounts.Small },
+        [pscustomobject]@{ Name = "固定移動・中"; ParentId = "FixedMoveMediumMenuItem"; ForwardId = "FixedMoveMediumForwardMenuItem"; BackwardId = "FixedMoveMediumBackwardMenuItem"; Pages = $fixedMoveCounts.Medium },
+        [pscustomobject]@{ Name = "固定移動・大"; ParentId = "FixedMoveLargeMenuItem"; ForwardId = "FixedMoveLargeForwardMenuItem"; BackwardId = "FixedMoveLargeBackwardMenuItem"; Pages = $fixedMoveCounts.Large }
+    )
+    foreach ($level in $fixedMoveLevels) {
+        $beforeStatus = Wait-For -TimeoutSeconds 8 -Description "$($level.Name) 実行前のページ状態" -Condition {
+            $currentStatus = Get-CurrentPageStatusText -ProcessId $process.Id
+            if (-not [string]::IsNullOrWhiteSpace($currentStatus)) { return $currentStatus }
+            return $null
+        }
+        $beforePage = Get-PageStartNumber -StatusText $beforeStatus
+        $pageDelta = [int]$level.Pages * 2
+        if ($beforePage + $pageDelta -gt $PageCount) {
+            Write-Warning "$($level.Name) は設定枚数が大きく、テスト書庫の末尾を越えるため移動確認をスキップ"
+            continue
+        }
+
+        Invoke-NestedMenuItem -MainWindow $mainWindow -TopLevelAutomationId 'NavigationMenuItem' -ParentAutomationId $level.ParentId -ChildAutomationId $level.ForwardId
+        $expectedForwardPage = $beforePage + $pageDelta
+        $script:UiSmokeLastObservedStatus = '(未取得)'
+        try {
+            $forwardStatus = Wait-For -TimeoutSeconds 30 -Description "$($level.Name) の進む動作" -Condition {
+                $name = Get-CurrentPageStatusText -ProcessId $process.Id
+                if (-not [string]::IsNullOrWhiteSpace($name)) { $script:UiSmokeLastObservedStatus = $name }
+                $match = [regex]::Match([string]$name, "^ページ:\s*(\d+)")
+                if ($match.Success -and [int]$match.Groups[1].Value -eq $expectedForwardPage) { return $name }
+                return $null
+            }
+        }
+        catch {
+            throw "$($level.Name) の進む動作を確認できませんでした。開始=$beforeStatus / 期待ページ=$expectedForwardPage / 最終観測=$script:UiSmokeLastObservedStatus。UIA操作またはページ移動処理を確認してください。原因: $($_.Exception.Message)"
+        }
+
+        Invoke-NestedMenuItem -MainWindow $mainWindow -TopLevelAutomationId 'NavigationMenuItem' -ParentAutomationId $level.ParentId -ChildAutomationId $level.BackwardId
+        $script:UiSmokeLastObservedStatus = '(未取得)'
+        try {
+            $returnedStatus = Wait-For -TimeoutSeconds 30 -Description "$($level.Name) の戻る動作" -Condition {
+                $name = Get-CurrentPageStatusText -ProcessId $process.Id
+                if (-not [string]::IsNullOrWhiteSpace($name)) { $script:UiSmokeLastObservedStatus = $name }
+                $match = [regex]::Match([string]$name, "^ページ:\s*(\d+)")
+                if ($match.Success -and [int]$match.Groups[1].Value -eq $beforePage) { return $name }
+                return $null
+            }
+        }
+        catch {
+            throw "$($level.Name) の戻る動作を確認できませんでした。開始=$beforeStatus / 期待ページ=$beforePage / 最終観測=$script:UiSmokeLastObservedStatus。UIA操作またはページ移動処理を確認してください。原因: $($_.Exception.Message)"
+        }
+        Write-Host "[成功] $($level.Name) の進む／戻る（$($level.Pages)表示単位）: $forwardStatus → $returnedStatus"
+    }
+
+    Set-FixedMoveCounts -MainWindow $mainWindow -ProcessId $process.Id -Small $originalFixedMoveCounts.Small -Medium $originalFixedMoveCounts.Medium -Large $originalFixedMoveCounts.Large
+    $fixedMoveCountsChanged = $false
+    $restoredFixedMoveCounts = Read-FixedMoveCounts -MainWindow $mainWindow -ProcessId $process.Id
+    if ($restoredFixedMoveCounts.Small -ne $originalFixedMoveCounts.Small -or
+        $restoredFixedMoveCounts.Medium -ne $originalFixedMoveCounts.Medium -or
+        $restoredFixedMoveCounts.Large -ne $originalFixedMoveCounts.Large) {
+        throw "元の固定移動設定を復元できませんでした。"
+    }
+    Write-Host "[成功] 元の固定移動設定を復元"
+
+    Assert-NoErrorDialog -ProcessId $process.Id -Stage "固定移動"
+    Write-Host "[成功] 固定移動・小中大の進む／戻る"
+
+    Assert-NoErrorDialog -ProcessId $process.Id -Stage '連続シーク'
+    Write-Host "[成功] 見開き表示と高速連続シーク: $finalStatus"
+    Write-Host '[成功] ページ移動エラーダイアログなし'
+
+    # 最終ページ判定中に別書庫を開き、旧書庫の遅延結果が新書庫へ混入しないことを確認する。
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'LastPageMenuItem'
+    Open-TestArchive -MainWindow $mainWindow -ProcessId $process.Id -ArchivePath $alternateArchivePath
+    $alternateFirstPagePattern = '^ページ:\s*1-2\s*/\s*' + $alternatePageCount + '$'
+    $alternateLoadedStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $alternateFirstPagePattern -Description 'ページ移動中の別書庫への切替'
+    Assert-PageStatusStable -ProcessId $process.Id -Pattern $alternateFirstPagePattern -Description '別書庫切替後のページ位置'
+    Write-Host "[成功] 最終ページ移動中の書庫切替: $alternateLoadedStatus"
+
+    Invoke-ToolbarCustomizationSmokeTest -MainWindow $mainWindow -ProcessId $process.Id
+
+    if (-not $process.CloseMainWindow()) { throw 'メインウィンドウへ終了要求を送信できませんでした。' }
+    if (-not $process.WaitForExit(20000)) { throw 'アプリが20秒以内に終了しませんでした。' }
+    Write-Host '[成功] アプリ正常終了'
+
+    if (-not (Test-Path -LiteralPath $settingsFilePath -PathType Leaf)) {
+        throw "終了時にsettings.jsonが保存されていません: $settingsFilePath"
+    }
+    $savedSettings = Get-Content -LiteralPath $settingsFilePath -Raw | ConvertFrom-Json
+    if ($savedSettings.Toolbar.DisplayMode -ne 'TextOnly') {
+        throw "ツールバー表示形式がsettings.jsonへ保存されていません: $($savedSettings.Toolbar.DisplayMode)"
+    }
+    $savedThumbnailButton = @($savedSettings.Toolbar.Buttons | Where-Object { $_.CommandId -eq 'ShowThumbnails' })
+    if ($savedThumbnailButton.Count -ne 1 -or -not [bool]$savedThumbnailButton[0].IsVisible) {
+        throw 'ShowThumbnailsの表示状態がsettings.jsonへ保存されていません。'
+    }
+    Write-Host '[成功] ツールバー設定をsettings.jsonへ保存'
+}
+catch {
+    $testFailed = $true
+    throw
+}
+finally {
+    if ($fixedMoveCountsChanged -and $null -ne $originalFixedMoveCounts -and $null -ne $process) {
+        try {
+            if (-not $process.HasExited) {
+                Set-FixedMoveCounts -MainWindow $mainWindow -ProcessId $process.Id -Small $originalFixedMoveCounts.Small -Medium $originalFixedMoveCounts.Medium -Large $originalFixedMoveCounts.Large
+                $fixedMoveCountsChanged = $false
+                Write-Host "[復元] 元の固定移動設定へ戻しました"
+            }
+        }
+        catch { Write-Warning "元の固定移動設定を自動復元できませんでした。設定画面から元の値へ戻してください: $($_.Exception.Message)" }
+    }
+    if ($null -ne $process) {
+        try {
+            if (-not $process.HasExited) {
+                $process.Kill()
+                $process.WaitForExit(5000) | Out-Null
+            }
+        }
+        catch { }
+        $process.Dispose()
+    }
+
+    if ($settingsSnapshotCaptured) {
+        $settingsRestoreSucceeded = $false
+        try {
+            if (Test-Path -LiteralPath $settingsDirectory) {
+                Remove-Item -LiteralPath $settingsDirectory -Recurse -Force
+            }
+            if ($settingsDirectoryExisted) {
+                $appDataRoot = Split-Path -Parent $settingsDirectory
+                New-Item -ItemType Directory -Path $appDataRoot -Force | Out-Null
+                if (-not (Test-Path -LiteralPath $settingsBackupDirectory -PathType Container)) {
+                    throw "設定バックアップが見つかりません: $settingsBackupDirectory"
+                }
+                Copy-Item -LiteralPath $settingsBackupDirectory -Destination $appDataRoot -Recurse -Force
+            }
+            $settingsRestoreSucceeded = $true
+            Write-Host '[復元] MangaMeeyaNextの設定フォルダー全体をテスト開始前の状態へ復元'
+        }
+        catch {
+            $testFailed = $true
+            Write-Warning "設定フォルダーの自動復元に失敗しました。バックアップを削除せず保持します: $settingsBackupDirectory"
+            throw "設定フォルダーの復元に失敗しました。バックアップを手動で確認してください: $settingsBackupDirectory。原因: $($_.Exception.Message)"
+        }
+        finally {
+            if ($settingsRestoreSucceeded) {
+                $backupParent = Split-Path -Parent $settingsBackupDirectory
+                if (Test-Path -LiteralPath $backupParent) {
+                    Remove-Item -LiteralPath $backupParent -Recurse -Force -ErrorAction SilentlyContinue
+                }
+            }
+        }
+    }
+
+    if (-not $KeepArtifacts -and -not $testFailed -and (Test-Path -LiteralPath $workDirectory)) {
+        Remove-Item -LiteralPath $workDirectory -Recurse -Force
+    }
+    elseif (Test-Path -LiteralPath $workDirectory) {
+        Write-Host 'テスト用書庫を調査用に残しました。'
+    }
+}
+ },
+        [pscustomobject]@{ Name = '高さに合わせる'; Id = 'FitHeightMenuItem'; Pattern = '^倍率:\s*(?!100%$).+%
+
+    # A-10: 実ウィンドウ外形を変更し、ImageViewport_SizeChanged経由で倍率が再計算されることを確認する。
+    # 2x3テスト画像を使い、フィット3方式は十分なサイズ差で倍率表示が変化することを検証する。
+    $initialWindow = Wait-For -TimeoutSeconds 8 -Description 'A-10の初期ウィンドウ状態' -Condition {
+        foreach ($candidate in (Get-ProcessWindows -ProcessId $process.Id)) {
+            if ($candidate.Current.Name -eq 'MangaMeeya Next') { return $candidate }
+        }
+        return $null
+    }
+    $initialWindowPattern = $initialWindow.GetCurrentPattern([System.Windows.Automation.WindowPattern]::Pattern)
+    $initialWindowVisualState = $initialWindowPattern.Current.WindowVisualState
+    if ($initialWindowVisualState -eq [System.Windows.Automation.WindowVisualState]::Minimized) {
+        throw 'A-10の自動テスト開始時にメインウィンドウが最小化されています。通常表示で起動してください。'
+    }
+    if ($initialWindowVisualState -ne [System.Windows.Automation.WindowVisualState]::Normal) {
+        $initialWindowPattern.SetWindowVisualState([System.Windows.Automation.WindowVisualState]::Normal)
+        Wait-For -TimeoutSeconds 8 -Description 'A-10の通常ウィンドウ復帰' -Condition {
+            foreach ($candidate in (Get-ProcessWindows -ProcessId $process.Id)) {
+                try {
+                    $pattern = $candidate.GetCurrentPattern([System.Windows.Automation.WindowPattern]::Pattern)
+                    if ($candidate.Current.Name -eq 'MangaMeeya Next' -and
+                        $pattern.Current.WindowVisualState -eq [System.Windows.Automation.WindowVisualState]::Normal) {
+                        return $true
+                    }
+                }
+                catch { }
+            }
+            return $null
+        } | Out-Null
+    }
+    # 最大化状態からの復帰後に取得した通常矩形を基準とし、最後に元の表示状態へ戻す。
+    $initialWindowBounds = Get-CurrentWindowBounds -ProcessId $process.Id
+    $smallerWindowWidth = [Math]::Max(240, [int][Math]::Floor($initialWindowBounds.Width * 0.70))
+    $smallerWindowHeight = [Math]::Max(240, [int][Math]::Floor($initialWindowBounds.Height * 0.70))
+    if ($smallerWindowWidth -ge $initialWindowBounds.Width -or
+        $smallerWindowHeight -ge $initialWindowBounds.Height) {
+        throw "A-10のリサイズ幅を確保できません。初期サイズ=$($initialWindowBounds.Width)x$($initialWindowBounds.Height)"
+    }
+
+    foreach ($resizeCase in @(
+        [pscustomobject]@{ Name = 'ウィンドウに合わせる'; Id = 'FitWindowMenuItem'; Width = $smallerWindowWidth; Height = $smallerWindowHeight },
+        [pscustomobject]@{ Name = '幅に合わせる'; Id = 'FitWidthMenuItem'; Width = $initialWindowBounds.Width; Height = $initialWindowBounds.Height },
+        [pscustomobject]@{ Name = '高さに合わせる'; Id = 'FitHeightMenuItem'; Width = $smallerWindowWidth; Height = $smallerWindowHeight }
+    )) {
+        Expand-MenuItem -MainWindow $mainWindow -AutomationId 'ZoomMenuItem'
+        Invoke-MenuItem -MainWindow $mainWindow -AutomationId $resizeCase.Id
+        $beforeStatus = Wait-ForZoomStatus -ProcessId $process.Id -Pattern '^倍率:\s*[0-9,]+%$' -Description "$($resizeCase.Name)のリサイズ前倍率"
+        $beforePercent = [int]([regex]::Match($beforeStatus, '[0-9,]+(?=%$)').Value.Replace(',', ''))
+
+        $resizedBounds = Set-ProcessWindowSize -ProcessId $process.Id -Width $resizeCase.Width -Height $resizeCase.Height
+        $afterPercent = Wait-ForZoomChange -ProcessId $process.Id -PreviousPercent $beforePercent -Description "$($resizeCase.Name)のリサイズ後倍率再計算"
+        Write-Host "[成功] A-10 $($resizeCase.Name): $beforePercent% → $afterPercent% ($($resizedBounds.Width)x$($resizedBounds.Height))"
+    }
+
+    # 原寸表示はウィンドウサイズを変えても100%を維持し、最後に初期サイズへ戻す。
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'ZoomMenuItem'
+    Invoke-MenuItem -MainWindow $mainWindow -AutomationId 'OriginalSizeMenuItem'
+    Wait-ForZoomStatus -ProcessId $process.Id -Pattern '^倍率:\s*100%$' -Description '原寸表示のリサイズ前倍率' | Out-Null
+    Set-ProcessWindowSize -ProcessId $process.Id -Width $initialWindowBounds.Width -Height $initialWindowBounds.Height | Out-Null
+    Wait-ForZoomStatus -ProcessId $process.Id -Pattern '^倍率:\s*100%$' -Description '原寸表示のリサイズ後倍率' | Out-Null
+
+    # 指定倍率（拡大/縮小で設定したCustom）はリサイズ後も維持されることを確認する。
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'ZoomMenuItem'
+    Invoke-MenuItem -MainWindow $mainWindow -AutomationId 'ZoomInMenuItem'
+    $customBeforeStatus = Wait-ForZoomStatus -ProcessId $process.Id -Pattern '^倍率:\s*[0-9,]+%$' -Description '指定倍率のリサイズ前表示'
+    $customBeforePercent = Get-CurrentZoomPercent -ProcessId $process.Id
+    if ($null -eq $customBeforePercent -or $customBeforePercent -le 100) {
+        throw "拡大コマンドで指定倍率へ移行しませんでした。表示=$customBeforeStatus"
+    }
+    Set-ProcessWindowSize -ProcessId $process.Id -Width $smallerWindowWidth -Height $smallerWindowHeight | Out-Null
+    $customExpectedPattern = '^倍率:\s*' + [regex]::Escape($customBeforePercent.ToString()) + '%$'
+    Wait-ForZoomStatus -ProcessId $process.Id -Pattern $customExpectedPattern -Description '指定倍率の縮小リサイズ後維持' | Out-Null
+    Set-ProcessWindowSize -ProcessId $process.Id -Width $initialWindowBounds.Width -Height $initialWindowBounds.Height | Out-Null
+    Wait-ForZoomStatus -ProcessId $process.Id -Pattern $customExpectedPattern -Description '指定倍率の元サイズ復帰後維持' | Out-Null
+    Write-Host "[成功] A-10 指定倍率はリサイズ後も$customBeforePercent%を維持"
+
+    # 後続のサムネイル・ページ移動テストに影響しないよう倍率を原寸へ戻す。
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'ZoomMenuItem'
+    Invoke-MenuItem -MainWindow $mainWindow -AutomationId 'OriginalSizeMenuItem'
+    Wait-ForZoomStatus -ProcessId $process.Id -Pattern '^倍率:\s*100%$' -Description '指定倍率テスト後の原寸復帰' | Out-Null
+    if ($initialWindowVisualState -eq [System.Windows.Automation.WindowVisualState]::Maximized) {
+        $restoreWindow = Wait-For -TimeoutSeconds 8 -Description 'A-10の表示状態復元対象' -Condition {
+            foreach ($candidate in (Get-ProcessWindows -ProcessId $process.Id)) {
+                if ($candidate.Current.Name -eq 'MangaMeeya Next') { return $candidate }
+            }
+            return $null
+        }
+        $restoreWindow.GetCurrentPattern([System.Windows.Automation.WindowPattern]::Pattern).SetWindowVisualState(
+            [System.Windows.Automation.WindowVisualState]::Maximized)
+        Wait-For -TimeoutSeconds 8 -Description 'A-10の最大化状態復元' -Condition {
+            foreach ($candidate in (Get-ProcessWindows -ProcessId $process.Id)) {
+                try {
+                    $pattern = $candidate.GetCurrentPattern([System.Windows.Automation.WindowPattern]::Pattern)
+                    if ($candidate.Current.Name -eq 'MangaMeeya Next' -and
+                        $pattern.Current.WindowVisualState -eq [System.Windows.Automation.WindowVisualState]::Maximized) {
+                        return $true
+                    }
+                }
+                catch { }
+            }
+            return $null
+        } | Out-Null
+    }
+    Write-Host '[成功] A-10 原寸表示はリサイズ後も100%を維持'
+    Write-Host '[成功] A-10 初期ウィンドウサイズ・表示状態へ復元'
+
+    $thumbnailSelectionStatus = Invoke-ThumbnailSelectionSmokeTest -MainWindow $mainWindow -ProcessId $process.Id -PageCount $PageCount
+    Write-Host "[成功] MainWindow/GetImageAsync経由のサムネイル一覧・2ページ目選択: $thumbnailSelectionStatus"
+
+    $originalFixedMoveCounts = Read-FixedMoveCounts -MainWindow $mainWindow -ProcessId $process.Id
+    $fixedMoveCountsChanged = $true
+    Set-FixedMoveCounts -MainWindow $mainWindow -ProcessId $process.Id -Small 2 -Medium 4 -Large 6
+    $fixedMoveCounts = Read-FixedMoveCounts -MainWindow $mainWindow -ProcessId $process.Id
+    if ($fixedMoveCounts.Small -ne 2 -or $fixedMoveCounts.Medium -ne 4 -or $fixedMoveCounts.Large -ne 6) {
+        throw "固定移動設定の保存・再読込結果が一致しません。"
+    }
+    Write-Host "[成功] 固定移動設定の保存・再読込: 小=2 / 中=4 / 大=6"
+
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'ViewMenuItem'
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'PageDisplayMenuItem'
+    Ensure-MenuItemChecked -MainWindow $mainWindow -AutomationId 'SpreadPageMenuItem'
+
+    # 設定メニューのToggleStateだけでなく、アプリが見開きレイアウトへ反映したことも確認する。
+    # テスト画像はすべて縦長BMPなので、ページ状態が「N-N / 1200」にならなければ
+    # 固定移動の期待値（設定値×2ページ）を評価してはいけない。
+    $spreadStatus = Wait-For -TimeoutSeconds 15 -Description '見開き表示への切り替え' -Condition {
+        $status = Get-CurrentPageStatusText -ProcessId $process.Id
+        $expectedPattern = "^ページ:\s*\d+-\d+\s*/\s*$PageCount$"
+        if ($status -match $expectedPattern) { return $status }
+        return $null
+    }
+    Write-Host "[成功] 見開き表示を確認: $spreadStatus"
+
+    # ページ送りのUIイベント経路をUI Automationから通し、表示状態まで確認する。
+    # 表紙単独をOFFに固定し、全ページ縦長のテスト書庫で2ページ単位の移動を検証する。
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'ViewMenuItem'
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'PageDisplayMenuItem'
+    Ensure-MenuItemUnchecked -MainWindow $mainWindow -AutomationId 'CoverAloneMenuItem'
+    $firstPagePattern = '^ページ:\s*1-2\s*/\s*' + $PageCount + '$'
+    $secondPagePattern = '^ページ:\s*3-4\s*/\s*' + $PageCount + '$'
+    $gotoFiftyPattern = '^ページ:\s*49-50\s*/\s*' + $PageCount + '$'
+    $gotoFiftyTwoPattern = '^ページ:\s*51-52\s*/\s*' + $PageCount + '$'
+    if (($PageCount % 2) -eq 0) {
+        $lastPagePattern = '^ページ:\s*' + ($PageCount - 1) + '-' + $PageCount + '\s*/\s*' + $PageCount + '$'
+    }
+    else {
+        $lastPagePattern = '^ページ:\s*' + $PageCount + '\s*/\s*' + $PageCount + '$'
+    }
+
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'FirstPageMenuItem'
+    $firstNavigationStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $firstPagePattern -Description '表紙単独OFF後の先頭ページ'
+    Write-Host "[成功] 表紙単独OFF後の先頭ページ: $firstNavigationStatus"
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'NextPageMenuItem'
+    $nextNavigationStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $secondPagePattern -Description '次ページ移動'
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'PreviousPageMenuItem'
+    $previousNavigationStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $firstPagePattern -Description '前ページ移動'
+    Write-Host "[成功] 先頭／次／前ページ移動: $firstNavigationStatus → $nextNavigationStatus → $previousNavigationStatus"
+
+    # 最終ページ判定中に表示モードを切り替え、古い要求が後から表示位置を上書きしないことを確認する。
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'LastPageMenuItem'
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'ViewMenuItem'
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'PageDisplayMenuItem'
+    Ensure-MenuItemChecked -MainWindow $mainWindow -AutomationId 'SinglePageMenuItem'
+    $singlePagePattern = '^ページ:\s*\d+\s*/\s*' + $PageCount + '$'
+    $singlePageStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $singlePagePattern -Description 'ページ移動中の単ページ表示への切替'
+    $singlePageExactPattern = '^' + [regex]::Escape($singlePageStatus) + '$'
+    Assert-PageStatusStable -ProcessId $process.Id -Pattern $singlePageExactPattern -Description '単ページ表示切替後のページ位置'
+
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'ViewMenuItem'
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'PageDisplayMenuItem'
+    Ensure-MenuItemChecked -MainWindow $mainWindow -AutomationId 'SpreadPageMenuItem'
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'ViewMenuItem'
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'PageDisplayMenuItem'
+    Ensure-MenuItemUnchecked -MainWindow $mainWindow -AutomationId 'CoverAloneMenuItem'
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'FirstPageMenuItem'
+    Wait-ForPageStatus -ProcessId $process.Id -Pattern $firstPagePattern -Description '見開き表示への復帰' | Out-Null
+
+    Invoke-InvalidPageNumberAndCancel -MainWindow $mainWindow -ProcessId $process.Id -PageCount $PageCount
+    Set-PageNumber -MainWindow $mainWindow -ProcessId $process.Id -PageNumber 50
+    $gotoFiftyStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $gotoFiftyPattern -Description 'ページ番号指定'
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'NextPageMenuItem'
+    $gotoNextStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $gotoFiftyTwoPattern -Description 'ページ指定後の次ページ'
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'PreviousPageMenuItem'
+    $gotoPreviousStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $gotoFiftyPattern -Description 'ページ指定後の前ページ'
+    Write-Host "[成功] ページ番号指定・前後移動: $gotoFiftyStatus → $gotoNextStatus → $gotoPreviousStatus"
+
+    # 全ページ判定を伴うページ指定・最終ページ要求へ、すぐに先頭ページ要求を重ねる。
+    # 古い非同期要求が遅れて完了しても、最新の先頭ページ位置を上書きしないことを確認する。
+    Set-PageNumber -MainWindow $mainWindow -ProcessId $process.Id -PageNumber $PageCount
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'FirstPageMenuItem'
+    Assert-PageStatusStable -ProcessId $process.Id -Pattern $firstPagePattern -Description '後続の先頭ページ要求（ページ番号指定のキャンセル）'
+
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'LastPageMenuItem'
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'FirstPageMenuItem'
+    Assert-PageStatusStable -ProcessId $process.Id -Pattern $firstPagePattern -Description '後続の先頭ページ要求（最終ページ移動のキャンセル）'
+
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'LastPageMenuItem'
+    $lastNavigationStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $lastPagePattern -Description '最終ページ移動'
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'FirstPageMenuItem'
+    $firstAfterLastStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $firstPagePattern -Description '最終ページ移動後の先頭ページ'
+    Write-Host "[成功] 最終ページ移動: $lastNavigationStatus → $firstAfterLastStatus"
+
+    $slider = Find-ByAutomationId -Parent $mainWindow -AutomationId 'PageSeekSlider'
+    if ($null -eq $slider) { throw 'ページシークスライダーが見つかりません。' }
+    $range = $slider.GetCurrentPattern([System.Windows.Automation.RangeValuePattern]::Pattern)
+    if ($range.Current.IsReadOnly) { throw 'ページシークスライダーが読み取り専用です。' }
+
+    $seekValues = @(
+        [int]($PageCount * 0.18),
+        [int]($PageCount * 0.82),
+        [int]($PageCount * 0.34),
+        [int]($PageCount * 0.91),
+        [int]($PageCount * 0.75)
+    )
+    foreach ($value in $seekValues) {
+        $range.SetValue([double][Math]::Max(2, [Math]::Min($PageCount, $value)))
+    }
+
+    # 最後の75%指定はページ番号へ正規化され、見開きではそのページを含む表示単位へ移動する。
+    # 縦長画像・表紙単独OFFなので、偶数ページ指定なら直前の奇数ページからの見開きになる。
+    $seekTargetPage = [int]($PageCount * 0.75)
+    $seekTargetPage = [Math]::Max(2, [Math]::Min($PageCount, $seekTargetPage))
+    $expectedSeekStartPage = if (($seekTargetPage % 2) -eq 0) {
+        $seekTargetPage - 1
+    }
+    else {
+        $seekTargetPage
+    }
+    $expectedSeekEndPage = [Math]::Min($expectedSeekStartPage + 1, $PageCount)
+    $expectedSeekPattern = '^ページ:\s*{0}-{1}\s*/\s*{2}$' -f $expectedSeekStartPage, $expectedSeekEndPage, $PageCount
+    $finalStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $expectedSeekPattern -Description '連続シーク後の最終指定ページを含む表示単位'
+    Assert-PageStatusStable -ProcessId $process.Id -Pattern $expectedSeekPattern -Description '高速連続シーク後の最終表示位置'
+    $fixedMoveLevels = @(
+        [pscustomobject]@{ Name = "固定移動・小"; ParentId = "FixedMoveSmallMenuItem"; ForwardId = "FixedMoveSmallForwardMenuItem"; BackwardId = "FixedMoveSmallBackwardMenuItem"; Pages = $fixedMoveCounts.Small },
+        [pscustomobject]@{ Name = "固定移動・中"; ParentId = "FixedMoveMediumMenuItem"; ForwardId = "FixedMoveMediumForwardMenuItem"; BackwardId = "FixedMoveMediumBackwardMenuItem"; Pages = $fixedMoveCounts.Medium },
+        [pscustomobject]@{ Name = "固定移動・大"; ParentId = "FixedMoveLargeMenuItem"; ForwardId = "FixedMoveLargeForwardMenuItem"; BackwardId = "FixedMoveLargeBackwardMenuItem"; Pages = $fixedMoveCounts.Large }
+    )
+    foreach ($level in $fixedMoveLevels) {
+        $beforeStatus = Wait-For -TimeoutSeconds 8 -Description "$($level.Name) 実行前のページ状態" -Condition {
+            $currentStatus = Get-CurrentPageStatusText -ProcessId $process.Id
+            if (-not [string]::IsNullOrWhiteSpace($currentStatus)) { return $currentStatus }
+            return $null
+        }
+        $beforePage = Get-PageStartNumber -StatusText $beforeStatus
+        $pageDelta = [int]$level.Pages * 2
+        if ($beforePage + $pageDelta -gt $PageCount) {
+            Write-Warning "$($level.Name) は設定枚数が大きく、テスト書庫の末尾を越えるため移動確認をスキップ"
+            continue
+        }
+
+        Invoke-NestedMenuItem -MainWindow $mainWindow -TopLevelAutomationId 'NavigationMenuItem' -ParentAutomationId $level.ParentId -ChildAutomationId $level.ForwardId
+        $expectedForwardPage = $beforePage + $pageDelta
+        $script:UiSmokeLastObservedStatus = '(未取得)'
+        try {
+            $forwardStatus = Wait-For -TimeoutSeconds 30 -Description "$($level.Name) の進む動作" -Condition {
+                $name = Get-CurrentPageStatusText -ProcessId $process.Id
+                if (-not [string]::IsNullOrWhiteSpace($name)) { $script:UiSmokeLastObservedStatus = $name }
+                $match = [regex]::Match([string]$name, "^ページ:\s*(\d+)")
+                if ($match.Success -and [int]$match.Groups[1].Value -eq $expectedForwardPage) { return $name }
+                return $null
+            }
+        }
+        catch {
+            throw "$($level.Name) の進む動作を確認できませんでした。開始=$beforeStatus / 期待ページ=$expectedForwardPage / 最終観測=$script:UiSmokeLastObservedStatus。UIA操作またはページ移動処理を確認してください。原因: $($_.Exception.Message)"
+        }
+
+        Invoke-NestedMenuItem -MainWindow $mainWindow -TopLevelAutomationId 'NavigationMenuItem' -ParentAutomationId $level.ParentId -ChildAutomationId $level.BackwardId
+        $script:UiSmokeLastObservedStatus = '(未取得)'
+        try {
+            $returnedStatus = Wait-For -TimeoutSeconds 30 -Description "$($level.Name) の戻る動作" -Condition {
+                $name = Get-CurrentPageStatusText -ProcessId $process.Id
+                if (-not [string]::IsNullOrWhiteSpace($name)) { $script:UiSmokeLastObservedStatus = $name }
+                $match = [regex]::Match([string]$name, "^ページ:\s*(\d+)")
+                if ($match.Success -and [int]$match.Groups[1].Value -eq $beforePage) { return $name }
+                return $null
+            }
+        }
+        catch {
+            throw "$($level.Name) の戻る動作を確認できませんでした。開始=$beforeStatus / 期待ページ=$beforePage / 最終観測=$script:UiSmokeLastObservedStatus。UIA操作またはページ移動処理を確認してください。原因: $($_.Exception.Message)"
+        }
+        Write-Host "[成功] $($level.Name) の進む／戻る（$($level.Pages)表示単位）: $forwardStatus → $returnedStatus"
+    }
+
+    Set-FixedMoveCounts -MainWindow $mainWindow -ProcessId $process.Id -Small $originalFixedMoveCounts.Small -Medium $originalFixedMoveCounts.Medium -Large $originalFixedMoveCounts.Large
+    $fixedMoveCountsChanged = $false
+    $restoredFixedMoveCounts = Read-FixedMoveCounts -MainWindow $mainWindow -ProcessId $process.Id
+    if ($restoredFixedMoveCounts.Small -ne $originalFixedMoveCounts.Small -or
+        $restoredFixedMoveCounts.Medium -ne $originalFixedMoveCounts.Medium -or
+        $restoredFixedMoveCounts.Large -ne $originalFixedMoveCounts.Large) {
+        throw "元の固定移動設定を復元できませんでした。"
+    }
+    Write-Host "[成功] 元の固定移動設定を復元"
+
+    Assert-NoErrorDialog -ProcessId $process.Id -Stage "固定移動"
+    Write-Host "[成功] 固定移動・小中大の進む／戻る"
+
+    Assert-NoErrorDialog -ProcessId $process.Id -Stage '連続シーク'
+    Write-Host "[成功] 見開き表示と高速連続シーク: $finalStatus"
+    Write-Host '[成功] ページ移動エラーダイアログなし'
+
+    # 最終ページ判定中に別書庫を開き、旧書庫の遅延結果が新書庫へ混入しないことを確認する。
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'LastPageMenuItem'
+    Open-TestArchive -MainWindow $mainWindow -ProcessId $process.Id -ArchivePath $alternateArchivePath
+    $alternateFirstPagePattern = '^ページ:\s*1-2\s*/\s*' + $alternatePageCount + '$'
+    $alternateLoadedStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $alternateFirstPagePattern -Description 'ページ移動中の別書庫への切替'
+    Assert-PageStatusStable -ProcessId $process.Id -Pattern $alternateFirstPagePattern -Description '別書庫切替後のページ位置'
+    Write-Host "[成功] 最終ページ移動中の書庫切替: $alternateLoadedStatus"
+
+    Invoke-ToolbarCustomizationSmokeTest -MainWindow $mainWindow -ProcessId $process.Id
+
+    if (-not $process.CloseMainWindow()) { throw 'メインウィンドウへ終了要求を送信できませんでした。' }
+    if (-not $process.WaitForExit(20000)) { throw 'アプリが20秒以内に終了しませんでした。' }
+    Write-Host '[成功] アプリ正常終了'
+
+    if (-not (Test-Path -LiteralPath $settingsFilePath -PathType Leaf)) {
+        throw "終了時にsettings.jsonが保存されていません: $settingsFilePath"
+    }
+    $savedSettings = Get-Content -LiteralPath $settingsFilePath -Raw | ConvertFrom-Json
+    if ($savedSettings.Toolbar.DisplayMode -ne 'TextOnly') {
+        throw "ツールバー表示形式がsettings.jsonへ保存されていません: $($savedSettings.Toolbar.DisplayMode)"
+    }
+    $savedThumbnailButton = @($savedSettings.Toolbar.Buttons | Where-Object { $_.CommandId -eq 'ShowThumbnails' })
+    if ($savedThumbnailButton.Count -ne 1 -or -not [bool]$savedThumbnailButton[0].IsVisible) {
+        throw 'ShowThumbnailsの表示状態がsettings.jsonへ保存されていません。'
+    }
+    Write-Host '[成功] ツールバー設定をsettings.jsonへ保存'
+}
+catch {
+    $testFailed = $true
+    throw
+}
+finally {
+    if ($fixedMoveCountsChanged -and $null -ne $originalFixedMoveCounts -and $null -ne $process) {
+        try {
+            if (-not $process.HasExited) {
+                Set-FixedMoveCounts -MainWindow $mainWindow -ProcessId $process.Id -Small $originalFixedMoveCounts.Small -Medium $originalFixedMoveCounts.Medium -Large $originalFixedMoveCounts.Large
+                $fixedMoveCountsChanged = $false
+                Write-Host "[復元] 元の固定移動設定へ戻しました"
+            }
+        }
+        catch { Write-Warning "元の固定移動設定を自動復元できませんでした。設定画面から元の値へ戻してください: $($_.Exception.Message)" }
+    }
+    if ($null -ne $process) {
+        try {
+            if (-not $process.HasExited) {
+                $process.Kill()
+                $process.WaitForExit(5000) | Out-Null
+            }
+        }
+        catch { }
+        $process.Dispose()
+    }
+
+    if ($settingsSnapshotCaptured) {
+        $settingsRestoreSucceeded = $false
+        try {
+            if (Test-Path -LiteralPath $settingsDirectory) {
+                Remove-Item -LiteralPath $settingsDirectory -Recurse -Force
+            }
+            if ($settingsDirectoryExisted) {
+                $appDataRoot = Split-Path -Parent $settingsDirectory
+                New-Item -ItemType Directory -Path $appDataRoot -Force | Out-Null
+                if (-not (Test-Path -LiteralPath $settingsBackupDirectory -PathType Container)) {
+                    throw "設定バックアップが見つかりません: $settingsBackupDirectory"
+                }
+                Copy-Item -LiteralPath $settingsBackupDirectory -Destination $appDataRoot -Recurse -Force
+            }
+            $settingsRestoreSucceeded = $true
+            Write-Host '[復元] MangaMeeyaNextの設定フォルダー全体をテスト開始前の状態へ復元'
+        }
+        catch {
+            $testFailed = $true
+            Write-Warning "設定フォルダーの自動復元に失敗しました。バックアップを削除せず保持します: $settingsBackupDirectory"
+            throw "設定フォルダーの復元に失敗しました。バックアップを手動で確認してください: $settingsBackupDirectory。原因: $($_.Exception.Message)"
+        }
+        finally {
+            if ($settingsRestoreSucceeded) {
+                $backupParent = Split-Path -Parent $settingsBackupDirectory
+                if (Test-Path -LiteralPath $backupParent) {
+                    Remove-Item -LiteralPath $backupParent -Recurse -Force -ErrorAction SilentlyContinue
+                }
+            }
+        }
+    }
+
+    if (-not $KeepArtifacts -and -not $testFailed -and (Test-Path -LiteralPath $workDirectory)) {
+        Remove-Item -LiteralPath $workDirectory -Recurse -Force
+    }
+    elseif (Test-Path -LiteralPath $workDirectory) {
+        Write-Host 'テスト用書庫を調査用に残しました。'
+    }
+}
+ },
+        [pscustomobject]@{ Name = '原寸表示'; Id = 'OriginalSizeMenuItem'; Pattern = '^倍率:\s*100%
+
+    # A-10: 実ウィンドウ外形を変更し、ImageViewport_SizeChanged経由で倍率が再計算されることを確認する。
+    # 2x3テスト画像を使い、フィット3方式は十分なサイズ差で倍率表示が変化することを検証する。
+    $initialWindow = Wait-For -TimeoutSeconds 8 -Description 'A-10の初期ウィンドウ状態' -Condition {
+        foreach ($candidate in (Get-ProcessWindows -ProcessId $process.Id)) {
+            if ($candidate.Current.Name -eq 'MangaMeeya Next') { return $candidate }
+        }
+        return $null
+    }
+    $initialWindowPattern = $initialWindow.GetCurrentPattern([System.Windows.Automation.WindowPattern]::Pattern)
+    $initialWindowVisualState = $initialWindowPattern.Current.WindowVisualState
+    if ($initialWindowVisualState -eq [System.Windows.Automation.WindowVisualState]::Minimized) {
+        throw 'A-10の自動テスト開始時にメインウィンドウが最小化されています。通常表示で起動してください。'
+    }
+    if ($initialWindowVisualState -ne [System.Windows.Automation.WindowVisualState]::Normal) {
+        $initialWindowPattern.SetWindowVisualState([System.Windows.Automation.WindowVisualState]::Normal)
+        Wait-For -TimeoutSeconds 8 -Description 'A-10の通常ウィンドウ復帰' -Condition {
+            foreach ($candidate in (Get-ProcessWindows -ProcessId $process.Id)) {
+                try {
+                    $pattern = $candidate.GetCurrentPattern([System.Windows.Automation.WindowPattern]::Pattern)
+                    if ($candidate.Current.Name -eq 'MangaMeeya Next' -and
+                        $pattern.Current.WindowVisualState -eq [System.Windows.Automation.WindowVisualState]::Normal) {
+                        return $true
+                    }
+                }
+                catch { }
+            }
+            return $null
+        } | Out-Null
+    }
+    # 最大化状態からの復帰後に取得した通常矩形を基準とし、最後に元の表示状態へ戻す。
+    $initialWindowBounds = Get-CurrentWindowBounds -ProcessId $process.Id
+    $smallerWindowWidth = [Math]::Max(240, [int][Math]::Floor($initialWindowBounds.Width * 0.70))
+    $smallerWindowHeight = [Math]::Max(240, [int][Math]::Floor($initialWindowBounds.Height * 0.70))
+    if ($smallerWindowWidth -ge $initialWindowBounds.Width -or
+        $smallerWindowHeight -ge $initialWindowBounds.Height) {
+        throw "A-10のリサイズ幅を確保できません。初期サイズ=$($initialWindowBounds.Width)x$($initialWindowBounds.Height)"
+    }
+
+    foreach ($resizeCase in @(
+        [pscustomobject]@{ Name = 'ウィンドウに合わせる'; Id = 'FitWindowMenuItem'; Width = $smallerWindowWidth; Height = $smallerWindowHeight },
+        [pscustomobject]@{ Name = '幅に合わせる'; Id = 'FitWidthMenuItem'; Width = $initialWindowBounds.Width; Height = $initialWindowBounds.Height },
+        [pscustomobject]@{ Name = '高さに合わせる'; Id = 'FitHeightMenuItem'; Width = $smallerWindowWidth; Height = $smallerWindowHeight }
+    )) {
+        Expand-MenuItem -MainWindow $mainWindow -AutomationId 'ZoomMenuItem'
+        Invoke-MenuItem -MainWindow $mainWindow -AutomationId $resizeCase.Id
+        $beforeStatus = Wait-ForZoomStatus -ProcessId $process.Id -Pattern '^倍率:\s*[0-9,]+%$' -Description "$($resizeCase.Name)のリサイズ前倍率"
+        $beforePercent = [int]([regex]::Match($beforeStatus, '[0-9,]+(?=%$)').Value.Replace(',', ''))
+
+        $resizedBounds = Set-ProcessWindowSize -ProcessId $process.Id -Width $resizeCase.Width -Height $resizeCase.Height
+        $afterPercent = Wait-ForZoomChange -ProcessId $process.Id -PreviousPercent $beforePercent -Description "$($resizeCase.Name)のリサイズ後倍率再計算"
+        Write-Host "[成功] A-10 $($resizeCase.Name): $beforePercent% → $afterPercent% ($($resizedBounds.Width)x$($resizedBounds.Height))"
+    }
+
+    # 原寸表示はウィンドウサイズを変えても100%を維持し、最後に初期サイズへ戻す。
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'ZoomMenuItem'
+    Invoke-MenuItem -MainWindow $mainWindow -AutomationId 'OriginalSizeMenuItem'
+    Wait-ForZoomStatus -ProcessId $process.Id -Pattern '^倍率:\s*100%$' -Description '原寸表示のリサイズ前倍率' | Out-Null
+    Set-ProcessWindowSize -ProcessId $process.Id -Width $initialWindowBounds.Width -Height $initialWindowBounds.Height | Out-Null
+    Wait-ForZoomStatus -ProcessId $process.Id -Pattern '^倍率:\s*100%$' -Description '原寸表示のリサイズ後倍率' | Out-Null
+
+    # 指定倍率（拡大/縮小で設定したCustom）はリサイズ後も維持されることを確認する。
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'ZoomMenuItem'
+    Invoke-MenuItem -MainWindow $mainWindow -AutomationId 'ZoomInMenuItem'
+    $customBeforeStatus = Wait-ForZoomStatus -ProcessId $process.Id -Pattern '^倍率:\s*[0-9,]+%$' -Description '指定倍率のリサイズ前表示'
+    $customBeforePercent = Get-CurrentZoomPercent -ProcessId $process.Id
+    if ($null -eq $customBeforePercent -or $customBeforePercent -le 100) {
+        throw "拡大コマンドで指定倍率へ移行しませんでした。表示=$customBeforeStatus"
+    }
+    Set-ProcessWindowSize -ProcessId $process.Id -Width $smallerWindowWidth -Height $smallerWindowHeight | Out-Null
+    $customExpectedPattern = '^倍率:\s*' + [regex]::Escape($customBeforePercent.ToString()) + '%$'
+    Wait-ForZoomStatus -ProcessId $process.Id -Pattern $customExpectedPattern -Description '指定倍率の縮小リサイズ後維持' | Out-Null
+    Set-ProcessWindowSize -ProcessId $process.Id -Width $initialWindowBounds.Width -Height $initialWindowBounds.Height | Out-Null
+    Wait-ForZoomStatus -ProcessId $process.Id -Pattern $customExpectedPattern -Description '指定倍率の元サイズ復帰後維持' | Out-Null
+    Write-Host "[成功] A-10 指定倍率はリサイズ後も$customBeforePercent%を維持"
+
+    # 後続のサムネイル・ページ移動テストに影響しないよう倍率を原寸へ戻す。
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'ZoomMenuItem'
+    Invoke-MenuItem -MainWindow $mainWindow -AutomationId 'OriginalSizeMenuItem'
+    Wait-ForZoomStatus -ProcessId $process.Id -Pattern '^倍率:\s*100%$' -Description '指定倍率テスト後の原寸復帰' | Out-Null
+    if ($initialWindowVisualState -eq [System.Windows.Automation.WindowVisualState]::Maximized) {
+        $restoreWindow = Wait-For -TimeoutSeconds 8 -Description 'A-10の表示状態復元対象' -Condition {
+            foreach ($candidate in (Get-ProcessWindows -ProcessId $process.Id)) {
+                if ($candidate.Current.Name -eq 'MangaMeeya Next') { return $candidate }
+            }
+            return $null
+        }
+        $restoreWindow.GetCurrentPattern([System.Windows.Automation.WindowPattern]::Pattern).SetWindowVisualState(
+            [System.Windows.Automation.WindowVisualState]::Maximized)
+        Wait-For -TimeoutSeconds 8 -Description 'A-10の最大化状態復元' -Condition {
+            foreach ($candidate in (Get-ProcessWindows -ProcessId $process.Id)) {
+                try {
+                    $pattern = $candidate.GetCurrentPattern([System.Windows.Automation.WindowPattern]::Pattern)
+                    if ($candidate.Current.Name -eq 'MangaMeeya Next' -and
+                        $pattern.Current.WindowVisualState -eq [System.Windows.Automation.WindowVisualState]::Maximized) {
+                        return $true
+                    }
+                }
+                catch { }
+            }
+            return $null
+        } | Out-Null
+    }
+    Write-Host '[成功] A-10 原寸表示はリサイズ後も100%を維持'
+    Write-Host '[成功] A-10 初期ウィンドウサイズ・表示状態へ復元'
+
+    $thumbnailSelectionStatus = Invoke-ThumbnailSelectionSmokeTest -MainWindow $mainWindow -ProcessId $process.Id -PageCount $PageCount
+    Write-Host "[成功] MainWindow/GetImageAsync経由のサムネイル一覧・2ページ目選択: $thumbnailSelectionStatus"
+
+    $originalFixedMoveCounts = Read-FixedMoveCounts -MainWindow $mainWindow -ProcessId $process.Id
+    $fixedMoveCountsChanged = $true
+    Set-FixedMoveCounts -MainWindow $mainWindow -ProcessId $process.Id -Small 2 -Medium 4 -Large 6
+    $fixedMoveCounts = Read-FixedMoveCounts -MainWindow $mainWindow -ProcessId $process.Id
+    if ($fixedMoveCounts.Small -ne 2 -or $fixedMoveCounts.Medium -ne 4 -or $fixedMoveCounts.Large -ne 6) {
+        throw "固定移動設定の保存・再読込結果が一致しません。"
+    }
+    Write-Host "[成功] 固定移動設定の保存・再読込: 小=2 / 中=4 / 大=6"
+
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'ViewMenuItem'
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'PageDisplayMenuItem'
+    Ensure-MenuItemChecked -MainWindow $mainWindow -AutomationId 'SpreadPageMenuItem'
+
+    # 設定メニューのToggleStateだけでなく、アプリが見開きレイアウトへ反映したことも確認する。
+    # テスト画像はすべて縦長BMPなので、ページ状態が「N-N / 1200」にならなければ
+    # 固定移動の期待値（設定値×2ページ）を評価してはいけない。
+    $spreadStatus = Wait-For -TimeoutSeconds 15 -Description '見開き表示への切り替え' -Condition {
+        $status = Get-CurrentPageStatusText -ProcessId $process.Id
+        $expectedPattern = "^ページ:\s*\d+-\d+\s*/\s*$PageCount$"
+        if ($status -match $expectedPattern) { return $status }
+        return $null
+    }
+    Write-Host "[成功] 見開き表示を確認: $spreadStatus"
+
+    # ページ送りのUIイベント経路をUI Automationから通し、表示状態まで確認する。
+    # 表紙単独をOFFに固定し、全ページ縦長のテスト書庫で2ページ単位の移動を検証する。
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'ViewMenuItem'
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'PageDisplayMenuItem'
+    Ensure-MenuItemUnchecked -MainWindow $mainWindow -AutomationId 'CoverAloneMenuItem'
+    $firstPagePattern = '^ページ:\s*1-2\s*/\s*' + $PageCount + '$'
+    $secondPagePattern = '^ページ:\s*3-4\s*/\s*' + $PageCount + '$'
+    $gotoFiftyPattern = '^ページ:\s*49-50\s*/\s*' + $PageCount + '$'
+    $gotoFiftyTwoPattern = '^ページ:\s*51-52\s*/\s*' + $PageCount + '$'
+    if (($PageCount % 2) -eq 0) {
+        $lastPagePattern = '^ページ:\s*' + ($PageCount - 1) + '-' + $PageCount + '\s*/\s*' + $PageCount + '$'
+    }
+    else {
+        $lastPagePattern = '^ページ:\s*' + $PageCount + '\s*/\s*' + $PageCount + '$'
+    }
+
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'FirstPageMenuItem'
+    $firstNavigationStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $firstPagePattern -Description '表紙単独OFF後の先頭ページ'
+    Write-Host "[成功] 表紙単独OFF後の先頭ページ: $firstNavigationStatus"
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'NextPageMenuItem'
+    $nextNavigationStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $secondPagePattern -Description '次ページ移動'
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'PreviousPageMenuItem'
+    $previousNavigationStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $firstPagePattern -Description '前ページ移動'
+    Write-Host "[成功] 先頭／次／前ページ移動: $firstNavigationStatus → $nextNavigationStatus → $previousNavigationStatus"
+
+    # 最終ページ判定中に表示モードを切り替え、古い要求が後から表示位置を上書きしないことを確認する。
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'LastPageMenuItem'
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'ViewMenuItem'
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'PageDisplayMenuItem'
+    Ensure-MenuItemChecked -MainWindow $mainWindow -AutomationId 'SinglePageMenuItem'
+    $singlePagePattern = '^ページ:\s*\d+\s*/\s*' + $PageCount + '$'
+    $singlePageStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $singlePagePattern -Description 'ページ移動中の単ページ表示への切替'
+    $singlePageExactPattern = '^' + [regex]::Escape($singlePageStatus) + '$'
+    Assert-PageStatusStable -ProcessId $process.Id -Pattern $singlePageExactPattern -Description '単ページ表示切替後のページ位置'
+
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'ViewMenuItem'
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'PageDisplayMenuItem'
+    Ensure-MenuItemChecked -MainWindow $mainWindow -AutomationId 'SpreadPageMenuItem'
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'ViewMenuItem'
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'PageDisplayMenuItem'
+    Ensure-MenuItemUnchecked -MainWindow $mainWindow -AutomationId 'CoverAloneMenuItem'
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'FirstPageMenuItem'
+    Wait-ForPageStatus -ProcessId $process.Id -Pattern $firstPagePattern -Description '見開き表示への復帰' | Out-Null
+
+    Invoke-InvalidPageNumberAndCancel -MainWindow $mainWindow -ProcessId $process.Id -PageCount $PageCount
+    Set-PageNumber -MainWindow $mainWindow -ProcessId $process.Id -PageNumber 50
+    $gotoFiftyStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $gotoFiftyPattern -Description 'ページ番号指定'
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'NextPageMenuItem'
+    $gotoNextStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $gotoFiftyTwoPattern -Description 'ページ指定後の次ページ'
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'PreviousPageMenuItem'
+    $gotoPreviousStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $gotoFiftyPattern -Description 'ページ指定後の前ページ'
+    Write-Host "[成功] ページ番号指定・前後移動: $gotoFiftyStatus → $gotoNextStatus → $gotoPreviousStatus"
+
+    # 全ページ判定を伴うページ指定・最終ページ要求へ、すぐに先頭ページ要求を重ねる。
+    # 古い非同期要求が遅れて完了しても、最新の先頭ページ位置を上書きしないことを確認する。
+    Set-PageNumber -MainWindow $mainWindow -ProcessId $process.Id -PageNumber $PageCount
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'FirstPageMenuItem'
+    Assert-PageStatusStable -ProcessId $process.Id -Pattern $firstPagePattern -Description '後続の先頭ページ要求（ページ番号指定のキャンセル）'
+
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'LastPageMenuItem'
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'FirstPageMenuItem'
+    Assert-PageStatusStable -ProcessId $process.Id -Pattern $firstPagePattern -Description '後続の先頭ページ要求（最終ページ移動のキャンセル）'
+
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'LastPageMenuItem'
+    $lastNavigationStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $lastPagePattern -Description '最終ページ移動'
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'FirstPageMenuItem'
+    $firstAfterLastStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $firstPagePattern -Description '最終ページ移動後の先頭ページ'
+    Write-Host "[成功] 最終ページ移動: $lastNavigationStatus → $firstAfterLastStatus"
+
+    $slider = Find-ByAutomationId -Parent $mainWindow -AutomationId 'PageSeekSlider'
+    if ($null -eq $slider) { throw 'ページシークスライダーが見つかりません。' }
+    $range = $slider.GetCurrentPattern([System.Windows.Automation.RangeValuePattern]::Pattern)
+    if ($range.Current.IsReadOnly) { throw 'ページシークスライダーが読み取り専用です。' }
+
+    $seekValues = @(
+        [int]($PageCount * 0.18),
+        [int]($PageCount * 0.82),
+        [int]($PageCount * 0.34),
+        [int]($PageCount * 0.91),
+        [int]($PageCount * 0.75)
+    )
+    foreach ($value in $seekValues) {
+        $range.SetValue([double][Math]::Max(2, [Math]::Min($PageCount, $value)))
+    }
+
+    # 最後の75%指定はページ番号へ正規化され、見開きではそのページを含む表示単位へ移動する。
+    # 縦長画像・表紙単独OFFなので、偶数ページ指定なら直前の奇数ページからの見開きになる。
+    $seekTargetPage = [int]($PageCount * 0.75)
+    $seekTargetPage = [Math]::Max(2, [Math]::Min($PageCount, $seekTargetPage))
+    $expectedSeekStartPage = if (($seekTargetPage % 2) -eq 0) {
+        $seekTargetPage - 1
+    }
+    else {
+        $seekTargetPage
+    }
+    $expectedSeekEndPage = [Math]::Min($expectedSeekStartPage + 1, $PageCount)
+    $expectedSeekPattern = '^ページ:\s*{0}-{1}\s*/\s*{2}$' -f $expectedSeekStartPage, $expectedSeekEndPage, $PageCount
+    $finalStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $expectedSeekPattern -Description '連続シーク後の最終指定ページを含む表示単位'
+    Assert-PageStatusStable -ProcessId $process.Id -Pattern $expectedSeekPattern -Description '高速連続シーク後の最終表示位置'
+    $fixedMoveLevels = @(
+        [pscustomobject]@{ Name = "固定移動・小"; ParentId = "FixedMoveSmallMenuItem"; ForwardId = "FixedMoveSmallForwardMenuItem"; BackwardId = "FixedMoveSmallBackwardMenuItem"; Pages = $fixedMoveCounts.Small },
+        [pscustomobject]@{ Name = "固定移動・中"; ParentId = "FixedMoveMediumMenuItem"; ForwardId = "FixedMoveMediumForwardMenuItem"; BackwardId = "FixedMoveMediumBackwardMenuItem"; Pages = $fixedMoveCounts.Medium },
+        [pscustomobject]@{ Name = "固定移動・大"; ParentId = "FixedMoveLargeMenuItem"; ForwardId = "FixedMoveLargeForwardMenuItem"; BackwardId = "FixedMoveLargeBackwardMenuItem"; Pages = $fixedMoveCounts.Large }
+    )
+    foreach ($level in $fixedMoveLevels) {
+        $beforeStatus = Wait-For -TimeoutSeconds 8 -Description "$($level.Name) 実行前のページ状態" -Condition {
+            $currentStatus = Get-CurrentPageStatusText -ProcessId $process.Id
+            if (-not [string]::IsNullOrWhiteSpace($currentStatus)) { return $currentStatus }
+            return $null
+        }
+        $beforePage = Get-PageStartNumber -StatusText $beforeStatus
+        $pageDelta = [int]$level.Pages * 2
+        if ($beforePage + $pageDelta -gt $PageCount) {
+            Write-Warning "$($level.Name) は設定枚数が大きく、テスト書庫の末尾を越えるため移動確認をスキップ"
+            continue
+        }
+
+        Invoke-NestedMenuItem -MainWindow $mainWindow -TopLevelAutomationId 'NavigationMenuItem' -ParentAutomationId $level.ParentId -ChildAutomationId $level.ForwardId
+        $expectedForwardPage = $beforePage + $pageDelta
+        $script:UiSmokeLastObservedStatus = '(未取得)'
+        try {
+            $forwardStatus = Wait-For -TimeoutSeconds 30 -Description "$($level.Name) の進む動作" -Condition {
+                $name = Get-CurrentPageStatusText -ProcessId $process.Id
+                if (-not [string]::IsNullOrWhiteSpace($name)) { $script:UiSmokeLastObservedStatus = $name }
+                $match = [regex]::Match([string]$name, "^ページ:\s*(\d+)")
+                if ($match.Success -and [int]$match.Groups[1].Value -eq $expectedForwardPage) { return $name }
+                return $null
+            }
+        }
+        catch {
+            throw "$($level.Name) の進む動作を確認できませんでした。開始=$beforeStatus / 期待ページ=$expectedForwardPage / 最終観測=$script:UiSmokeLastObservedStatus。UIA操作またはページ移動処理を確認してください。原因: $($_.Exception.Message)"
+        }
+
+        Invoke-NestedMenuItem -MainWindow $mainWindow -TopLevelAutomationId 'NavigationMenuItem' -ParentAutomationId $level.ParentId -ChildAutomationId $level.BackwardId
+        $script:UiSmokeLastObservedStatus = '(未取得)'
+        try {
+            $returnedStatus = Wait-For -TimeoutSeconds 30 -Description "$($level.Name) の戻る動作" -Condition {
+                $name = Get-CurrentPageStatusText -ProcessId $process.Id
+                if (-not [string]::IsNullOrWhiteSpace($name)) { $script:UiSmokeLastObservedStatus = $name }
+                $match = [regex]::Match([string]$name, "^ページ:\s*(\d+)")
+                if ($match.Success -and [int]$match.Groups[1].Value -eq $beforePage) { return $name }
+                return $null
+            }
+        }
+        catch {
+            throw "$($level.Name) の戻る動作を確認できませんでした。開始=$beforeStatus / 期待ページ=$beforePage / 最終観測=$script:UiSmokeLastObservedStatus。UIA操作またはページ移動処理を確認してください。原因: $($_.Exception.Message)"
+        }
+        Write-Host "[成功] $($level.Name) の進む／戻る（$($level.Pages)表示単位）: $forwardStatus → $returnedStatus"
+    }
+
+    Set-FixedMoveCounts -MainWindow $mainWindow -ProcessId $process.Id -Small $originalFixedMoveCounts.Small -Medium $originalFixedMoveCounts.Medium -Large $originalFixedMoveCounts.Large
+    $fixedMoveCountsChanged = $false
+    $restoredFixedMoveCounts = Read-FixedMoveCounts -MainWindow $mainWindow -ProcessId $process.Id
+    if ($restoredFixedMoveCounts.Small -ne $originalFixedMoveCounts.Small -or
+        $restoredFixedMoveCounts.Medium -ne $originalFixedMoveCounts.Medium -or
+        $restoredFixedMoveCounts.Large -ne $originalFixedMoveCounts.Large) {
+        throw "元の固定移動設定を復元できませんでした。"
+    }
+    Write-Host "[成功] 元の固定移動設定を復元"
+
+    Assert-NoErrorDialog -ProcessId $process.Id -Stage "固定移動"
+    Write-Host "[成功] 固定移動・小中大の進む／戻る"
+
+    Assert-NoErrorDialog -ProcessId $process.Id -Stage '連続シーク'
+    Write-Host "[成功] 見開き表示と高速連続シーク: $finalStatus"
+    Write-Host '[成功] ページ移動エラーダイアログなし'
+
+    # 最終ページ判定中に別書庫を開き、旧書庫の遅延結果が新書庫へ混入しないことを確認する。
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'LastPageMenuItem'
+    Open-TestArchive -MainWindow $mainWindow -ProcessId $process.Id -ArchivePath $alternateArchivePath
+    $alternateFirstPagePattern = '^ページ:\s*1-2\s*/\s*' + $alternatePageCount + '$'
+    $alternateLoadedStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $alternateFirstPagePattern -Description 'ページ移動中の別書庫への切替'
+    Assert-PageStatusStable -ProcessId $process.Id -Pattern $alternateFirstPagePattern -Description '別書庫切替後のページ位置'
+    Write-Host "[成功] 最終ページ移動中の書庫切替: $alternateLoadedStatus"
+
+    Invoke-ToolbarCustomizationSmokeTest -MainWindow $mainWindow -ProcessId $process.Id
+
+    if (-not $process.CloseMainWindow()) { throw 'メインウィンドウへ終了要求を送信できませんでした。' }
+    if (-not $process.WaitForExit(20000)) { throw 'アプリが20秒以内に終了しませんでした。' }
+    Write-Host '[成功] アプリ正常終了'
+
+    if (-not (Test-Path -LiteralPath $settingsFilePath -PathType Leaf)) {
+        throw "終了時にsettings.jsonが保存されていません: $settingsFilePath"
+    }
+    $savedSettings = Get-Content -LiteralPath $settingsFilePath -Raw | ConvertFrom-Json
+    if ($savedSettings.Toolbar.DisplayMode -ne 'TextOnly') {
+        throw "ツールバー表示形式がsettings.jsonへ保存されていません: $($savedSettings.Toolbar.DisplayMode)"
+    }
+    $savedThumbnailButton = @($savedSettings.Toolbar.Buttons | Where-Object { $_.CommandId -eq 'ShowThumbnails' })
+    if ($savedThumbnailButton.Count -ne 1 -or -not [bool]$savedThumbnailButton[0].IsVisible) {
+        throw 'ShowThumbnailsの表示状態がsettings.jsonへ保存されていません。'
+    }
+    Write-Host '[成功] ツールバー設定をsettings.jsonへ保存'
+}
+catch {
+    $testFailed = $true
+    throw
+}
+finally {
+    if ($fixedMoveCountsChanged -and $null -ne $originalFixedMoveCounts -and $null -ne $process) {
+        try {
+            if (-not $process.HasExited) {
+                Set-FixedMoveCounts -MainWindow $mainWindow -ProcessId $process.Id -Small $originalFixedMoveCounts.Small -Medium $originalFixedMoveCounts.Medium -Large $originalFixedMoveCounts.Large
+                $fixedMoveCountsChanged = $false
+                Write-Host "[復元] 元の固定移動設定へ戻しました"
+            }
+        }
+        catch { Write-Warning "元の固定移動設定を自動復元できませんでした。設定画面から元の値へ戻してください: $($_.Exception.Message)" }
+    }
+    if ($null -ne $process) {
+        try {
+            if (-not $process.HasExited) {
+                $process.Kill()
+                $process.WaitForExit(5000) | Out-Null
+            }
+        }
+        catch { }
+        $process.Dispose()
+    }
+
+    if ($settingsSnapshotCaptured) {
+        $settingsRestoreSucceeded = $false
+        try {
+            if (Test-Path -LiteralPath $settingsDirectory) {
+                Remove-Item -LiteralPath $settingsDirectory -Recurse -Force
+            }
+            if ($settingsDirectoryExisted) {
+                $appDataRoot = Split-Path -Parent $settingsDirectory
+                New-Item -ItemType Directory -Path $appDataRoot -Force | Out-Null
+                if (-not (Test-Path -LiteralPath $settingsBackupDirectory -PathType Container)) {
+                    throw "設定バックアップが見つかりません: $settingsBackupDirectory"
+                }
+                Copy-Item -LiteralPath $settingsBackupDirectory -Destination $appDataRoot -Recurse -Force
+            }
+            $settingsRestoreSucceeded = $true
+            Write-Host '[復元] MangaMeeyaNextの設定フォルダー全体をテスト開始前の状態へ復元'
+        }
+        catch {
+            $testFailed = $true
+            Write-Warning "設定フォルダーの自動復元に失敗しました。バックアップを削除せず保持します: $settingsBackupDirectory"
+            throw "設定フォルダーの復元に失敗しました。バックアップを手動で確認してください: $settingsBackupDirectory。原因: $($_.Exception.Message)"
+        }
+        finally {
+            if ($settingsRestoreSucceeded) {
+                $backupParent = Split-Path -Parent $settingsBackupDirectory
+                if (Test-Path -LiteralPath $backupParent) {
+                    Remove-Item -LiteralPath $backupParent -Recurse -Force -ErrorAction SilentlyContinue
+                }
+            }
+        }
+    }
+
+    if (-not $KeepArtifacts -and -not $testFailed -and (Test-Path -LiteralPath $workDirectory)) {
+        Remove-Item -LiteralPath $workDirectory -Recurse -Force
+    }
+    elseif (Test-Path -LiteralPath $workDirectory) {
+        Write-Host 'テスト用書庫を調査用に残しました。'
+    }
+}
+ }
+    )) {
+        Expand-MenuItem -MainWindow $mainWindow -AutomationId 'ZoomMenuItem'
+        Invoke-MenuItem -MainWindow $mainWindow -AutomationId $zoomCase.Id
+        $zoomStatus = Wait-ForZoomStatus -ProcessId $process.Id -Pattern $zoomCase.Pattern -Description "$($zoomCase.Name)の倍率表示更新"
+        if ($zoomCase.Id -eq 'FitWidthMenuItem') {
+            $singlePageFitWidthPercent = Get-CurrentZoomPercent -ProcessId $process.Id
+        }
+        elseif ($zoomCase.Id -eq 'FitHeightMenuItem') {
+            $singlePageFitHeightPercent = Get-CurrentZoomPercent -ProcessId $process.Id
+        }
+        Write-Host "[成功] $($zoomCase.Name): $zoomStatus"
+    }
+
+    # A-10: 実ウィンドウ外形を変更し、ImageViewport_SizeChanged経由で倍率が再計算されることを確認する。
+    # 2x3テスト画像を使い、フィット3方式は十分なサイズ差で倍率表示が変化することを検証する。
+    $initialWindow = Wait-For -TimeoutSeconds 8 -Description 'A-10の初期ウィンドウ状態' -Condition {
+        foreach ($candidate in (Get-ProcessWindows -ProcessId $process.Id)) {
+            if ($candidate.Current.Name -eq 'MangaMeeya Next') { return $candidate }
+        }
+        return $null
+    }
+    $initialWindowPattern = $initialWindow.GetCurrentPattern([System.Windows.Automation.WindowPattern]::Pattern)
+    $initialWindowVisualState = $initialWindowPattern.Current.WindowVisualState
+    if ($initialWindowVisualState -eq [System.Windows.Automation.WindowVisualState]::Minimized) {
+        throw 'A-10の自動テスト開始時にメインウィンドウが最小化されています。通常表示で起動してください。'
+    }
+    if ($initialWindowVisualState -ne [System.Windows.Automation.WindowVisualState]::Normal) {
+        $initialWindowPattern.SetWindowVisualState([System.Windows.Automation.WindowVisualState]::Normal)
+        Wait-For -TimeoutSeconds 8 -Description 'A-10の通常ウィンドウ復帰' -Condition {
+            foreach ($candidate in (Get-ProcessWindows -ProcessId $process.Id)) {
+                try {
+                    $pattern = $candidate.GetCurrentPattern([System.Windows.Automation.WindowPattern]::Pattern)
+                    if ($candidate.Current.Name -eq 'MangaMeeya Next' -and
+                        $pattern.Current.WindowVisualState -eq [System.Windows.Automation.WindowVisualState]::Normal) {
+                        return $true
+                    }
+                }
+                catch { }
+            }
+            return $null
+        } | Out-Null
+    }
+    # 最大化状態からの復帰後に取得した通常矩形を基準とし、最後に元の表示状態へ戻す。
+    $initialWindowBounds = Get-CurrentWindowBounds -ProcessId $process.Id
+    $smallerWindowWidth = [Math]::Max(240, [int][Math]::Floor($initialWindowBounds.Width * 0.70))
+    $smallerWindowHeight = [Math]::Max(240, [int][Math]::Floor($initialWindowBounds.Height * 0.70))
+    if ($smallerWindowWidth -ge $initialWindowBounds.Width -or
+        $smallerWindowHeight -ge $initialWindowBounds.Height) {
+        throw "A-10のリサイズ幅を確保できません。初期サイズ=$($initialWindowBounds.Width)x$($initialWindowBounds.Height)"
+    }
+
+    foreach ($resizeCase in @(
+        [pscustomobject]@{ Name = 'ウィンドウに合わせる'; Id = 'FitWindowMenuItem'; Width = $smallerWindowWidth; Height = $smallerWindowHeight },
+        [pscustomobject]@{ Name = '幅に合わせる'; Id = 'FitWidthMenuItem'; Width = $initialWindowBounds.Width; Height = $initialWindowBounds.Height },
+        [pscustomobject]@{ Name = '高さに合わせる'; Id = 'FitHeightMenuItem'; Width = $smallerWindowWidth; Height = $smallerWindowHeight }
+    )) {
+        Expand-MenuItem -MainWindow $mainWindow -AutomationId 'ZoomMenuItem'
+        Invoke-MenuItem -MainWindow $mainWindow -AutomationId $resizeCase.Id
+        $beforeStatus = Wait-ForZoomStatus -ProcessId $process.Id -Pattern '^倍率:\s*[0-9,]+%$' -Description "$($resizeCase.Name)のリサイズ前倍率"
+        $beforePercent = [int]([regex]::Match($beforeStatus, '[0-9,]+(?=%$)').Value.Replace(',', ''))
+
+        $resizedBounds = Set-ProcessWindowSize -ProcessId $process.Id -Width $resizeCase.Width -Height $resizeCase.Height
+        $afterPercent = Wait-ForZoomChange -ProcessId $process.Id -PreviousPercent $beforePercent -Description "$($resizeCase.Name)のリサイズ後倍率再計算"
+        Write-Host "[成功] A-10 $($resizeCase.Name): $beforePercent% → $afterPercent% ($($resizedBounds.Width)x$($resizedBounds.Height))"
+    }
+
+    # 原寸表示はウィンドウサイズを変えても100%を維持し、最後に初期サイズへ戻す。
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'ZoomMenuItem'
+    Invoke-MenuItem -MainWindow $mainWindow -AutomationId 'OriginalSizeMenuItem'
+    Wait-ForZoomStatus -ProcessId $process.Id -Pattern '^倍率:\s*100%$' -Description '原寸表示のリサイズ前倍率' | Out-Null
+    Set-ProcessWindowSize -ProcessId $process.Id -Width $initialWindowBounds.Width -Height $initialWindowBounds.Height | Out-Null
+    Wait-ForZoomStatus -ProcessId $process.Id -Pattern '^倍率:\s*100%$' -Description '原寸表示のリサイズ後倍率' | Out-Null
+
+    # 指定倍率（拡大/縮小で設定したCustom）はリサイズ後も維持されることを確認する。
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'ZoomMenuItem'
+    Invoke-MenuItem -MainWindow $mainWindow -AutomationId 'ZoomInMenuItem'
+    $customBeforeStatus = Wait-ForZoomStatus -ProcessId $process.Id -Pattern '^倍率:\s*[0-9,]+%$' -Description '指定倍率のリサイズ前表示'
+    $customBeforePercent = Get-CurrentZoomPercent -ProcessId $process.Id
+    if ($null -eq $customBeforePercent -or $customBeforePercent -le 100) {
+        throw "拡大コマンドで指定倍率へ移行しませんでした。表示=$customBeforeStatus"
+    }
+    Set-ProcessWindowSize -ProcessId $process.Id -Width $smallerWindowWidth -Height $smallerWindowHeight | Out-Null
+    $customExpectedPattern = '^倍率:\s*' + [regex]::Escape($customBeforePercent.ToString()) + '%$'
+    Wait-ForZoomStatus -ProcessId $process.Id -Pattern $customExpectedPattern -Description '指定倍率の縮小リサイズ後維持' | Out-Null
+    Set-ProcessWindowSize -ProcessId $process.Id -Width $initialWindowBounds.Width -Height $initialWindowBounds.Height | Out-Null
+    Wait-ForZoomStatus -ProcessId $process.Id -Pattern $customExpectedPattern -Description '指定倍率の元サイズ復帰後維持' | Out-Null
+    Write-Host "[成功] A-10 指定倍率はリサイズ後も$customBeforePercent%を維持"
+
+    # 後続のサムネイル・ページ移動テストに影響しないよう倍率を原寸へ戻す。
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'ZoomMenuItem'
+    Invoke-MenuItem -MainWindow $mainWindow -AutomationId 'OriginalSizeMenuItem'
+    Wait-ForZoomStatus -ProcessId $process.Id -Pattern '^倍率:\s*100%$' -Description '指定倍率テスト後の原寸復帰' | Out-Null
+    if ($initialWindowVisualState -eq [System.Windows.Automation.WindowVisualState]::Maximized) {
+        $restoreWindow = Wait-For -TimeoutSeconds 8 -Description 'A-10の表示状態復元対象' -Condition {
+            foreach ($candidate in (Get-ProcessWindows -ProcessId $process.Id)) {
+                if ($candidate.Current.Name -eq 'MangaMeeya Next') { return $candidate }
+            }
+            return $null
+        }
+        $restoreWindow.GetCurrentPattern([System.Windows.Automation.WindowPattern]::Pattern).SetWindowVisualState(
+            [System.Windows.Automation.WindowVisualState]::Maximized)
+        Wait-For -TimeoutSeconds 8 -Description 'A-10の最大化状態復元' -Condition {
+            foreach ($candidate in (Get-ProcessWindows -ProcessId $process.Id)) {
+                try {
+                    $pattern = $candidate.GetCurrentPattern([System.Windows.Automation.WindowPattern]::Pattern)
+                    if ($candidate.Current.Name -eq 'MangaMeeya Next' -and
+                        $pattern.Current.WindowVisualState -eq [System.Windows.Automation.WindowVisualState]::Maximized) {
+                        return $true
+                    }
+                }
+                catch { }
+            }
+            return $null
+        } | Out-Null
+    }
+    Write-Host '[成功] A-10 原寸表示はリサイズ後も100%を維持'
+    Write-Host '[成功] A-10 初期ウィンドウサイズ・表示状態へ復元'
+
+    $thumbnailSelectionStatus = Invoke-ThumbnailSelectionSmokeTest -MainWindow $mainWindow -ProcessId $process.Id -PageCount $PageCount
+    Write-Host "[成功] MainWindow/GetImageAsync経由のサムネイル一覧・2ページ目選択: $thumbnailSelectionStatus"
+
+    $originalFixedMoveCounts = Read-FixedMoveCounts -MainWindow $mainWindow -ProcessId $process.Id
+    $fixedMoveCountsChanged = $true
+    Set-FixedMoveCounts -MainWindow $mainWindow -ProcessId $process.Id -Small 2 -Medium 4 -Large 6
+    $fixedMoveCounts = Read-FixedMoveCounts -MainWindow $mainWindow -ProcessId $process.Id
+    if ($fixedMoveCounts.Small -ne 2 -or $fixedMoveCounts.Medium -ne 4 -or $fixedMoveCounts.Large -ne 6) {
+        throw "固定移動設定の保存・再読込結果が一致しません。"
+    }
+    Write-Host "[成功] 固定移動設定の保存・再読込: 小=2 / 中=4 / 大=6"
+
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'ViewMenuItem'
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'PageDisplayMenuItem'
+    Ensure-MenuItemChecked -MainWindow $mainWindow -AutomationId 'SpreadPageMenuItem'
+
+    # 設定メニューのToggleStateだけでなく、アプリが見開きレイアウトへ反映したことも確認する。
+    # テスト画像はすべて縦長BMPなので、ページ状態が「N-N / 1200」にならなければ
+    # 固定移動の期待値（設定値×2ページ）を評価してはいけない。
+    $spreadStatus = Wait-For -TimeoutSeconds 15 -Description '見開き表示への切り替え' -Condition {
+        $status = Get-CurrentPageStatusText -ProcessId $process.Id
+        $expectedPattern = "^ページ:\s*\d+-\d+\s*/\s*$PageCount$"
+        if ($status -match $expectedPattern) { return $status }
+        return $null
+    }
+    Write-Host "[成功] 見開き表示を確認: $spreadStatus"
+
+    # ページ送りのUIイベント経路をUI Automationから通し、表示状態まで確認する。
+    # 表紙単独をOFFに固定し、全ページ縦長のテスト書庫で2ページ単位の移動を検証する。
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'ViewMenuItem'
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'PageDisplayMenuItem'
+    Ensure-MenuItemUnchecked -MainWindow $mainWindow -AutomationId 'CoverAloneMenuItem'
+    $firstPagePattern = '^ページ:\s*1-2\s*/\s*' + $PageCount + '$'
+    $secondPagePattern = '^ページ:\s*3-4\s*/\s*' + $PageCount + '$'
+    $gotoFiftyPattern = '^ページ:\s*49-50\s*/\s*' + $PageCount + '$'
+    $gotoFiftyTwoPattern = '^ページ:\s*51-52\s*/\s*' + $PageCount + '$'
+    if (($PageCount % 2) -eq 0) {
+        $lastPagePattern = '^ページ:\s*' + ($PageCount - 1) + '-' + $PageCount + '\s*/\s*' + $PageCount + '$'
+    }
+    else {
+        $lastPagePattern = '^ページ:\s*' + $PageCount + '\s*/\s*' + $PageCount + '$'
+    }
+
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'FirstPageMenuItem'
+    $firstNavigationStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $firstPagePattern -Description '表紙単独OFF後の先頭ページ'
+    Write-Host "[成功] 表紙単独OFF後の先頭ページ: $firstNavigationStatus"
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'NextPageMenuItem'
+    $nextNavigationStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $secondPagePattern -Description '次ページ移動'
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'PreviousPageMenuItem'
+    $previousNavigationStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $firstPagePattern -Description '前ページ移動'
+    Write-Host "[成功] 先頭／次／前ページ移動: $firstNavigationStatus → $nextNavigationStatus → $previousNavigationStatus"
+
+    # 最終ページ判定中に表示モードを切り替え、古い要求が後から表示位置を上書きしないことを確認する。
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'LastPageMenuItem'
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'ViewMenuItem'
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'PageDisplayMenuItem'
+    Ensure-MenuItemChecked -MainWindow $mainWindow -AutomationId 'SinglePageMenuItem'
+    $singlePagePattern = '^ページ:\s*\d+\s*/\s*' + $PageCount + '$'
+    $singlePageStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $singlePagePattern -Description 'ページ移動中の単ページ表示への切替'
+    $singlePageExactPattern = '^' + [regex]::Escape($singlePageStatus) + '$'
+    Assert-PageStatusStable -ProcessId $process.Id -Pattern $singlePageExactPattern -Description '単ページ表示切替後のページ位置'
+
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'ViewMenuItem'
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'PageDisplayMenuItem'
+    Ensure-MenuItemChecked -MainWindow $mainWindow -AutomationId 'SpreadPageMenuItem'
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'ViewMenuItem'
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'PageDisplayMenuItem'
+    Ensure-MenuItemUnchecked -MainWindow $mainWindow -AutomationId 'CoverAloneMenuItem'
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'FirstPageMenuItem'
+    Wait-ForPageStatus -ProcessId $process.Id -Pattern $firstPagePattern -Description '見開き表示への復帰' | Out-Null
+
+    Invoke-InvalidPageNumberAndCancel -MainWindow $mainWindow -ProcessId $process.Id -PageCount $PageCount
+    Set-PageNumber -MainWindow $mainWindow -ProcessId $process.Id -PageNumber 50
+    $gotoFiftyStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $gotoFiftyPattern -Description 'ページ番号指定'
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'NextPageMenuItem'
+    $gotoNextStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $gotoFiftyTwoPattern -Description 'ページ指定後の次ページ'
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'PreviousPageMenuItem'
+    $gotoPreviousStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $gotoFiftyPattern -Description 'ページ指定後の前ページ'
+    Write-Host "[成功] ページ番号指定・前後移動: $gotoFiftyStatus → $gotoNextStatus → $gotoPreviousStatus"
+
+    # 全ページ判定を伴うページ指定・最終ページ要求へ、すぐに先頭ページ要求を重ねる。
+    # 古い非同期要求が遅れて完了しても、最新の先頭ページ位置を上書きしないことを確認する。
+    Set-PageNumber -MainWindow $mainWindow -ProcessId $process.Id -PageNumber $PageCount
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'FirstPageMenuItem'
+    Assert-PageStatusStable -ProcessId $process.Id -Pattern $firstPagePattern -Description '後続の先頭ページ要求（ページ番号指定のキャンセル）'
+
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'LastPageMenuItem'
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'FirstPageMenuItem'
+    Assert-PageStatusStable -ProcessId $process.Id -Pattern $firstPagePattern -Description '後続の先頭ページ要求（最終ページ移動のキャンセル）'
+
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'LastPageMenuItem'
+    $lastNavigationStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $lastPagePattern -Description '最終ページ移動'
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'FirstPageMenuItem'
+    $firstAfterLastStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $firstPagePattern -Description '最終ページ移動後の先頭ページ'
+    Write-Host "[成功] 最終ページ移動: $lastNavigationStatus → $firstAfterLastStatus"
+
+    $slider = Find-ByAutomationId -Parent $mainWindow -AutomationId 'PageSeekSlider'
+    if ($null -eq $slider) { throw 'ページシークスライダーが見つかりません。' }
+    $range = $slider.GetCurrentPattern([System.Windows.Automation.RangeValuePattern]::Pattern)
+    if ($range.Current.IsReadOnly) { throw 'ページシークスライダーが読み取り専用です。' }
+
+    $seekValues = @(
+        [int]($PageCount * 0.18),
+        [int]($PageCount * 0.82),
+        [int]($PageCount * 0.34),
+        [int]($PageCount * 0.91),
+        [int]($PageCount * 0.75)
+    )
+    foreach ($value in $seekValues) {
+        $range.SetValue([double][Math]::Max(2, [Math]::Min($PageCount, $value)))
+    }
+
+    # 最後の75%指定はページ番号へ正規化され、見開きではそのページを含む表示単位へ移動する。
+    # 縦長画像・表紙単独OFFなので、偶数ページ指定なら直前の奇数ページからの見開きになる。
+    $seekTargetPage = [int]($PageCount * 0.75)
+    $seekTargetPage = [Math]::Max(2, [Math]::Min($PageCount, $seekTargetPage))
+    $expectedSeekStartPage = if (($seekTargetPage % 2) -eq 0) {
+        $seekTargetPage - 1
+    }
+    else {
+        $seekTargetPage
+    }
+    $expectedSeekEndPage = [Math]::Min($expectedSeekStartPage + 1, $PageCount)
+    $expectedSeekPattern = '^ページ:\s*{0}-{1}\s*/\s*{2}$' -f $expectedSeekStartPage, $expectedSeekEndPage, $PageCount
+    $finalStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $expectedSeekPattern -Description '連続シーク後の最終指定ページを含む表示単位'
+    Assert-PageStatusStable -ProcessId $process.Id -Pattern $expectedSeekPattern -Description '高速連続シーク後の最終表示位置'
+    $fixedMoveLevels = @(
+        [pscustomobject]@{ Name = "固定移動・小"; ParentId = "FixedMoveSmallMenuItem"; ForwardId = "FixedMoveSmallForwardMenuItem"; BackwardId = "FixedMoveSmallBackwardMenuItem"; Pages = $fixedMoveCounts.Small },
+        [pscustomobject]@{ Name = "固定移動・中"; ParentId = "FixedMoveMediumMenuItem"; ForwardId = "FixedMoveMediumForwardMenuItem"; BackwardId = "FixedMoveMediumBackwardMenuItem"; Pages = $fixedMoveCounts.Medium },
+        [pscustomobject]@{ Name = "固定移動・大"; ParentId = "FixedMoveLargeMenuItem"; ForwardId = "FixedMoveLargeForwardMenuItem"; BackwardId = "FixedMoveLargeBackwardMenuItem"; Pages = $fixedMoveCounts.Large }
+    )
+    foreach ($level in $fixedMoveLevels) {
+        $beforeStatus = Wait-For -TimeoutSeconds 8 -Description "$($level.Name) 実行前のページ状態" -Condition {
+            $currentStatus = Get-CurrentPageStatusText -ProcessId $process.Id
+            if (-not [string]::IsNullOrWhiteSpace($currentStatus)) { return $currentStatus }
+            return $null
+        }
+        $beforePage = Get-PageStartNumber -StatusText $beforeStatus
+        $pageDelta = [int]$level.Pages * 2
+        if ($beforePage + $pageDelta -gt $PageCount) {
+            Write-Warning "$($level.Name) は設定枚数が大きく、テスト書庫の末尾を越えるため移動確認をスキップ"
+            continue
+        }
+
+        Invoke-NestedMenuItem -MainWindow $mainWindow -TopLevelAutomationId 'NavigationMenuItem' -ParentAutomationId $level.ParentId -ChildAutomationId $level.ForwardId
+        $expectedForwardPage = $beforePage + $pageDelta
+        $script:UiSmokeLastObservedStatus = '(未取得)'
+        try {
+            $forwardStatus = Wait-For -TimeoutSeconds 30 -Description "$($level.Name) の進む動作" -Condition {
+                $name = Get-CurrentPageStatusText -ProcessId $process.Id
+                if (-not [string]::IsNullOrWhiteSpace($name)) { $script:UiSmokeLastObservedStatus = $name }
+                $match = [regex]::Match([string]$name, "^ページ:\s*(\d+)")
+                if ($match.Success -and [int]$match.Groups[1].Value -eq $expectedForwardPage) { return $name }
+                return $null
+            }
+        }
+        catch {
+            throw "$($level.Name) の進む動作を確認できませんでした。開始=$beforeStatus / 期待ページ=$expectedForwardPage / 最終観測=$script:UiSmokeLastObservedStatus。UIA操作またはページ移動処理を確認してください。原因: $($_.Exception.Message)"
+        }
+
+        Invoke-NestedMenuItem -MainWindow $mainWindow -TopLevelAutomationId 'NavigationMenuItem' -ParentAutomationId $level.ParentId -ChildAutomationId $level.BackwardId
+        $script:UiSmokeLastObservedStatus = '(未取得)'
+        try {
+            $returnedStatus = Wait-For -TimeoutSeconds 30 -Description "$($level.Name) の戻る動作" -Condition {
+                $name = Get-CurrentPageStatusText -ProcessId $process.Id
+                if (-not [string]::IsNullOrWhiteSpace($name)) { $script:UiSmokeLastObservedStatus = $name }
+                $match = [regex]::Match([string]$name, "^ページ:\s*(\d+)")
+                if ($match.Success -and [int]$match.Groups[1].Value -eq $beforePage) { return $name }
+                return $null
+            }
+        }
+        catch {
+            throw "$($level.Name) の戻る動作を確認できませんでした。開始=$beforeStatus / 期待ページ=$beforePage / 最終観測=$script:UiSmokeLastObservedStatus。UIA操作またはページ移動処理を確認してください。原因: $($_.Exception.Message)"
+        }
+        Write-Host "[成功] $($level.Name) の進む／戻る（$($level.Pages)表示単位）: $forwardStatus → $returnedStatus"
+    }
+
+    Set-FixedMoveCounts -MainWindow $mainWindow -ProcessId $process.Id -Small $originalFixedMoveCounts.Small -Medium $originalFixedMoveCounts.Medium -Large $originalFixedMoveCounts.Large
+    $fixedMoveCountsChanged = $false
+    $restoredFixedMoveCounts = Read-FixedMoveCounts -MainWindow $mainWindow -ProcessId $process.Id
+    if ($restoredFixedMoveCounts.Small -ne $originalFixedMoveCounts.Small -or
+        $restoredFixedMoveCounts.Medium -ne $originalFixedMoveCounts.Medium -or
+        $restoredFixedMoveCounts.Large -ne $originalFixedMoveCounts.Large) {
+        throw "元の固定移動設定を復元できませんでした。"
+    }
+    Write-Host "[成功] 元の固定移動設定を復元"
+
+    Assert-NoErrorDialog -ProcessId $process.Id -Stage "固定移動"
+    Write-Host "[成功] 固定移動・小中大の進む／戻る"
+
+    Assert-NoErrorDialog -ProcessId $process.Id -Stage '連続シーク'
+    Write-Host "[成功] 見開き表示と高速連続シーク: $finalStatus"
+    Write-Host '[成功] ページ移動エラーダイアログなし'
+
+    # 最終ページ判定中に別書庫を開き、旧書庫の遅延結果が新書庫へ混入しないことを確認する。
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'LastPageMenuItem'
+    Open-TestArchive -MainWindow $mainWindow -ProcessId $process.Id -ArchivePath $alternateArchivePath
+    $alternateFirstPagePattern = '^ページ:\s*1-2\s*/\s*' + $alternatePageCount + '$'
+    $alternateLoadedStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $alternateFirstPagePattern -Description 'ページ移動中の別書庫への切替'
+    Assert-PageStatusStable -ProcessId $process.Id -Pattern $alternateFirstPagePattern -Description '別書庫切替後のページ位置'
+    Write-Host "[成功] 最終ページ移動中の書庫切替: $alternateLoadedStatus"
+
+    Invoke-ToolbarCustomizationSmokeTest -MainWindow $mainWindow -ProcessId $process.Id
+
+    if (-not $process.CloseMainWindow()) { throw 'メインウィンドウへ終了要求を送信できませんでした。' }
+    if (-not $process.WaitForExit(20000)) { throw 'アプリが20秒以内に終了しませんでした。' }
+    Write-Host '[成功] アプリ正常終了'
+
+    if (-not (Test-Path -LiteralPath $settingsFilePath -PathType Leaf)) {
+        throw "終了時にsettings.jsonが保存されていません: $settingsFilePath"
+    }
+    $savedSettings = Get-Content -LiteralPath $settingsFilePath -Raw | ConvertFrom-Json
+    if ($savedSettings.Toolbar.DisplayMode -ne 'TextOnly') {
+        throw "ツールバー表示形式がsettings.jsonへ保存されていません: $($savedSettings.Toolbar.DisplayMode)"
+    }
+    $savedThumbnailButton = @($savedSettings.Toolbar.Buttons | Where-Object { $_.CommandId -eq 'ShowThumbnails' })
+    if ($savedThumbnailButton.Count -ne 1 -or -not [bool]$savedThumbnailButton[0].IsVisible) {
+        throw 'ShowThumbnailsの表示状態がsettings.jsonへ保存されていません。'
+    }
+    Write-Host '[成功] ツールバー設定をsettings.jsonへ保存'
+}
+catch {
+    $testFailed = $true
+    throw
+}
+finally {
+    if ($fixedMoveCountsChanged -and $null -ne $originalFixedMoveCounts -and $null -ne $process) {
+        try {
+            if (-not $process.HasExited) {
+                Set-FixedMoveCounts -MainWindow $mainWindow -ProcessId $process.Id -Small $originalFixedMoveCounts.Small -Medium $originalFixedMoveCounts.Medium -Large $originalFixedMoveCounts.Large
+                $fixedMoveCountsChanged = $false
+                Write-Host "[復元] 元の固定移動設定へ戻しました"
+            }
+        }
+        catch { Write-Warning "元の固定移動設定を自動復元できませんでした。設定画面から元の値へ戻してください: $($_.Exception.Message)" }
+    }
+    if ($null -ne $process) {
+        try {
+            if (-not $process.HasExited) {
+                $process.Kill()
+                $process.WaitForExit(5000) | Out-Null
+            }
+        }
+        catch { }
+        $process.Dispose()
+    }
+
+    if ($settingsSnapshotCaptured) {
+        $settingsRestoreSucceeded = $false
+        try {
+            if (Test-Path -LiteralPath $settingsDirectory) {
+                Remove-Item -LiteralPath $settingsDirectory -Recurse -Force
+            }
+            if ($settingsDirectoryExisted) {
+                $appDataRoot = Split-Path -Parent $settingsDirectory
+                New-Item -ItemType Directory -Path $appDataRoot -Force | Out-Null
+                if (-not (Test-Path -LiteralPath $settingsBackupDirectory -PathType Container)) {
+                    throw "設定バックアップが見つかりません: $settingsBackupDirectory"
+                }
+                Copy-Item -LiteralPath $settingsBackupDirectory -Destination $appDataRoot -Recurse -Force
+            }
+            $settingsRestoreSucceeded = $true
+            Write-Host '[復元] MangaMeeyaNextの設定フォルダー全体をテスト開始前の状態へ復元'
+        }
+        catch {
+            $testFailed = $true
+            Write-Warning "設定フォルダーの自動復元に失敗しました。バックアップを削除せず保持します: $settingsBackupDirectory"
+            throw "設定フォルダーの復元に失敗しました。バックアップを手動で確認してください: $settingsBackupDirectory。原因: $($_.Exception.Message)"
+        }
+        finally {
+            if ($settingsRestoreSucceeded) {
+                $backupParent = Split-Path -Parent $settingsBackupDirectory
+                if (Test-Path -LiteralPath $backupParent) {
+                    Remove-Item -LiteralPath $backupParent -Recurse -Force -ErrorAction SilentlyContinue
+                }
+            }
+        }
+    }
+
+    if (-not $KeepArtifacts -and -not $testFailed -and (Test-Path -LiteralPath $workDirectory)) {
+        Remove-Item -LiteralPath $workDirectory -Recurse -Force
+    }
+    elseif (Test-Path -LiteralPath $workDirectory) {
+        Write-Host 'テスト用書庫を調査用に残しました。'
+    }
+}
+ -Description '見開き倍率テスト後の原寸復帰' | Out-Null
+
+    # ページ送りのUIイベント経路をUI Automationから通し、表示状態まで確認する。
+    # 表紙単独をOFFに固定し、全ページ縦長のテスト書庫で2ページ単位の移動を検証する。
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'ViewMenuItem'
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'PageDisplayMenuItem'
+    Ensure-MenuItemUnchecked -MainWindow $mainWindow -AutomationId 'CoverAloneMenuItem'
+    $firstPagePattern = '^ページ:\s*1-2\s*/\s*' + $PageCount + '$'
+    $secondPagePattern = '^ページ:\s*3-4\s*/\s*' + $PageCount + '$'
+    $gotoFiftyPattern = '^ページ:\s*49-50\s*/\s*' + $PageCount + '$'
+    $gotoFiftyTwoPattern = '^ページ:\s*51-52\s*/\s*' + $PageCount + '$'
+    if (($PageCount % 2) -eq 0) {
+        $lastPagePattern = '^ページ:\s*' + ($PageCount - 1) + '-' + $PageCount + '\s*/\s*' + $PageCount + '$'
+    }
+    else {
+        $lastPagePattern = '^ページ:\s*' + $PageCount + '\s*/\s*' + $PageCount + '$'
+    }
+
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'FirstPageMenuItem'
+    $firstNavigationStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $firstPagePattern -Description '表紙単独OFF後の先頭ページ'
+    Write-Host "[成功] 表紙単独OFF後の先頭ページ: $firstNavigationStatus"
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'NextPageMenuItem'
+    $nextNavigationStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $secondPagePattern -Description '次ページ移動'
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'PreviousPageMenuItem'
+    $previousNavigationStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $firstPagePattern -Description '前ページ移動'
+    Write-Host "[成功] 先頭／次／前ページ移動: $firstNavigationStatus → $nextNavigationStatus → $previousNavigationStatus"
+
+    # 最終ページ判定中に表示モードを切り替え、古い要求が後から表示位置を上書きしないことを確認する。
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'LastPageMenuItem'
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'ViewMenuItem'
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'PageDisplayMenuItem'
+    Ensure-MenuItemChecked -MainWindow $mainWindow -AutomationId 'SinglePageMenuItem'
+    $singlePagePattern = '^ページ:\s*\d+\s*/\s*' + $PageCount + '$'
+    $singlePageStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $singlePagePattern -Description 'ページ移動中の単ページ表示への切替'
+    $singlePageExactPattern = '^' + [regex]::Escape($singlePageStatus) + '$'
+    Assert-PageStatusStable -ProcessId $process.Id -Pattern $singlePageExactPattern -Description '単ページ表示切替後のページ位置'
+
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'ViewMenuItem'
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'PageDisplayMenuItem'
+    Ensure-MenuItemChecked -MainWindow $mainWindow -AutomationId 'SpreadPageMenuItem'
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'ViewMenuItem'
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'PageDisplayMenuItem'
+    Ensure-MenuItemUnchecked -MainWindow $mainWindow -AutomationId 'CoverAloneMenuItem'
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'FirstPageMenuItem'
+    Wait-ForPageStatus -ProcessId $process.Id -Pattern $firstPagePattern -Description '見開き表示への復帰' | Out-Null
+
+    Invoke-InvalidPageNumberAndCancel -MainWindow $mainWindow -ProcessId $process.Id -PageCount $PageCount
+    Set-PageNumber -MainWindow $mainWindow -ProcessId $process.Id -PageNumber 50
+    $gotoFiftyStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $gotoFiftyPattern -Description 'ページ番号指定'
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'NextPageMenuItem'
+    $gotoNextStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $gotoFiftyTwoPattern -Description 'ページ指定後の次ページ'
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'PreviousPageMenuItem'
+    $gotoPreviousStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $gotoFiftyPattern -Description 'ページ指定後の前ページ'
+    Write-Host "[成功] ページ番号指定・前後移動: $gotoFiftyStatus → $gotoNextStatus → $gotoPreviousStatus"
+
+    # 全ページ判定を伴うページ指定・最終ページ要求へ、すぐに先頭ページ要求を重ねる。
+    # 古い非同期要求が遅れて完了しても、最新の先頭ページ位置を上書きしないことを確認する。
+    Set-PageNumber -MainWindow $mainWindow -ProcessId $process.Id -PageNumber $PageCount
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'FirstPageMenuItem'
+    Assert-PageStatusStable -ProcessId $process.Id -Pattern $firstPagePattern -Description '後続の先頭ページ要求（ページ番号指定のキャンセル）'
+
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'LastPageMenuItem'
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'FirstPageMenuItem'
+    Assert-PageStatusStable -ProcessId $process.Id -Pattern $firstPagePattern -Description '後続の先頭ページ要求（最終ページ移動のキャンセル）'
+
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'LastPageMenuItem'
+    $lastNavigationStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $lastPagePattern -Description '最終ページ移動'
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'FirstPageMenuItem'
+    $firstAfterLastStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $firstPagePattern -Description '最終ページ移動後の先頭ページ'
+    Write-Host "[成功] 最終ページ移動: $lastNavigationStatus → $firstAfterLastStatus"
+
+    $slider = Find-ByAutomationId -Parent $mainWindow -AutomationId 'PageSeekSlider'
+    if ($null -eq $slider) { throw 'ページシークスライダーが見つかりません。' }
+    $range = $slider.GetCurrentPattern([System.Windows.Automation.RangeValuePattern]::Pattern)
+    if ($range.Current.IsReadOnly) { throw 'ページシークスライダーが読み取り専用です。' }
+
+    $seekValues = @(
+        [int]($PageCount * 0.18),
+        [int]($PageCount * 0.82),
+        [int]($PageCount * 0.34),
+        [int]($PageCount * 0.91),
+        [int]($PageCount * 0.75)
+    )
+    foreach ($value in $seekValues) {
+        $range.SetValue([double][Math]::Max(2, [Math]::Min($PageCount, $value)))
+    }
+
+    # 最後の75%指定はページ番号へ正規化され、見開きではそのページを含む表示単位へ移動する。
+    # 縦長画像・表紙単独OFFなので、偶数ページ指定なら直前の奇数ページからの見開きになる。
+    $seekTargetPage = [int]($PageCount * 0.75)
+    $seekTargetPage = [Math]::Max(2, [Math]::Min($PageCount, $seekTargetPage))
+    $expectedSeekStartPage = if (($seekTargetPage % 2) -eq 0) {
+        $seekTargetPage - 1
+    }
+    else {
+        $seekTargetPage
+    }
+    $expectedSeekEndPage = [Math]::Min($expectedSeekStartPage + 1, $PageCount)
+    $expectedSeekPattern = '^ページ:\s*{0}-{1}\s*/\s*{2}$' -f $expectedSeekStartPage, $expectedSeekEndPage, $PageCount
+    $finalStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $expectedSeekPattern -Description '連続シーク後の最終指定ページを含む表示単位'
+    Assert-PageStatusStable -ProcessId $process.Id -Pattern $expectedSeekPattern -Description '高速連続シーク後の最終表示位置'
+    $fixedMoveLevels = @(
+        [pscustomobject]@{ Name = "固定移動・小"; ParentId = "FixedMoveSmallMenuItem"; ForwardId = "FixedMoveSmallForwardMenuItem"; BackwardId = "FixedMoveSmallBackwardMenuItem"; Pages = $fixedMoveCounts.Small },
+        [pscustomobject]@{ Name = "固定移動・中"; ParentId = "FixedMoveMediumMenuItem"; ForwardId = "FixedMoveMediumForwardMenuItem"; BackwardId = "FixedMoveMediumBackwardMenuItem"; Pages = $fixedMoveCounts.Medium },
+        [pscustomobject]@{ Name = "固定移動・大"; ParentId = "FixedMoveLargeMenuItem"; ForwardId = "FixedMoveLargeForwardMenuItem"; BackwardId = "FixedMoveLargeBackwardMenuItem"; Pages = $fixedMoveCounts.Large }
+    )
+    foreach ($level in $fixedMoveLevels) {
+        $beforeStatus = Wait-For -TimeoutSeconds 8 -Description "$($level.Name) 実行前のページ状態" -Condition {
+            $currentStatus = Get-CurrentPageStatusText -ProcessId $process.Id
+            if (-not [string]::IsNullOrWhiteSpace($currentStatus)) { return $currentStatus }
+            return $null
+        }
+        $beforePage = Get-PageStartNumber -StatusText $beforeStatus
+        $pageDelta = [int]$level.Pages * 2
+        if ($beforePage + $pageDelta -gt $PageCount) {
+            Write-Warning "$($level.Name) は設定枚数が大きく、テスト書庫の末尾を越えるため移動確認をスキップ"
+            continue
+        }
+
+        Invoke-NestedMenuItem -MainWindow $mainWindow -TopLevelAutomationId 'NavigationMenuItem' -ParentAutomationId $level.ParentId -ChildAutomationId $level.ForwardId
+        $expectedForwardPage = $beforePage + $pageDelta
+        $script:UiSmokeLastObservedStatus = '(未取得)'
+        try {
+            $forwardStatus = Wait-For -TimeoutSeconds 30 -Description "$($level.Name) の進む動作" -Condition {
+                $name = Get-CurrentPageStatusText -ProcessId $process.Id
+                if (-not [string]::IsNullOrWhiteSpace($name)) { $script:UiSmokeLastObservedStatus = $name }
+                $match = [regex]::Match([string]$name, "^ページ:\s*(\d+)")
+                if ($match.Success -and [int]$match.Groups[1].Value -eq $expectedForwardPage) { return $name }
+                return $null
+            }
+        }
+        catch {
+            throw "$($level.Name) の進む動作を確認できませんでした。開始=$beforeStatus / 期待ページ=$expectedForwardPage / 最終観測=$script:UiSmokeLastObservedStatus。UIA操作またはページ移動処理を確認してください。原因: $($_.Exception.Message)"
+        }
+
+        Invoke-NestedMenuItem -MainWindow $mainWindow -TopLevelAutomationId 'NavigationMenuItem' -ParentAutomationId $level.ParentId -ChildAutomationId $level.BackwardId
+        $script:UiSmokeLastObservedStatus = '(未取得)'
+        try {
+            $returnedStatus = Wait-For -TimeoutSeconds 30 -Description "$($level.Name) の戻る動作" -Condition {
+                $name = Get-CurrentPageStatusText -ProcessId $process.Id
+                if (-not [string]::IsNullOrWhiteSpace($name)) { $script:UiSmokeLastObservedStatus = $name }
+                $match = [regex]::Match([string]$name, "^ページ:\s*(\d+)")
+                if ($match.Success -and [int]$match.Groups[1].Value -eq $beforePage) { return $name }
+                return $null
+            }
+        }
+        catch {
+            throw "$($level.Name) の戻る動作を確認できませんでした。開始=$beforeStatus / 期待ページ=$beforePage / 最終観測=$script:UiSmokeLastObservedStatus。UIA操作またはページ移動処理を確認してください。原因: $($_.Exception.Message)"
+        }
+        Write-Host "[成功] $($level.Name) の進む／戻る（$($level.Pages)表示単位）: $forwardStatus → $returnedStatus"
+    }
+
+    Set-FixedMoveCounts -MainWindow $mainWindow -ProcessId $process.Id -Small $originalFixedMoveCounts.Small -Medium $originalFixedMoveCounts.Medium -Large $originalFixedMoveCounts.Large
+    $fixedMoveCountsChanged = $false
+    $restoredFixedMoveCounts = Read-FixedMoveCounts -MainWindow $mainWindow -ProcessId $process.Id
+    if ($restoredFixedMoveCounts.Small -ne $originalFixedMoveCounts.Small -or
+        $restoredFixedMoveCounts.Medium -ne $originalFixedMoveCounts.Medium -or
+        $restoredFixedMoveCounts.Large -ne $originalFixedMoveCounts.Large) {
+        throw "元の固定移動設定を復元できませんでした。"
+    }
+    Write-Host "[成功] 元の固定移動設定を復元"
+
+    Assert-NoErrorDialog -ProcessId $process.Id -Stage "固定移動"
+    Write-Host "[成功] 固定移動・小中大の進む／戻る"
+
+    Assert-NoErrorDialog -ProcessId $process.Id -Stage '連続シーク'
+    Write-Host "[成功] 見開き表示と高速連続シーク: $finalStatus"
+    Write-Host '[成功] ページ移動エラーダイアログなし'
+
+    # 最終ページ判定中に別書庫を開き、旧書庫の遅延結果が新書庫へ混入しないことを確認する。
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'LastPageMenuItem'
+    Open-TestArchive -MainWindow $mainWindow -ProcessId $process.Id -ArchivePath $alternateArchivePath
+    $alternateFirstPagePattern = '^ページ:\s*1-2\s*/\s*' + $alternatePageCount + '$'
+    $alternateLoadedStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $alternateFirstPagePattern -Description 'ページ移動中の別書庫への切替'
+    Assert-PageStatusStable -ProcessId $process.Id -Pattern $alternateFirstPagePattern -Description '別書庫切替後のページ位置'
+    Write-Host "[成功] 最終ページ移動中の書庫切替: $alternateLoadedStatus"
+
+    Invoke-ToolbarCustomizationSmokeTest -MainWindow $mainWindow -ProcessId $process.Id
+
+    if (-not $process.CloseMainWindow()) { throw 'メインウィンドウへ終了要求を送信できませんでした。' }
+    if (-not $process.WaitForExit(20000)) { throw 'アプリが20秒以内に終了しませんでした。' }
+    Write-Host '[成功] アプリ正常終了'
+
+    if (-not (Test-Path -LiteralPath $settingsFilePath -PathType Leaf)) {
+        throw "終了時にsettings.jsonが保存されていません: $settingsFilePath"
+    }
+    $savedSettings = Get-Content -LiteralPath $settingsFilePath -Raw | ConvertFrom-Json
+    if ($savedSettings.Toolbar.DisplayMode -ne 'TextOnly') {
+        throw "ツールバー表示形式がsettings.jsonへ保存されていません: $($savedSettings.Toolbar.DisplayMode)"
+    }
+    $savedThumbnailButton = @($savedSettings.Toolbar.Buttons | Where-Object { $_.CommandId -eq 'ShowThumbnails' })
+    if ($savedThumbnailButton.Count -ne 1 -or -not [bool]$savedThumbnailButton[0].IsVisible) {
+        throw 'ShowThumbnailsの表示状態がsettings.jsonへ保存されていません。'
+    }
+    Write-Host '[成功] ツールバー設定をsettings.jsonへ保存'
+}
+catch {
+    $testFailed = $true
+    throw
+}
+finally {
+    if ($fixedMoveCountsChanged -and $null -ne $originalFixedMoveCounts -and $null -ne $process) {
+        try {
+            if (-not $process.HasExited) {
+                Set-FixedMoveCounts -MainWindow $mainWindow -ProcessId $process.Id -Small $originalFixedMoveCounts.Small -Medium $originalFixedMoveCounts.Medium -Large $originalFixedMoveCounts.Large
+                $fixedMoveCountsChanged = $false
+                Write-Host "[復元] 元の固定移動設定へ戻しました"
+            }
+        }
+        catch { Write-Warning "元の固定移動設定を自動復元できませんでした。設定画面から元の値へ戻してください: $($_.Exception.Message)" }
+    }
+    if ($null -ne $process) {
+        try {
+            if (-not $process.HasExited) {
+                $process.Kill()
+                $process.WaitForExit(5000) | Out-Null
+            }
+        }
+        catch { }
+        $process.Dispose()
+    }
+
+    if ($settingsSnapshotCaptured) {
+        $settingsRestoreSucceeded = $false
+        try {
+            if (Test-Path -LiteralPath $settingsDirectory) {
+                Remove-Item -LiteralPath $settingsDirectory -Recurse -Force
+            }
+            if ($settingsDirectoryExisted) {
+                $appDataRoot = Split-Path -Parent $settingsDirectory
+                New-Item -ItemType Directory -Path $appDataRoot -Force | Out-Null
+                if (-not (Test-Path -LiteralPath $settingsBackupDirectory -PathType Container)) {
+                    throw "設定バックアップが見つかりません: $settingsBackupDirectory"
+                }
+                Copy-Item -LiteralPath $settingsBackupDirectory -Destination $appDataRoot -Recurse -Force
+            }
+            $settingsRestoreSucceeded = $true
+            Write-Host '[復元] MangaMeeyaNextの設定フォルダー全体をテスト開始前の状態へ復元'
+        }
+        catch {
+            $testFailed = $true
+            Write-Warning "設定フォルダーの自動復元に失敗しました。バックアップを削除せず保持します: $settingsBackupDirectory"
+            throw "設定フォルダーの復元に失敗しました。バックアップを手動で確認してください: $settingsBackupDirectory。原因: $($_.Exception.Message)"
+        }
+        finally {
+            if ($settingsRestoreSucceeded) {
+                $backupParent = Split-Path -Parent $settingsBackupDirectory
+                if (Test-Path -LiteralPath $backupParent) {
+                    Remove-Item -LiteralPath $backupParent -Recurse -Force -ErrorAction SilentlyContinue
+                }
+            }
+        }
+    }
+
+    if (-not $KeepArtifacts -and -not $testFailed -and (Test-Path -LiteralPath $workDirectory)) {
+        Remove-Item -LiteralPath $workDirectory -Recurse -Force
+    }
+    elseif (Test-Path -LiteralPath $workDirectory) {
+        Write-Host 'テスト用書庫を調査用に残しました。'
+    }
+}
+ },
+        [pscustomobject]@{ Name = '幅に合わせる'; Id = 'FitWidthMenuItem'; Pattern = '^倍率:\s*(?!100%$).+%
+
+    # A-10: 実ウィンドウ外形を変更し、ImageViewport_SizeChanged経由で倍率が再計算されることを確認する。
+    # 2x3テスト画像を使い、フィット3方式は十分なサイズ差で倍率表示が変化することを検証する。
+    $initialWindow = Wait-For -TimeoutSeconds 8 -Description 'A-10の初期ウィンドウ状態' -Condition {
+        foreach ($candidate in (Get-ProcessWindows -ProcessId $process.Id)) {
+            if ($candidate.Current.Name -eq 'MangaMeeya Next') { return $candidate }
+        }
+        return $null
+    }
+    $initialWindowPattern = $initialWindow.GetCurrentPattern([System.Windows.Automation.WindowPattern]::Pattern)
+    $initialWindowVisualState = $initialWindowPattern.Current.WindowVisualState
+    if ($initialWindowVisualState -eq [System.Windows.Automation.WindowVisualState]::Minimized) {
+        throw 'A-10の自動テスト開始時にメインウィンドウが最小化されています。通常表示で起動してください。'
+    }
+    if ($initialWindowVisualState -ne [System.Windows.Automation.WindowVisualState]::Normal) {
+        $initialWindowPattern.SetWindowVisualState([System.Windows.Automation.WindowVisualState]::Normal)
+        Wait-For -TimeoutSeconds 8 -Description 'A-10の通常ウィンドウ復帰' -Condition {
+            foreach ($candidate in (Get-ProcessWindows -ProcessId $process.Id)) {
+                try {
+                    $pattern = $candidate.GetCurrentPattern([System.Windows.Automation.WindowPattern]::Pattern)
+                    if ($candidate.Current.Name -eq 'MangaMeeya Next' -and
+                        $pattern.Current.WindowVisualState -eq [System.Windows.Automation.WindowVisualState]::Normal) {
+                        return $true
+                    }
+                }
+                catch { }
+            }
+            return $null
+        } | Out-Null
+    }
+    # 最大化状態からの復帰後に取得した通常矩形を基準とし、最後に元の表示状態へ戻す。
+    $initialWindowBounds = Get-CurrentWindowBounds -ProcessId $process.Id
+    $smallerWindowWidth = [Math]::Max(240, [int][Math]::Floor($initialWindowBounds.Width * 0.70))
+    $smallerWindowHeight = [Math]::Max(240, [int][Math]::Floor($initialWindowBounds.Height * 0.70))
+    if ($smallerWindowWidth -ge $initialWindowBounds.Width -or
+        $smallerWindowHeight -ge $initialWindowBounds.Height) {
+        throw "A-10のリサイズ幅を確保できません。初期サイズ=$($initialWindowBounds.Width)x$($initialWindowBounds.Height)"
+    }
+
+    foreach ($resizeCase in @(
+        [pscustomobject]@{ Name = 'ウィンドウに合わせる'; Id = 'FitWindowMenuItem'; Width = $smallerWindowWidth; Height = $smallerWindowHeight },
+        [pscustomobject]@{ Name = '幅に合わせる'; Id = 'FitWidthMenuItem'; Width = $initialWindowBounds.Width; Height = $initialWindowBounds.Height },
+        [pscustomobject]@{ Name = '高さに合わせる'; Id = 'FitHeightMenuItem'; Width = $smallerWindowWidth; Height = $smallerWindowHeight }
+    )) {
+        Expand-MenuItem -MainWindow $mainWindow -AutomationId 'ZoomMenuItem'
+        Invoke-MenuItem -MainWindow $mainWindow -AutomationId $resizeCase.Id
+        $beforeStatus = Wait-ForZoomStatus -ProcessId $process.Id -Pattern '^倍率:\s*[0-9,]+%$' -Description "$($resizeCase.Name)のリサイズ前倍率"
+        $beforePercent = [int]([regex]::Match($beforeStatus, '[0-9,]+(?=%$)').Value.Replace(',', ''))
+
+        $resizedBounds = Set-ProcessWindowSize -ProcessId $process.Id -Width $resizeCase.Width -Height $resizeCase.Height
+        $afterPercent = Wait-ForZoomChange -ProcessId $process.Id -PreviousPercent $beforePercent -Description "$($resizeCase.Name)のリサイズ後倍率再計算"
+        Write-Host "[成功] A-10 $($resizeCase.Name): $beforePercent% → $afterPercent% ($($resizedBounds.Width)x$($resizedBounds.Height))"
+    }
+
+    # 原寸表示はウィンドウサイズを変えても100%を維持し、最後に初期サイズへ戻す。
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'ZoomMenuItem'
+    Invoke-MenuItem -MainWindow $mainWindow -AutomationId 'OriginalSizeMenuItem'
+    Wait-ForZoomStatus -ProcessId $process.Id -Pattern '^倍率:\s*100%$' -Description '原寸表示のリサイズ前倍率' | Out-Null
+    Set-ProcessWindowSize -ProcessId $process.Id -Width $initialWindowBounds.Width -Height $initialWindowBounds.Height | Out-Null
+    Wait-ForZoomStatus -ProcessId $process.Id -Pattern '^倍率:\s*100%$' -Description '原寸表示のリサイズ後倍率' | Out-Null
+
+    # 指定倍率（拡大/縮小で設定したCustom）はリサイズ後も維持されることを確認する。
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'ZoomMenuItem'
+    Invoke-MenuItem -MainWindow $mainWindow -AutomationId 'ZoomInMenuItem'
+    $customBeforeStatus = Wait-ForZoomStatus -ProcessId $process.Id -Pattern '^倍率:\s*[0-9,]+%$' -Description '指定倍率のリサイズ前表示'
+    $customBeforePercent = Get-CurrentZoomPercent -ProcessId $process.Id
+    if ($null -eq $customBeforePercent -or $customBeforePercent -le 100) {
+        throw "拡大コマンドで指定倍率へ移行しませんでした。表示=$customBeforeStatus"
+    }
+    Set-ProcessWindowSize -ProcessId $process.Id -Width $smallerWindowWidth -Height $smallerWindowHeight | Out-Null
+    $customExpectedPattern = '^倍率:\s*' + [regex]::Escape($customBeforePercent.ToString()) + '%$'
+    Wait-ForZoomStatus -ProcessId $process.Id -Pattern $customExpectedPattern -Description '指定倍率の縮小リサイズ後維持' | Out-Null
+    Set-ProcessWindowSize -ProcessId $process.Id -Width $initialWindowBounds.Width -Height $initialWindowBounds.Height | Out-Null
+    Wait-ForZoomStatus -ProcessId $process.Id -Pattern $customExpectedPattern -Description '指定倍率の元サイズ復帰後維持' | Out-Null
+    Write-Host "[成功] A-10 指定倍率はリサイズ後も$customBeforePercent%を維持"
+
+    # 後続のサムネイル・ページ移動テストに影響しないよう倍率を原寸へ戻す。
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'ZoomMenuItem'
+    Invoke-MenuItem -MainWindow $mainWindow -AutomationId 'OriginalSizeMenuItem'
+    Wait-ForZoomStatus -ProcessId $process.Id -Pattern '^倍率:\s*100%$' -Description '指定倍率テスト後の原寸復帰' | Out-Null
+    if ($initialWindowVisualState -eq [System.Windows.Automation.WindowVisualState]::Maximized) {
+        $restoreWindow = Wait-For -TimeoutSeconds 8 -Description 'A-10の表示状態復元対象' -Condition {
+            foreach ($candidate in (Get-ProcessWindows -ProcessId $process.Id)) {
+                if ($candidate.Current.Name -eq 'MangaMeeya Next') { return $candidate }
+            }
+            return $null
+        }
+        $restoreWindow.GetCurrentPattern([System.Windows.Automation.WindowPattern]::Pattern).SetWindowVisualState(
+            [System.Windows.Automation.WindowVisualState]::Maximized)
+        Wait-For -TimeoutSeconds 8 -Description 'A-10の最大化状態復元' -Condition {
+            foreach ($candidate in (Get-ProcessWindows -ProcessId $process.Id)) {
+                try {
+                    $pattern = $candidate.GetCurrentPattern([System.Windows.Automation.WindowPattern]::Pattern)
+                    if ($candidate.Current.Name -eq 'MangaMeeya Next' -and
+                        $pattern.Current.WindowVisualState -eq [System.Windows.Automation.WindowVisualState]::Maximized) {
+                        return $true
+                    }
+                }
+                catch { }
+            }
+            return $null
+        } | Out-Null
+    }
+    Write-Host '[成功] A-10 原寸表示はリサイズ後も100%を維持'
+    Write-Host '[成功] A-10 初期ウィンドウサイズ・表示状態へ復元'
+
+    $thumbnailSelectionStatus = Invoke-ThumbnailSelectionSmokeTest -MainWindow $mainWindow -ProcessId $process.Id -PageCount $PageCount
+    Write-Host "[成功] MainWindow/GetImageAsync経由のサムネイル一覧・2ページ目選択: $thumbnailSelectionStatus"
+
+    $originalFixedMoveCounts = Read-FixedMoveCounts -MainWindow $mainWindow -ProcessId $process.Id
+    $fixedMoveCountsChanged = $true
+    Set-FixedMoveCounts -MainWindow $mainWindow -ProcessId $process.Id -Small 2 -Medium 4 -Large 6
+    $fixedMoveCounts = Read-FixedMoveCounts -MainWindow $mainWindow -ProcessId $process.Id
+    if ($fixedMoveCounts.Small -ne 2 -or $fixedMoveCounts.Medium -ne 4 -or $fixedMoveCounts.Large -ne 6) {
+        throw "固定移動設定の保存・再読込結果が一致しません。"
+    }
+    Write-Host "[成功] 固定移動設定の保存・再読込: 小=2 / 中=4 / 大=6"
+
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'ViewMenuItem'
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'PageDisplayMenuItem'
+    Ensure-MenuItemChecked -MainWindow $mainWindow -AutomationId 'SpreadPageMenuItem'
+
+    # 設定メニューのToggleStateだけでなく、アプリが見開きレイアウトへ反映したことも確認する。
+    # テスト画像はすべて縦長BMPなので、ページ状態が「N-N / 1200」にならなければ
+    # 固定移動の期待値（設定値×2ページ）を評価してはいけない。
+    $spreadStatus = Wait-For -TimeoutSeconds 15 -Description '見開き表示への切り替え' -Condition {
+        $status = Get-CurrentPageStatusText -ProcessId $process.Id
+        $expectedPattern = "^ページ:\s*\d+-\d+\s*/\s*$PageCount$"
+        if ($status -match $expectedPattern) { return $status }
+        return $null
+    }
+    Write-Host "[成功] 見開き表示を確認: $spreadStatus"
+
+    # ページ送りのUIイベント経路をUI Automationから通し、表示状態まで確認する。
+    # 表紙単独をOFFに固定し、全ページ縦長のテスト書庫で2ページ単位の移動を検証する。
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'ViewMenuItem'
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'PageDisplayMenuItem'
+    Ensure-MenuItemUnchecked -MainWindow $mainWindow -AutomationId 'CoverAloneMenuItem'
+    $firstPagePattern = '^ページ:\s*1-2\s*/\s*' + $PageCount + '$'
+    $secondPagePattern = '^ページ:\s*3-4\s*/\s*' + $PageCount + '$'
+    $gotoFiftyPattern = '^ページ:\s*49-50\s*/\s*' + $PageCount + '$'
+    $gotoFiftyTwoPattern = '^ページ:\s*51-52\s*/\s*' + $PageCount + '$'
+    if (($PageCount % 2) -eq 0) {
+        $lastPagePattern = '^ページ:\s*' + ($PageCount - 1) + '-' + $PageCount + '\s*/\s*' + $PageCount + '$'
+    }
+    else {
+        $lastPagePattern = '^ページ:\s*' + $PageCount + '\s*/\s*' + $PageCount + '$'
+    }
+
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'FirstPageMenuItem'
+    $firstNavigationStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $firstPagePattern -Description '表紙単独OFF後の先頭ページ'
+    Write-Host "[成功] 表紙単独OFF後の先頭ページ: $firstNavigationStatus"
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'NextPageMenuItem'
+    $nextNavigationStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $secondPagePattern -Description '次ページ移動'
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'PreviousPageMenuItem'
+    $previousNavigationStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $firstPagePattern -Description '前ページ移動'
+    Write-Host "[成功] 先頭／次／前ページ移動: $firstNavigationStatus → $nextNavigationStatus → $previousNavigationStatus"
+
+    # 最終ページ判定中に表示モードを切り替え、古い要求が後から表示位置を上書きしないことを確認する。
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'LastPageMenuItem'
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'ViewMenuItem'
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'PageDisplayMenuItem'
+    Ensure-MenuItemChecked -MainWindow $mainWindow -AutomationId 'SinglePageMenuItem'
+    $singlePagePattern = '^ページ:\s*\d+\s*/\s*' + $PageCount + '$'
+    $singlePageStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $singlePagePattern -Description 'ページ移動中の単ページ表示への切替'
+    $singlePageExactPattern = '^' + [regex]::Escape($singlePageStatus) + '$'
+    Assert-PageStatusStable -ProcessId $process.Id -Pattern $singlePageExactPattern -Description '単ページ表示切替後のページ位置'
+
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'ViewMenuItem'
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'PageDisplayMenuItem'
+    Ensure-MenuItemChecked -MainWindow $mainWindow -AutomationId 'SpreadPageMenuItem'
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'ViewMenuItem'
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'PageDisplayMenuItem'
+    Ensure-MenuItemUnchecked -MainWindow $mainWindow -AutomationId 'CoverAloneMenuItem'
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'FirstPageMenuItem'
+    Wait-ForPageStatus -ProcessId $process.Id -Pattern $firstPagePattern -Description '見開き表示への復帰' | Out-Null
+
+    Invoke-InvalidPageNumberAndCancel -MainWindow $mainWindow -ProcessId $process.Id -PageCount $PageCount
+    Set-PageNumber -MainWindow $mainWindow -ProcessId $process.Id -PageNumber 50
+    $gotoFiftyStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $gotoFiftyPattern -Description 'ページ番号指定'
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'NextPageMenuItem'
+    $gotoNextStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $gotoFiftyTwoPattern -Description 'ページ指定後の次ページ'
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'PreviousPageMenuItem'
+    $gotoPreviousStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $gotoFiftyPattern -Description 'ページ指定後の前ページ'
+    Write-Host "[成功] ページ番号指定・前後移動: $gotoFiftyStatus → $gotoNextStatus → $gotoPreviousStatus"
+
+    # 全ページ判定を伴うページ指定・最終ページ要求へ、すぐに先頭ページ要求を重ねる。
+    # 古い非同期要求が遅れて完了しても、最新の先頭ページ位置を上書きしないことを確認する。
+    Set-PageNumber -MainWindow $mainWindow -ProcessId $process.Id -PageNumber $PageCount
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'FirstPageMenuItem'
+    Assert-PageStatusStable -ProcessId $process.Id -Pattern $firstPagePattern -Description '後続の先頭ページ要求（ページ番号指定のキャンセル）'
+
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'LastPageMenuItem'
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'FirstPageMenuItem'
+    Assert-PageStatusStable -ProcessId $process.Id -Pattern $firstPagePattern -Description '後続の先頭ページ要求（最終ページ移動のキャンセル）'
+
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'LastPageMenuItem'
+    $lastNavigationStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $lastPagePattern -Description '最終ページ移動'
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'FirstPageMenuItem'
+    $firstAfterLastStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $firstPagePattern -Description '最終ページ移動後の先頭ページ'
+    Write-Host "[成功] 最終ページ移動: $lastNavigationStatus → $firstAfterLastStatus"
+
+    $slider = Find-ByAutomationId -Parent $mainWindow -AutomationId 'PageSeekSlider'
+    if ($null -eq $slider) { throw 'ページシークスライダーが見つかりません。' }
+    $range = $slider.GetCurrentPattern([System.Windows.Automation.RangeValuePattern]::Pattern)
+    if ($range.Current.IsReadOnly) { throw 'ページシークスライダーが読み取り専用です。' }
+
+    $seekValues = @(
+        [int]($PageCount * 0.18),
+        [int]($PageCount * 0.82),
+        [int]($PageCount * 0.34),
+        [int]($PageCount * 0.91),
+        [int]($PageCount * 0.75)
+    )
+    foreach ($value in $seekValues) {
+        $range.SetValue([double][Math]::Max(2, [Math]::Min($PageCount, $value)))
+    }
+
+    # 最後の75%指定はページ番号へ正規化され、見開きではそのページを含む表示単位へ移動する。
+    # 縦長画像・表紙単独OFFなので、偶数ページ指定なら直前の奇数ページからの見開きになる。
+    $seekTargetPage = [int]($PageCount * 0.75)
+    $seekTargetPage = [Math]::Max(2, [Math]::Min($PageCount, $seekTargetPage))
+    $expectedSeekStartPage = if (($seekTargetPage % 2) -eq 0) {
+        $seekTargetPage - 1
+    }
+    else {
+        $seekTargetPage
+    }
+    $expectedSeekEndPage = [Math]::Min($expectedSeekStartPage + 1, $PageCount)
+    $expectedSeekPattern = '^ページ:\s*{0}-{1}\s*/\s*{2}$' -f $expectedSeekStartPage, $expectedSeekEndPage, $PageCount
+    $finalStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $expectedSeekPattern -Description '連続シーク後の最終指定ページを含む表示単位'
+    Assert-PageStatusStable -ProcessId $process.Id -Pattern $expectedSeekPattern -Description '高速連続シーク後の最終表示位置'
+    $fixedMoveLevels = @(
+        [pscustomobject]@{ Name = "固定移動・小"; ParentId = "FixedMoveSmallMenuItem"; ForwardId = "FixedMoveSmallForwardMenuItem"; BackwardId = "FixedMoveSmallBackwardMenuItem"; Pages = $fixedMoveCounts.Small },
+        [pscustomobject]@{ Name = "固定移動・中"; ParentId = "FixedMoveMediumMenuItem"; ForwardId = "FixedMoveMediumForwardMenuItem"; BackwardId = "FixedMoveMediumBackwardMenuItem"; Pages = $fixedMoveCounts.Medium },
+        [pscustomobject]@{ Name = "固定移動・大"; ParentId = "FixedMoveLargeMenuItem"; ForwardId = "FixedMoveLargeForwardMenuItem"; BackwardId = "FixedMoveLargeBackwardMenuItem"; Pages = $fixedMoveCounts.Large }
+    )
+    foreach ($level in $fixedMoveLevels) {
+        $beforeStatus = Wait-For -TimeoutSeconds 8 -Description "$($level.Name) 実行前のページ状態" -Condition {
+            $currentStatus = Get-CurrentPageStatusText -ProcessId $process.Id
+            if (-not [string]::IsNullOrWhiteSpace($currentStatus)) { return $currentStatus }
+            return $null
+        }
+        $beforePage = Get-PageStartNumber -StatusText $beforeStatus
+        $pageDelta = [int]$level.Pages * 2
+        if ($beforePage + $pageDelta -gt $PageCount) {
+            Write-Warning "$($level.Name) は設定枚数が大きく、テスト書庫の末尾を越えるため移動確認をスキップ"
+            continue
+        }
+
+        Invoke-NestedMenuItem -MainWindow $mainWindow -TopLevelAutomationId 'NavigationMenuItem' -ParentAutomationId $level.ParentId -ChildAutomationId $level.ForwardId
+        $expectedForwardPage = $beforePage + $pageDelta
+        $script:UiSmokeLastObservedStatus = '(未取得)'
+        try {
+            $forwardStatus = Wait-For -TimeoutSeconds 30 -Description "$($level.Name) の進む動作" -Condition {
+                $name = Get-CurrentPageStatusText -ProcessId $process.Id
+                if (-not [string]::IsNullOrWhiteSpace($name)) { $script:UiSmokeLastObservedStatus = $name }
+                $match = [regex]::Match([string]$name, "^ページ:\s*(\d+)")
+                if ($match.Success -and [int]$match.Groups[1].Value -eq $expectedForwardPage) { return $name }
+                return $null
+            }
+        }
+        catch {
+            throw "$($level.Name) の進む動作を確認できませんでした。開始=$beforeStatus / 期待ページ=$expectedForwardPage / 最終観測=$script:UiSmokeLastObservedStatus。UIA操作またはページ移動処理を確認してください。原因: $($_.Exception.Message)"
+        }
+
+        Invoke-NestedMenuItem -MainWindow $mainWindow -TopLevelAutomationId 'NavigationMenuItem' -ParentAutomationId $level.ParentId -ChildAutomationId $level.BackwardId
+        $script:UiSmokeLastObservedStatus = '(未取得)'
+        try {
+            $returnedStatus = Wait-For -TimeoutSeconds 30 -Description "$($level.Name) の戻る動作" -Condition {
+                $name = Get-CurrentPageStatusText -ProcessId $process.Id
+                if (-not [string]::IsNullOrWhiteSpace($name)) { $script:UiSmokeLastObservedStatus = $name }
+                $match = [regex]::Match([string]$name, "^ページ:\s*(\d+)")
+                if ($match.Success -and [int]$match.Groups[1].Value -eq $beforePage) { return $name }
+                return $null
+            }
+        }
+        catch {
+            throw "$($level.Name) の戻る動作を確認できませんでした。開始=$beforeStatus / 期待ページ=$beforePage / 最終観測=$script:UiSmokeLastObservedStatus。UIA操作またはページ移動処理を確認してください。原因: $($_.Exception.Message)"
+        }
+        Write-Host "[成功] $($level.Name) の進む／戻る（$($level.Pages)表示単位）: $forwardStatus → $returnedStatus"
+    }
+
+    Set-FixedMoveCounts -MainWindow $mainWindow -ProcessId $process.Id -Small $originalFixedMoveCounts.Small -Medium $originalFixedMoveCounts.Medium -Large $originalFixedMoveCounts.Large
+    $fixedMoveCountsChanged = $false
+    $restoredFixedMoveCounts = Read-FixedMoveCounts -MainWindow $mainWindow -ProcessId $process.Id
+    if ($restoredFixedMoveCounts.Small -ne $originalFixedMoveCounts.Small -or
+        $restoredFixedMoveCounts.Medium -ne $originalFixedMoveCounts.Medium -or
+        $restoredFixedMoveCounts.Large -ne $originalFixedMoveCounts.Large) {
+        throw "元の固定移動設定を復元できませんでした。"
+    }
+    Write-Host "[成功] 元の固定移動設定を復元"
+
+    Assert-NoErrorDialog -ProcessId $process.Id -Stage "固定移動"
+    Write-Host "[成功] 固定移動・小中大の進む／戻る"
+
+    Assert-NoErrorDialog -ProcessId $process.Id -Stage '連続シーク'
+    Write-Host "[成功] 見開き表示と高速連続シーク: $finalStatus"
+    Write-Host '[成功] ページ移動エラーダイアログなし'
+
+    # 最終ページ判定中に別書庫を開き、旧書庫の遅延結果が新書庫へ混入しないことを確認する。
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'LastPageMenuItem'
+    Open-TestArchive -MainWindow $mainWindow -ProcessId $process.Id -ArchivePath $alternateArchivePath
+    $alternateFirstPagePattern = '^ページ:\s*1-2\s*/\s*' + $alternatePageCount + '$'
+    $alternateLoadedStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $alternateFirstPagePattern -Description 'ページ移動中の別書庫への切替'
+    Assert-PageStatusStable -ProcessId $process.Id -Pattern $alternateFirstPagePattern -Description '別書庫切替後のページ位置'
+    Write-Host "[成功] 最終ページ移動中の書庫切替: $alternateLoadedStatus"
+
+    Invoke-ToolbarCustomizationSmokeTest -MainWindow $mainWindow -ProcessId $process.Id
+
+    if (-not $process.CloseMainWindow()) { throw 'メインウィンドウへ終了要求を送信できませんでした。' }
+    if (-not $process.WaitForExit(20000)) { throw 'アプリが20秒以内に終了しませんでした。' }
+    Write-Host '[成功] アプリ正常終了'
+
+    if (-not (Test-Path -LiteralPath $settingsFilePath -PathType Leaf)) {
+        throw "終了時にsettings.jsonが保存されていません: $settingsFilePath"
+    }
+    $savedSettings = Get-Content -LiteralPath $settingsFilePath -Raw | ConvertFrom-Json
+    if ($savedSettings.Toolbar.DisplayMode -ne 'TextOnly') {
+        throw "ツールバー表示形式がsettings.jsonへ保存されていません: $($savedSettings.Toolbar.DisplayMode)"
+    }
+    $savedThumbnailButton = @($savedSettings.Toolbar.Buttons | Where-Object { $_.CommandId -eq 'ShowThumbnails' })
+    if ($savedThumbnailButton.Count -ne 1 -or -not [bool]$savedThumbnailButton[0].IsVisible) {
+        throw 'ShowThumbnailsの表示状態がsettings.jsonへ保存されていません。'
+    }
+    Write-Host '[成功] ツールバー設定をsettings.jsonへ保存'
+}
+catch {
+    $testFailed = $true
+    throw
+}
+finally {
+    if ($fixedMoveCountsChanged -and $null -ne $originalFixedMoveCounts -and $null -ne $process) {
+        try {
+            if (-not $process.HasExited) {
+                Set-FixedMoveCounts -MainWindow $mainWindow -ProcessId $process.Id -Small $originalFixedMoveCounts.Small -Medium $originalFixedMoveCounts.Medium -Large $originalFixedMoveCounts.Large
+                $fixedMoveCountsChanged = $false
+                Write-Host "[復元] 元の固定移動設定へ戻しました"
+            }
+        }
+        catch { Write-Warning "元の固定移動設定を自動復元できませんでした。設定画面から元の値へ戻してください: $($_.Exception.Message)" }
+    }
+    if ($null -ne $process) {
+        try {
+            if (-not $process.HasExited) {
+                $process.Kill()
+                $process.WaitForExit(5000) | Out-Null
+            }
+        }
+        catch { }
+        $process.Dispose()
+    }
+
+    if ($settingsSnapshotCaptured) {
+        $settingsRestoreSucceeded = $false
+        try {
+            if (Test-Path -LiteralPath $settingsDirectory) {
+                Remove-Item -LiteralPath $settingsDirectory -Recurse -Force
+            }
+            if ($settingsDirectoryExisted) {
+                $appDataRoot = Split-Path -Parent $settingsDirectory
+                New-Item -ItemType Directory -Path $appDataRoot -Force | Out-Null
+                if (-not (Test-Path -LiteralPath $settingsBackupDirectory -PathType Container)) {
+                    throw "設定バックアップが見つかりません: $settingsBackupDirectory"
+                }
+                Copy-Item -LiteralPath $settingsBackupDirectory -Destination $appDataRoot -Recurse -Force
+            }
+            $settingsRestoreSucceeded = $true
+            Write-Host '[復元] MangaMeeyaNextの設定フォルダー全体をテスト開始前の状態へ復元'
+        }
+        catch {
+            $testFailed = $true
+            Write-Warning "設定フォルダーの自動復元に失敗しました。バックアップを削除せず保持します: $settingsBackupDirectory"
+            throw "設定フォルダーの復元に失敗しました。バックアップを手動で確認してください: $settingsBackupDirectory。原因: $($_.Exception.Message)"
+        }
+        finally {
+            if ($settingsRestoreSucceeded) {
+                $backupParent = Split-Path -Parent $settingsBackupDirectory
+                if (Test-Path -LiteralPath $backupParent) {
+                    Remove-Item -LiteralPath $backupParent -Recurse -Force -ErrorAction SilentlyContinue
+                }
+            }
+        }
+    }
+
+    if (-not $KeepArtifacts -and -not $testFailed -and (Test-Path -LiteralPath $workDirectory)) {
+        Remove-Item -LiteralPath $workDirectory -Recurse -Force
+    }
+    elseif (Test-Path -LiteralPath $workDirectory) {
+        Write-Host 'テスト用書庫を調査用に残しました。'
+    }
+}
+ },
+        [pscustomobject]@{ Name = '高さに合わせる'; Id = 'FitHeightMenuItem'; Pattern = '^倍率:\s*(?!100%$).+%
+
+    # A-10: 実ウィンドウ外形を変更し、ImageViewport_SizeChanged経由で倍率が再計算されることを確認する。
+    # 2x3テスト画像を使い、フィット3方式は十分なサイズ差で倍率表示が変化することを検証する。
+    $initialWindow = Wait-For -TimeoutSeconds 8 -Description 'A-10の初期ウィンドウ状態' -Condition {
+        foreach ($candidate in (Get-ProcessWindows -ProcessId $process.Id)) {
+            if ($candidate.Current.Name -eq 'MangaMeeya Next') { return $candidate }
+        }
+        return $null
+    }
+    $initialWindowPattern = $initialWindow.GetCurrentPattern([System.Windows.Automation.WindowPattern]::Pattern)
+    $initialWindowVisualState = $initialWindowPattern.Current.WindowVisualState
+    if ($initialWindowVisualState -eq [System.Windows.Automation.WindowVisualState]::Minimized) {
+        throw 'A-10の自動テスト開始時にメインウィンドウが最小化されています。通常表示で起動してください。'
+    }
+    if ($initialWindowVisualState -ne [System.Windows.Automation.WindowVisualState]::Normal) {
+        $initialWindowPattern.SetWindowVisualState([System.Windows.Automation.WindowVisualState]::Normal)
+        Wait-For -TimeoutSeconds 8 -Description 'A-10の通常ウィンドウ復帰' -Condition {
+            foreach ($candidate in (Get-ProcessWindows -ProcessId $process.Id)) {
+                try {
+                    $pattern = $candidate.GetCurrentPattern([System.Windows.Automation.WindowPattern]::Pattern)
+                    if ($candidate.Current.Name -eq 'MangaMeeya Next' -and
+                        $pattern.Current.WindowVisualState -eq [System.Windows.Automation.WindowVisualState]::Normal) {
+                        return $true
+                    }
+                }
+                catch { }
+            }
+            return $null
+        } | Out-Null
+    }
+    # 最大化状態からの復帰後に取得した通常矩形を基準とし、最後に元の表示状態へ戻す。
+    $initialWindowBounds = Get-CurrentWindowBounds -ProcessId $process.Id
+    $smallerWindowWidth = [Math]::Max(240, [int][Math]::Floor($initialWindowBounds.Width * 0.70))
+    $smallerWindowHeight = [Math]::Max(240, [int][Math]::Floor($initialWindowBounds.Height * 0.70))
+    if ($smallerWindowWidth -ge $initialWindowBounds.Width -or
+        $smallerWindowHeight -ge $initialWindowBounds.Height) {
+        throw "A-10のリサイズ幅を確保できません。初期サイズ=$($initialWindowBounds.Width)x$($initialWindowBounds.Height)"
+    }
+
+    foreach ($resizeCase in @(
+        [pscustomobject]@{ Name = 'ウィンドウに合わせる'; Id = 'FitWindowMenuItem'; Width = $smallerWindowWidth; Height = $smallerWindowHeight },
+        [pscustomobject]@{ Name = '幅に合わせる'; Id = 'FitWidthMenuItem'; Width = $initialWindowBounds.Width; Height = $initialWindowBounds.Height },
+        [pscustomobject]@{ Name = '高さに合わせる'; Id = 'FitHeightMenuItem'; Width = $smallerWindowWidth; Height = $smallerWindowHeight }
+    )) {
+        Expand-MenuItem -MainWindow $mainWindow -AutomationId 'ZoomMenuItem'
+        Invoke-MenuItem -MainWindow $mainWindow -AutomationId $resizeCase.Id
+        $beforeStatus = Wait-ForZoomStatus -ProcessId $process.Id -Pattern '^倍率:\s*[0-9,]+%$' -Description "$($resizeCase.Name)のリサイズ前倍率"
+        $beforePercent = [int]([regex]::Match($beforeStatus, '[0-9,]+(?=%$)').Value.Replace(',', ''))
+
+        $resizedBounds = Set-ProcessWindowSize -ProcessId $process.Id -Width $resizeCase.Width -Height $resizeCase.Height
+        $afterPercent = Wait-ForZoomChange -ProcessId $process.Id -PreviousPercent $beforePercent -Description "$($resizeCase.Name)のリサイズ後倍率再計算"
+        Write-Host "[成功] A-10 $($resizeCase.Name): $beforePercent% → $afterPercent% ($($resizedBounds.Width)x$($resizedBounds.Height))"
+    }
+
+    # 原寸表示はウィンドウサイズを変えても100%を維持し、最後に初期サイズへ戻す。
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'ZoomMenuItem'
+    Invoke-MenuItem -MainWindow $mainWindow -AutomationId 'OriginalSizeMenuItem'
+    Wait-ForZoomStatus -ProcessId $process.Id -Pattern '^倍率:\s*100%$' -Description '原寸表示のリサイズ前倍率' | Out-Null
+    Set-ProcessWindowSize -ProcessId $process.Id -Width $initialWindowBounds.Width -Height $initialWindowBounds.Height | Out-Null
+    Wait-ForZoomStatus -ProcessId $process.Id -Pattern '^倍率:\s*100%$' -Description '原寸表示のリサイズ後倍率' | Out-Null
+
+    # 指定倍率（拡大/縮小で設定したCustom）はリサイズ後も維持されることを確認する。
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'ZoomMenuItem'
+    Invoke-MenuItem -MainWindow $mainWindow -AutomationId 'ZoomInMenuItem'
+    $customBeforeStatus = Wait-ForZoomStatus -ProcessId $process.Id -Pattern '^倍率:\s*[0-9,]+%$' -Description '指定倍率のリサイズ前表示'
+    $customBeforePercent = Get-CurrentZoomPercent -ProcessId $process.Id
+    if ($null -eq $customBeforePercent -or $customBeforePercent -le 100) {
+        throw "拡大コマンドで指定倍率へ移行しませんでした。表示=$customBeforeStatus"
+    }
+    Set-ProcessWindowSize -ProcessId $process.Id -Width $smallerWindowWidth -Height $smallerWindowHeight | Out-Null
+    $customExpectedPattern = '^倍率:\s*' + [regex]::Escape($customBeforePercent.ToString()) + '%$'
+    Wait-ForZoomStatus -ProcessId $process.Id -Pattern $customExpectedPattern -Description '指定倍率の縮小リサイズ後維持' | Out-Null
+    Set-ProcessWindowSize -ProcessId $process.Id -Width $initialWindowBounds.Width -Height $initialWindowBounds.Height | Out-Null
+    Wait-ForZoomStatus -ProcessId $process.Id -Pattern $customExpectedPattern -Description '指定倍率の元サイズ復帰後維持' | Out-Null
+    Write-Host "[成功] A-10 指定倍率はリサイズ後も$customBeforePercent%を維持"
+
+    # 後続のサムネイル・ページ移動テストに影響しないよう倍率を原寸へ戻す。
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'ZoomMenuItem'
+    Invoke-MenuItem -MainWindow $mainWindow -AutomationId 'OriginalSizeMenuItem'
+    Wait-ForZoomStatus -ProcessId $process.Id -Pattern '^倍率:\s*100%$' -Description '指定倍率テスト後の原寸復帰' | Out-Null
+    if ($initialWindowVisualState -eq [System.Windows.Automation.WindowVisualState]::Maximized) {
+        $restoreWindow = Wait-For -TimeoutSeconds 8 -Description 'A-10の表示状態復元対象' -Condition {
+            foreach ($candidate in (Get-ProcessWindows -ProcessId $process.Id)) {
+                if ($candidate.Current.Name -eq 'MangaMeeya Next') { return $candidate }
+            }
+            return $null
+        }
+        $restoreWindow.GetCurrentPattern([System.Windows.Automation.WindowPattern]::Pattern).SetWindowVisualState(
+            [System.Windows.Automation.WindowVisualState]::Maximized)
+        Wait-For -TimeoutSeconds 8 -Description 'A-10の最大化状態復元' -Condition {
+            foreach ($candidate in (Get-ProcessWindows -ProcessId $process.Id)) {
+                try {
+                    $pattern = $candidate.GetCurrentPattern([System.Windows.Automation.WindowPattern]::Pattern)
+                    if ($candidate.Current.Name -eq 'MangaMeeya Next' -and
+                        $pattern.Current.WindowVisualState -eq [System.Windows.Automation.WindowVisualState]::Maximized) {
+                        return $true
+                    }
+                }
+                catch { }
+            }
+            return $null
+        } | Out-Null
+    }
+    Write-Host '[成功] A-10 原寸表示はリサイズ後も100%を維持'
+    Write-Host '[成功] A-10 初期ウィンドウサイズ・表示状態へ復元'
+
+    $thumbnailSelectionStatus = Invoke-ThumbnailSelectionSmokeTest -MainWindow $mainWindow -ProcessId $process.Id -PageCount $PageCount
+    Write-Host "[成功] MainWindow/GetImageAsync経由のサムネイル一覧・2ページ目選択: $thumbnailSelectionStatus"
+
+    $originalFixedMoveCounts = Read-FixedMoveCounts -MainWindow $mainWindow -ProcessId $process.Id
+    $fixedMoveCountsChanged = $true
+    Set-FixedMoveCounts -MainWindow $mainWindow -ProcessId $process.Id -Small 2 -Medium 4 -Large 6
+    $fixedMoveCounts = Read-FixedMoveCounts -MainWindow $mainWindow -ProcessId $process.Id
+    if ($fixedMoveCounts.Small -ne 2 -or $fixedMoveCounts.Medium -ne 4 -or $fixedMoveCounts.Large -ne 6) {
+        throw "固定移動設定の保存・再読込結果が一致しません。"
+    }
+    Write-Host "[成功] 固定移動設定の保存・再読込: 小=2 / 中=4 / 大=6"
+
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'ViewMenuItem'
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'PageDisplayMenuItem'
+    Ensure-MenuItemChecked -MainWindow $mainWindow -AutomationId 'SpreadPageMenuItem'
+
+    # 設定メニューのToggleStateだけでなく、アプリが見開きレイアウトへ反映したことも確認する。
+    # テスト画像はすべて縦長BMPなので、ページ状態が「N-N / 1200」にならなければ
+    # 固定移動の期待値（設定値×2ページ）を評価してはいけない。
+    $spreadStatus = Wait-For -TimeoutSeconds 15 -Description '見開き表示への切り替え' -Condition {
+        $status = Get-CurrentPageStatusText -ProcessId $process.Id
+        $expectedPattern = "^ページ:\s*\d+-\d+\s*/\s*$PageCount$"
+        if ($status -match $expectedPattern) { return $status }
+        return $null
+    }
+    Write-Host "[成功] 見開き表示を確認: $spreadStatus"
+
+    # ページ送りのUIイベント経路をUI Automationから通し、表示状態まで確認する。
+    # 表紙単独をOFFに固定し、全ページ縦長のテスト書庫で2ページ単位の移動を検証する。
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'ViewMenuItem'
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'PageDisplayMenuItem'
+    Ensure-MenuItemUnchecked -MainWindow $mainWindow -AutomationId 'CoverAloneMenuItem'
+    $firstPagePattern = '^ページ:\s*1-2\s*/\s*' + $PageCount + '$'
+    $secondPagePattern = '^ページ:\s*3-4\s*/\s*' + $PageCount + '$'
+    $gotoFiftyPattern = '^ページ:\s*49-50\s*/\s*' + $PageCount + '$'
+    $gotoFiftyTwoPattern = '^ページ:\s*51-52\s*/\s*' + $PageCount + '$'
+    if (($PageCount % 2) -eq 0) {
+        $lastPagePattern = '^ページ:\s*' + ($PageCount - 1) + '-' + $PageCount + '\s*/\s*' + $PageCount + '$'
+    }
+    else {
+        $lastPagePattern = '^ページ:\s*' + $PageCount + '\s*/\s*' + $PageCount + '$'
+    }
+
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'FirstPageMenuItem'
+    $firstNavigationStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $firstPagePattern -Description '表紙単独OFF後の先頭ページ'
+    Write-Host "[成功] 表紙単独OFF後の先頭ページ: $firstNavigationStatus"
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'NextPageMenuItem'
+    $nextNavigationStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $secondPagePattern -Description '次ページ移動'
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'PreviousPageMenuItem'
+    $previousNavigationStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $firstPagePattern -Description '前ページ移動'
+    Write-Host "[成功] 先頭／次／前ページ移動: $firstNavigationStatus → $nextNavigationStatus → $previousNavigationStatus"
+
+    # 最終ページ判定中に表示モードを切り替え、古い要求が後から表示位置を上書きしないことを確認する。
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'LastPageMenuItem'
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'ViewMenuItem'
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'PageDisplayMenuItem'
+    Ensure-MenuItemChecked -MainWindow $mainWindow -AutomationId 'SinglePageMenuItem'
+    $singlePagePattern = '^ページ:\s*\d+\s*/\s*' + $PageCount + '$'
+    $singlePageStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $singlePagePattern -Description 'ページ移動中の単ページ表示への切替'
+    $singlePageExactPattern = '^' + [regex]::Escape($singlePageStatus) + '$'
+    Assert-PageStatusStable -ProcessId $process.Id -Pattern $singlePageExactPattern -Description '単ページ表示切替後のページ位置'
+
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'ViewMenuItem'
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'PageDisplayMenuItem'
+    Ensure-MenuItemChecked -MainWindow $mainWindow -AutomationId 'SpreadPageMenuItem'
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'ViewMenuItem'
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'PageDisplayMenuItem'
+    Ensure-MenuItemUnchecked -MainWindow $mainWindow -AutomationId 'CoverAloneMenuItem'
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'FirstPageMenuItem'
+    Wait-ForPageStatus -ProcessId $process.Id -Pattern $firstPagePattern -Description '見開き表示への復帰' | Out-Null
+
+    Invoke-InvalidPageNumberAndCancel -MainWindow $mainWindow -ProcessId $process.Id -PageCount $PageCount
+    Set-PageNumber -MainWindow $mainWindow -ProcessId $process.Id -PageNumber 50
+    $gotoFiftyStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $gotoFiftyPattern -Description 'ページ番号指定'
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'NextPageMenuItem'
+    $gotoNextStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $gotoFiftyTwoPattern -Description 'ページ指定後の次ページ'
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'PreviousPageMenuItem'
+    $gotoPreviousStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $gotoFiftyPattern -Description 'ページ指定後の前ページ'
+    Write-Host "[成功] ページ番号指定・前後移動: $gotoFiftyStatus → $gotoNextStatus → $gotoPreviousStatus"
+
+    # 全ページ判定を伴うページ指定・最終ページ要求へ、すぐに先頭ページ要求を重ねる。
+    # 古い非同期要求が遅れて完了しても、最新の先頭ページ位置を上書きしないことを確認する。
+    Set-PageNumber -MainWindow $mainWindow -ProcessId $process.Id -PageNumber $PageCount
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'FirstPageMenuItem'
+    Assert-PageStatusStable -ProcessId $process.Id -Pattern $firstPagePattern -Description '後続の先頭ページ要求（ページ番号指定のキャンセル）'
+
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'LastPageMenuItem'
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'FirstPageMenuItem'
+    Assert-PageStatusStable -ProcessId $process.Id -Pattern $firstPagePattern -Description '後続の先頭ページ要求（最終ページ移動のキャンセル）'
+
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'LastPageMenuItem'
+    $lastNavigationStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $lastPagePattern -Description '最終ページ移動'
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'FirstPageMenuItem'
+    $firstAfterLastStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $firstPagePattern -Description '最終ページ移動後の先頭ページ'
+    Write-Host "[成功] 最終ページ移動: $lastNavigationStatus → $firstAfterLastStatus"
+
+    $slider = Find-ByAutomationId -Parent $mainWindow -AutomationId 'PageSeekSlider'
+    if ($null -eq $slider) { throw 'ページシークスライダーが見つかりません。' }
+    $range = $slider.GetCurrentPattern([System.Windows.Automation.RangeValuePattern]::Pattern)
+    if ($range.Current.IsReadOnly) { throw 'ページシークスライダーが読み取り専用です。' }
+
+    $seekValues = @(
+        [int]($PageCount * 0.18),
+        [int]($PageCount * 0.82),
+        [int]($PageCount * 0.34),
+        [int]($PageCount * 0.91),
+        [int]($PageCount * 0.75)
+    )
+    foreach ($value in $seekValues) {
+        $range.SetValue([double][Math]::Max(2, [Math]::Min($PageCount, $value)))
+    }
+
+    # 最後の75%指定はページ番号へ正規化され、見開きではそのページを含む表示単位へ移動する。
+    # 縦長画像・表紙単独OFFなので、偶数ページ指定なら直前の奇数ページからの見開きになる。
+    $seekTargetPage = [int]($PageCount * 0.75)
+    $seekTargetPage = [Math]::Max(2, [Math]::Min($PageCount, $seekTargetPage))
+    $expectedSeekStartPage = if (($seekTargetPage % 2) -eq 0) {
+        $seekTargetPage - 1
+    }
+    else {
+        $seekTargetPage
+    }
+    $expectedSeekEndPage = [Math]::Min($expectedSeekStartPage + 1, $PageCount)
+    $expectedSeekPattern = '^ページ:\s*{0}-{1}\s*/\s*{2}$' -f $expectedSeekStartPage, $expectedSeekEndPage, $PageCount
+    $finalStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $expectedSeekPattern -Description '連続シーク後の最終指定ページを含む表示単位'
+    Assert-PageStatusStable -ProcessId $process.Id -Pattern $expectedSeekPattern -Description '高速連続シーク後の最終表示位置'
+    $fixedMoveLevels = @(
+        [pscustomobject]@{ Name = "固定移動・小"; ParentId = "FixedMoveSmallMenuItem"; ForwardId = "FixedMoveSmallForwardMenuItem"; BackwardId = "FixedMoveSmallBackwardMenuItem"; Pages = $fixedMoveCounts.Small },
+        [pscustomobject]@{ Name = "固定移動・中"; ParentId = "FixedMoveMediumMenuItem"; ForwardId = "FixedMoveMediumForwardMenuItem"; BackwardId = "FixedMoveMediumBackwardMenuItem"; Pages = $fixedMoveCounts.Medium },
+        [pscustomobject]@{ Name = "固定移動・大"; ParentId = "FixedMoveLargeMenuItem"; ForwardId = "FixedMoveLargeForwardMenuItem"; BackwardId = "FixedMoveLargeBackwardMenuItem"; Pages = $fixedMoveCounts.Large }
+    )
+    foreach ($level in $fixedMoveLevels) {
+        $beforeStatus = Wait-For -TimeoutSeconds 8 -Description "$($level.Name) 実行前のページ状態" -Condition {
+            $currentStatus = Get-CurrentPageStatusText -ProcessId $process.Id
+            if (-not [string]::IsNullOrWhiteSpace($currentStatus)) { return $currentStatus }
+            return $null
+        }
+        $beforePage = Get-PageStartNumber -StatusText $beforeStatus
+        $pageDelta = [int]$level.Pages * 2
+        if ($beforePage + $pageDelta -gt $PageCount) {
+            Write-Warning "$($level.Name) は設定枚数が大きく、テスト書庫の末尾を越えるため移動確認をスキップ"
+            continue
+        }
+
+        Invoke-NestedMenuItem -MainWindow $mainWindow -TopLevelAutomationId 'NavigationMenuItem' -ParentAutomationId $level.ParentId -ChildAutomationId $level.ForwardId
+        $expectedForwardPage = $beforePage + $pageDelta
+        $script:UiSmokeLastObservedStatus = '(未取得)'
+        try {
+            $forwardStatus = Wait-For -TimeoutSeconds 30 -Description "$($level.Name) の進む動作" -Condition {
+                $name = Get-CurrentPageStatusText -ProcessId $process.Id
+                if (-not [string]::IsNullOrWhiteSpace($name)) { $script:UiSmokeLastObservedStatus = $name }
+                $match = [regex]::Match([string]$name, "^ページ:\s*(\d+)")
+                if ($match.Success -and [int]$match.Groups[1].Value -eq $expectedForwardPage) { return $name }
+                return $null
+            }
+        }
+        catch {
+            throw "$($level.Name) の進む動作を確認できませんでした。開始=$beforeStatus / 期待ページ=$expectedForwardPage / 最終観測=$script:UiSmokeLastObservedStatus。UIA操作またはページ移動処理を確認してください。原因: $($_.Exception.Message)"
+        }
+
+        Invoke-NestedMenuItem -MainWindow $mainWindow -TopLevelAutomationId 'NavigationMenuItem' -ParentAutomationId $level.ParentId -ChildAutomationId $level.BackwardId
+        $script:UiSmokeLastObservedStatus = '(未取得)'
+        try {
+            $returnedStatus = Wait-For -TimeoutSeconds 30 -Description "$($level.Name) の戻る動作" -Condition {
+                $name = Get-CurrentPageStatusText -ProcessId $process.Id
+                if (-not [string]::IsNullOrWhiteSpace($name)) { $script:UiSmokeLastObservedStatus = $name }
+                $match = [regex]::Match([string]$name, "^ページ:\s*(\d+)")
+                if ($match.Success -and [int]$match.Groups[1].Value -eq $beforePage) { return $name }
+                return $null
+            }
+        }
+        catch {
+            throw "$($level.Name) の戻る動作を確認できませんでした。開始=$beforeStatus / 期待ページ=$beforePage / 最終観測=$script:UiSmokeLastObservedStatus。UIA操作またはページ移動処理を確認してください。原因: $($_.Exception.Message)"
+        }
+        Write-Host "[成功] $($level.Name) の進む／戻る（$($level.Pages)表示単位）: $forwardStatus → $returnedStatus"
+    }
+
+    Set-FixedMoveCounts -MainWindow $mainWindow -ProcessId $process.Id -Small $originalFixedMoveCounts.Small -Medium $originalFixedMoveCounts.Medium -Large $originalFixedMoveCounts.Large
+    $fixedMoveCountsChanged = $false
+    $restoredFixedMoveCounts = Read-FixedMoveCounts -MainWindow $mainWindow -ProcessId $process.Id
+    if ($restoredFixedMoveCounts.Small -ne $originalFixedMoveCounts.Small -or
+        $restoredFixedMoveCounts.Medium -ne $originalFixedMoveCounts.Medium -or
+        $restoredFixedMoveCounts.Large -ne $originalFixedMoveCounts.Large) {
+        throw "元の固定移動設定を復元できませんでした。"
+    }
+    Write-Host "[成功] 元の固定移動設定を復元"
+
+    Assert-NoErrorDialog -ProcessId $process.Id -Stage "固定移動"
+    Write-Host "[成功] 固定移動・小中大の進む／戻る"
+
+    Assert-NoErrorDialog -ProcessId $process.Id -Stage '連続シーク'
+    Write-Host "[成功] 見開き表示と高速連続シーク: $finalStatus"
+    Write-Host '[成功] ページ移動エラーダイアログなし'
+
+    # 最終ページ判定中に別書庫を開き、旧書庫の遅延結果が新書庫へ混入しないことを確認する。
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'LastPageMenuItem'
+    Open-TestArchive -MainWindow $mainWindow -ProcessId $process.Id -ArchivePath $alternateArchivePath
+    $alternateFirstPagePattern = '^ページ:\s*1-2\s*/\s*' + $alternatePageCount + '$'
+    $alternateLoadedStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $alternateFirstPagePattern -Description 'ページ移動中の別書庫への切替'
+    Assert-PageStatusStable -ProcessId $process.Id -Pattern $alternateFirstPagePattern -Description '別書庫切替後のページ位置'
+    Write-Host "[成功] 最終ページ移動中の書庫切替: $alternateLoadedStatus"
+
+    Invoke-ToolbarCustomizationSmokeTest -MainWindow $mainWindow -ProcessId $process.Id
+
+    if (-not $process.CloseMainWindow()) { throw 'メインウィンドウへ終了要求を送信できませんでした。' }
+    if (-not $process.WaitForExit(20000)) { throw 'アプリが20秒以内に終了しませんでした。' }
+    Write-Host '[成功] アプリ正常終了'
+
+    if (-not (Test-Path -LiteralPath $settingsFilePath -PathType Leaf)) {
+        throw "終了時にsettings.jsonが保存されていません: $settingsFilePath"
+    }
+    $savedSettings = Get-Content -LiteralPath $settingsFilePath -Raw | ConvertFrom-Json
+    if ($savedSettings.Toolbar.DisplayMode -ne 'TextOnly') {
+        throw "ツールバー表示形式がsettings.jsonへ保存されていません: $($savedSettings.Toolbar.DisplayMode)"
+    }
+    $savedThumbnailButton = @($savedSettings.Toolbar.Buttons | Where-Object { $_.CommandId -eq 'ShowThumbnails' })
+    if ($savedThumbnailButton.Count -ne 1 -or -not [bool]$savedThumbnailButton[0].IsVisible) {
+        throw 'ShowThumbnailsの表示状態がsettings.jsonへ保存されていません。'
+    }
+    Write-Host '[成功] ツールバー設定をsettings.jsonへ保存'
+}
+catch {
+    $testFailed = $true
+    throw
+}
+finally {
+    if ($fixedMoveCountsChanged -and $null -ne $originalFixedMoveCounts -and $null -ne $process) {
+        try {
+            if (-not $process.HasExited) {
+                Set-FixedMoveCounts -MainWindow $mainWindow -ProcessId $process.Id -Small $originalFixedMoveCounts.Small -Medium $originalFixedMoveCounts.Medium -Large $originalFixedMoveCounts.Large
+                $fixedMoveCountsChanged = $false
+                Write-Host "[復元] 元の固定移動設定へ戻しました"
+            }
+        }
+        catch { Write-Warning "元の固定移動設定を自動復元できませんでした。設定画面から元の値へ戻してください: $($_.Exception.Message)" }
+    }
+    if ($null -ne $process) {
+        try {
+            if (-not $process.HasExited) {
+                $process.Kill()
+                $process.WaitForExit(5000) | Out-Null
+            }
+        }
+        catch { }
+        $process.Dispose()
+    }
+
+    if ($settingsSnapshotCaptured) {
+        $settingsRestoreSucceeded = $false
+        try {
+            if (Test-Path -LiteralPath $settingsDirectory) {
+                Remove-Item -LiteralPath $settingsDirectory -Recurse -Force
+            }
+            if ($settingsDirectoryExisted) {
+                $appDataRoot = Split-Path -Parent $settingsDirectory
+                New-Item -ItemType Directory -Path $appDataRoot -Force | Out-Null
+                if (-not (Test-Path -LiteralPath $settingsBackupDirectory -PathType Container)) {
+                    throw "設定バックアップが見つかりません: $settingsBackupDirectory"
+                }
+                Copy-Item -LiteralPath $settingsBackupDirectory -Destination $appDataRoot -Recurse -Force
+            }
+            $settingsRestoreSucceeded = $true
+            Write-Host '[復元] MangaMeeyaNextの設定フォルダー全体をテスト開始前の状態へ復元'
+        }
+        catch {
+            $testFailed = $true
+            Write-Warning "設定フォルダーの自動復元に失敗しました。バックアップを削除せず保持します: $settingsBackupDirectory"
+            throw "設定フォルダーの復元に失敗しました。バックアップを手動で確認してください: $settingsBackupDirectory。原因: $($_.Exception.Message)"
+        }
+        finally {
+            if ($settingsRestoreSucceeded) {
+                $backupParent = Split-Path -Parent $settingsBackupDirectory
+                if (Test-Path -LiteralPath $backupParent) {
+                    Remove-Item -LiteralPath $backupParent -Recurse -Force -ErrorAction SilentlyContinue
+                }
+            }
+        }
+    }
+
+    if (-not $KeepArtifacts -and -not $testFailed -and (Test-Path -LiteralPath $workDirectory)) {
+        Remove-Item -LiteralPath $workDirectory -Recurse -Force
+    }
+    elseif (Test-Path -LiteralPath $workDirectory) {
+        Write-Host 'テスト用書庫を調査用に残しました。'
+    }
+}
+ },
+        [pscustomobject]@{ Name = '原寸表示'; Id = 'OriginalSizeMenuItem'; Pattern = '^倍率:\s*100%
+
+    # A-10: 実ウィンドウ外形を変更し、ImageViewport_SizeChanged経由で倍率が再計算されることを確認する。
+    # 2x3テスト画像を使い、フィット3方式は十分なサイズ差で倍率表示が変化することを検証する。
+    $initialWindow = Wait-For -TimeoutSeconds 8 -Description 'A-10の初期ウィンドウ状態' -Condition {
+        foreach ($candidate in (Get-ProcessWindows -ProcessId $process.Id)) {
+            if ($candidate.Current.Name -eq 'MangaMeeya Next') { return $candidate }
+        }
+        return $null
+    }
+    $initialWindowPattern = $initialWindow.GetCurrentPattern([System.Windows.Automation.WindowPattern]::Pattern)
+    $initialWindowVisualState = $initialWindowPattern.Current.WindowVisualState
+    if ($initialWindowVisualState -eq [System.Windows.Automation.WindowVisualState]::Minimized) {
+        throw 'A-10の自動テスト開始時にメインウィンドウが最小化されています。通常表示で起動してください。'
+    }
+    if ($initialWindowVisualState -ne [System.Windows.Automation.WindowVisualState]::Normal) {
+        $initialWindowPattern.SetWindowVisualState([System.Windows.Automation.WindowVisualState]::Normal)
+        Wait-For -TimeoutSeconds 8 -Description 'A-10の通常ウィンドウ復帰' -Condition {
+            foreach ($candidate in (Get-ProcessWindows -ProcessId $process.Id)) {
+                try {
+                    $pattern = $candidate.GetCurrentPattern([System.Windows.Automation.WindowPattern]::Pattern)
+                    if ($candidate.Current.Name -eq 'MangaMeeya Next' -and
+                        $pattern.Current.WindowVisualState -eq [System.Windows.Automation.WindowVisualState]::Normal) {
+                        return $true
+                    }
+                }
+                catch { }
+            }
+            return $null
+        } | Out-Null
+    }
+    # 最大化状態からの復帰後に取得した通常矩形を基準とし、最後に元の表示状態へ戻す。
+    $initialWindowBounds = Get-CurrentWindowBounds -ProcessId $process.Id
+    $smallerWindowWidth = [Math]::Max(240, [int][Math]::Floor($initialWindowBounds.Width * 0.70))
+    $smallerWindowHeight = [Math]::Max(240, [int][Math]::Floor($initialWindowBounds.Height * 0.70))
+    if ($smallerWindowWidth -ge $initialWindowBounds.Width -or
+        $smallerWindowHeight -ge $initialWindowBounds.Height) {
+        throw "A-10のリサイズ幅を確保できません。初期サイズ=$($initialWindowBounds.Width)x$($initialWindowBounds.Height)"
+    }
+
+    foreach ($resizeCase in @(
+        [pscustomobject]@{ Name = 'ウィンドウに合わせる'; Id = 'FitWindowMenuItem'; Width = $smallerWindowWidth; Height = $smallerWindowHeight },
+        [pscustomobject]@{ Name = '幅に合わせる'; Id = 'FitWidthMenuItem'; Width = $initialWindowBounds.Width; Height = $initialWindowBounds.Height },
+        [pscustomobject]@{ Name = '高さに合わせる'; Id = 'FitHeightMenuItem'; Width = $smallerWindowWidth; Height = $smallerWindowHeight }
+    )) {
+        Expand-MenuItem -MainWindow $mainWindow -AutomationId 'ZoomMenuItem'
+        Invoke-MenuItem -MainWindow $mainWindow -AutomationId $resizeCase.Id
+        $beforeStatus = Wait-ForZoomStatus -ProcessId $process.Id -Pattern '^倍率:\s*[0-9,]+%$' -Description "$($resizeCase.Name)のリサイズ前倍率"
+        $beforePercent = [int]([regex]::Match($beforeStatus, '[0-9,]+(?=%$)').Value.Replace(',', ''))
+
+        $resizedBounds = Set-ProcessWindowSize -ProcessId $process.Id -Width $resizeCase.Width -Height $resizeCase.Height
+        $afterPercent = Wait-ForZoomChange -ProcessId $process.Id -PreviousPercent $beforePercent -Description "$($resizeCase.Name)のリサイズ後倍率再計算"
+        Write-Host "[成功] A-10 $($resizeCase.Name): $beforePercent% → $afterPercent% ($($resizedBounds.Width)x$($resizedBounds.Height))"
+    }
+
+    # 原寸表示はウィンドウサイズを変えても100%を維持し、最後に初期サイズへ戻す。
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'ZoomMenuItem'
+    Invoke-MenuItem -MainWindow $mainWindow -AutomationId 'OriginalSizeMenuItem'
+    Wait-ForZoomStatus -ProcessId $process.Id -Pattern '^倍率:\s*100%$' -Description '原寸表示のリサイズ前倍率' | Out-Null
+    Set-ProcessWindowSize -ProcessId $process.Id -Width $initialWindowBounds.Width -Height $initialWindowBounds.Height | Out-Null
+    Wait-ForZoomStatus -ProcessId $process.Id -Pattern '^倍率:\s*100%$' -Description '原寸表示のリサイズ後倍率' | Out-Null
+
+    # 指定倍率（拡大/縮小で設定したCustom）はリサイズ後も維持されることを確認する。
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'ZoomMenuItem'
+    Invoke-MenuItem -MainWindow $mainWindow -AutomationId 'ZoomInMenuItem'
+    $customBeforeStatus = Wait-ForZoomStatus -ProcessId $process.Id -Pattern '^倍率:\s*[0-9,]+%$' -Description '指定倍率のリサイズ前表示'
+    $customBeforePercent = Get-CurrentZoomPercent -ProcessId $process.Id
+    if ($null -eq $customBeforePercent -or $customBeforePercent -le 100) {
+        throw "拡大コマンドで指定倍率へ移行しませんでした。表示=$customBeforeStatus"
+    }
+    Set-ProcessWindowSize -ProcessId $process.Id -Width $smallerWindowWidth -Height $smallerWindowHeight | Out-Null
+    $customExpectedPattern = '^倍率:\s*' + [regex]::Escape($customBeforePercent.ToString()) + '%$'
+    Wait-ForZoomStatus -ProcessId $process.Id -Pattern $customExpectedPattern -Description '指定倍率の縮小リサイズ後維持' | Out-Null
+    Set-ProcessWindowSize -ProcessId $process.Id -Width $initialWindowBounds.Width -Height $initialWindowBounds.Height | Out-Null
+    Wait-ForZoomStatus -ProcessId $process.Id -Pattern $customExpectedPattern -Description '指定倍率の元サイズ復帰後維持' | Out-Null
+    Write-Host "[成功] A-10 指定倍率はリサイズ後も$customBeforePercent%を維持"
+
+    # 後続のサムネイル・ページ移動テストに影響しないよう倍率を原寸へ戻す。
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'ZoomMenuItem'
+    Invoke-MenuItem -MainWindow $mainWindow -AutomationId 'OriginalSizeMenuItem'
+    Wait-ForZoomStatus -ProcessId $process.Id -Pattern '^倍率:\s*100%$' -Description '指定倍率テスト後の原寸復帰' | Out-Null
+    if ($initialWindowVisualState -eq [System.Windows.Automation.WindowVisualState]::Maximized) {
+        $restoreWindow = Wait-For -TimeoutSeconds 8 -Description 'A-10の表示状態復元対象' -Condition {
+            foreach ($candidate in (Get-ProcessWindows -ProcessId $process.Id)) {
+                if ($candidate.Current.Name -eq 'MangaMeeya Next') { return $candidate }
+            }
+            return $null
+        }
+        $restoreWindow.GetCurrentPattern([System.Windows.Automation.WindowPattern]::Pattern).SetWindowVisualState(
+            [System.Windows.Automation.WindowVisualState]::Maximized)
+        Wait-For -TimeoutSeconds 8 -Description 'A-10の最大化状態復元' -Condition {
+            foreach ($candidate in (Get-ProcessWindows -ProcessId $process.Id)) {
+                try {
+                    $pattern = $candidate.GetCurrentPattern([System.Windows.Automation.WindowPattern]::Pattern)
+                    if ($candidate.Current.Name -eq 'MangaMeeya Next' -and
+                        $pattern.Current.WindowVisualState -eq [System.Windows.Automation.WindowVisualState]::Maximized) {
+                        return $true
+                    }
+                }
+                catch { }
+            }
+            return $null
+        } | Out-Null
+    }
+    Write-Host '[成功] A-10 原寸表示はリサイズ後も100%を維持'
+    Write-Host '[成功] A-10 初期ウィンドウサイズ・表示状態へ復元'
+
+    $thumbnailSelectionStatus = Invoke-ThumbnailSelectionSmokeTest -MainWindow $mainWindow -ProcessId $process.Id -PageCount $PageCount
+    Write-Host "[成功] MainWindow/GetImageAsync経由のサムネイル一覧・2ページ目選択: $thumbnailSelectionStatus"
+
+    $originalFixedMoveCounts = Read-FixedMoveCounts -MainWindow $mainWindow -ProcessId $process.Id
+    $fixedMoveCountsChanged = $true
+    Set-FixedMoveCounts -MainWindow $mainWindow -ProcessId $process.Id -Small 2 -Medium 4 -Large 6
+    $fixedMoveCounts = Read-FixedMoveCounts -MainWindow $mainWindow -ProcessId $process.Id
+    if ($fixedMoveCounts.Small -ne 2 -or $fixedMoveCounts.Medium -ne 4 -or $fixedMoveCounts.Large -ne 6) {
+        throw "固定移動設定の保存・再読込結果が一致しません。"
+    }
+    Write-Host "[成功] 固定移動設定の保存・再読込: 小=2 / 中=4 / 大=6"
+
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'ViewMenuItem'
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'PageDisplayMenuItem'
+    Ensure-MenuItemChecked -MainWindow $mainWindow -AutomationId 'SpreadPageMenuItem'
+
+    # 設定メニューのToggleStateだけでなく、アプリが見開きレイアウトへ反映したことも確認する。
+    # テスト画像はすべて縦長BMPなので、ページ状態が「N-N / 1200」にならなければ
+    # 固定移動の期待値（設定値×2ページ）を評価してはいけない。
+    $spreadStatus = Wait-For -TimeoutSeconds 15 -Description '見開き表示への切り替え' -Condition {
+        $status = Get-CurrentPageStatusText -ProcessId $process.Id
+        $expectedPattern = "^ページ:\s*\d+-\d+\s*/\s*$PageCount$"
+        if ($status -match $expectedPattern) { return $status }
+        return $null
+    }
+    Write-Host "[成功] 見開き表示を確認: $spreadStatus"
+
+    # ページ送りのUIイベント経路をUI Automationから通し、表示状態まで確認する。
+    # 表紙単独をOFFに固定し、全ページ縦長のテスト書庫で2ページ単位の移動を検証する。
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'ViewMenuItem'
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'PageDisplayMenuItem'
+    Ensure-MenuItemUnchecked -MainWindow $mainWindow -AutomationId 'CoverAloneMenuItem'
+    $firstPagePattern = '^ページ:\s*1-2\s*/\s*' + $PageCount + '$'
+    $secondPagePattern = '^ページ:\s*3-4\s*/\s*' + $PageCount + '$'
+    $gotoFiftyPattern = '^ページ:\s*49-50\s*/\s*' + $PageCount + '$'
+    $gotoFiftyTwoPattern = '^ページ:\s*51-52\s*/\s*' + $PageCount + '$'
+    if (($PageCount % 2) -eq 0) {
+        $lastPagePattern = '^ページ:\s*' + ($PageCount - 1) + '-' + $PageCount + '\s*/\s*' + $PageCount + '$'
+    }
+    else {
+        $lastPagePattern = '^ページ:\s*' + $PageCount + '\s*/\s*' + $PageCount + '$'
+    }
+
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'FirstPageMenuItem'
+    $firstNavigationStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $firstPagePattern -Description '表紙単独OFF後の先頭ページ'
+    Write-Host "[成功] 表紙単独OFF後の先頭ページ: $firstNavigationStatus"
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'NextPageMenuItem'
+    $nextNavigationStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $secondPagePattern -Description '次ページ移動'
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'PreviousPageMenuItem'
+    $previousNavigationStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $firstPagePattern -Description '前ページ移動'
+    Write-Host "[成功] 先頭／次／前ページ移動: $firstNavigationStatus → $nextNavigationStatus → $previousNavigationStatus"
+
+    # 最終ページ判定中に表示モードを切り替え、古い要求が後から表示位置を上書きしないことを確認する。
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'LastPageMenuItem'
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'ViewMenuItem'
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'PageDisplayMenuItem'
+    Ensure-MenuItemChecked -MainWindow $mainWindow -AutomationId 'SinglePageMenuItem'
+    $singlePagePattern = '^ページ:\s*\d+\s*/\s*' + $PageCount + '$'
+    $singlePageStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $singlePagePattern -Description 'ページ移動中の単ページ表示への切替'
+    $singlePageExactPattern = '^' + [regex]::Escape($singlePageStatus) + '$'
+    Assert-PageStatusStable -ProcessId $process.Id -Pattern $singlePageExactPattern -Description '単ページ表示切替後のページ位置'
+
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'ViewMenuItem'
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'PageDisplayMenuItem'
+    Ensure-MenuItemChecked -MainWindow $mainWindow -AutomationId 'SpreadPageMenuItem'
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'ViewMenuItem'
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'PageDisplayMenuItem'
+    Ensure-MenuItemUnchecked -MainWindow $mainWindow -AutomationId 'CoverAloneMenuItem'
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'FirstPageMenuItem'
+    Wait-ForPageStatus -ProcessId $process.Id -Pattern $firstPagePattern -Description '見開き表示への復帰' | Out-Null
+
+    Invoke-InvalidPageNumberAndCancel -MainWindow $mainWindow -ProcessId $process.Id -PageCount $PageCount
+    Set-PageNumber -MainWindow $mainWindow -ProcessId $process.Id -PageNumber 50
+    $gotoFiftyStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $gotoFiftyPattern -Description 'ページ番号指定'
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'NextPageMenuItem'
+    $gotoNextStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $gotoFiftyTwoPattern -Description 'ページ指定後の次ページ'
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'PreviousPageMenuItem'
+    $gotoPreviousStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $gotoFiftyPattern -Description 'ページ指定後の前ページ'
+    Write-Host "[成功] ページ番号指定・前後移動: $gotoFiftyStatus → $gotoNextStatus → $gotoPreviousStatus"
+
+    # 全ページ判定を伴うページ指定・最終ページ要求へ、すぐに先頭ページ要求を重ねる。
+    # 古い非同期要求が遅れて完了しても、最新の先頭ページ位置を上書きしないことを確認する。
+    Set-PageNumber -MainWindow $mainWindow -ProcessId $process.Id -PageNumber $PageCount
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'FirstPageMenuItem'
+    Assert-PageStatusStable -ProcessId $process.Id -Pattern $firstPagePattern -Description '後続の先頭ページ要求（ページ番号指定のキャンセル）'
+
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'LastPageMenuItem'
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'FirstPageMenuItem'
+    Assert-PageStatusStable -ProcessId $process.Id -Pattern $firstPagePattern -Description '後続の先頭ページ要求（最終ページ移動のキャンセル）'
+
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'LastPageMenuItem'
+    $lastNavigationStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $lastPagePattern -Description '最終ページ移動'
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'FirstPageMenuItem'
+    $firstAfterLastStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $firstPagePattern -Description '最終ページ移動後の先頭ページ'
+    Write-Host "[成功] 最終ページ移動: $lastNavigationStatus → $firstAfterLastStatus"
+
+    $slider = Find-ByAutomationId -Parent $mainWindow -AutomationId 'PageSeekSlider'
+    if ($null -eq $slider) { throw 'ページシークスライダーが見つかりません。' }
+    $range = $slider.GetCurrentPattern([System.Windows.Automation.RangeValuePattern]::Pattern)
+    if ($range.Current.IsReadOnly) { throw 'ページシークスライダーが読み取り専用です。' }
+
+    $seekValues = @(
+        [int]($PageCount * 0.18),
+        [int]($PageCount * 0.82),
+        [int]($PageCount * 0.34),
+        [int]($PageCount * 0.91),
+        [int]($PageCount * 0.75)
+    )
+    foreach ($value in $seekValues) {
+        $range.SetValue([double][Math]::Max(2, [Math]::Min($PageCount, $value)))
+    }
+
+    # 最後の75%指定はページ番号へ正規化され、見開きではそのページを含む表示単位へ移動する。
+    # 縦長画像・表紙単独OFFなので、偶数ページ指定なら直前の奇数ページからの見開きになる。
+    $seekTargetPage = [int]($PageCount * 0.75)
+    $seekTargetPage = [Math]::Max(2, [Math]::Min($PageCount, $seekTargetPage))
+    $expectedSeekStartPage = if (($seekTargetPage % 2) -eq 0) {
+        $seekTargetPage - 1
+    }
+    else {
+        $seekTargetPage
+    }
+    $expectedSeekEndPage = [Math]::Min($expectedSeekStartPage + 1, $PageCount)
+    $expectedSeekPattern = '^ページ:\s*{0}-{1}\s*/\s*{2}$' -f $expectedSeekStartPage, $expectedSeekEndPage, $PageCount
+    $finalStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $expectedSeekPattern -Description '連続シーク後の最終指定ページを含む表示単位'
+    Assert-PageStatusStable -ProcessId $process.Id -Pattern $expectedSeekPattern -Description '高速連続シーク後の最終表示位置'
+    $fixedMoveLevels = @(
+        [pscustomobject]@{ Name = "固定移動・小"; ParentId = "FixedMoveSmallMenuItem"; ForwardId = "FixedMoveSmallForwardMenuItem"; BackwardId = "FixedMoveSmallBackwardMenuItem"; Pages = $fixedMoveCounts.Small },
+        [pscustomobject]@{ Name = "固定移動・中"; ParentId = "FixedMoveMediumMenuItem"; ForwardId = "FixedMoveMediumForwardMenuItem"; BackwardId = "FixedMoveMediumBackwardMenuItem"; Pages = $fixedMoveCounts.Medium },
+        [pscustomobject]@{ Name = "固定移動・大"; ParentId = "FixedMoveLargeMenuItem"; ForwardId = "FixedMoveLargeForwardMenuItem"; BackwardId = "FixedMoveLargeBackwardMenuItem"; Pages = $fixedMoveCounts.Large }
+    )
+    foreach ($level in $fixedMoveLevels) {
+        $beforeStatus = Wait-For -TimeoutSeconds 8 -Description "$($level.Name) 実行前のページ状態" -Condition {
+            $currentStatus = Get-CurrentPageStatusText -ProcessId $process.Id
+            if (-not [string]::IsNullOrWhiteSpace($currentStatus)) { return $currentStatus }
+            return $null
+        }
+        $beforePage = Get-PageStartNumber -StatusText $beforeStatus
+        $pageDelta = [int]$level.Pages * 2
+        if ($beforePage + $pageDelta -gt $PageCount) {
+            Write-Warning "$($level.Name) は設定枚数が大きく、テスト書庫の末尾を越えるため移動確認をスキップ"
+            continue
+        }
+
+        Invoke-NestedMenuItem -MainWindow $mainWindow -TopLevelAutomationId 'NavigationMenuItem' -ParentAutomationId $level.ParentId -ChildAutomationId $level.ForwardId
+        $expectedForwardPage = $beforePage + $pageDelta
+        $script:UiSmokeLastObservedStatus = '(未取得)'
+        try {
+            $forwardStatus = Wait-For -TimeoutSeconds 30 -Description "$($level.Name) の進む動作" -Condition {
+                $name = Get-CurrentPageStatusText -ProcessId $process.Id
+                if (-not [string]::IsNullOrWhiteSpace($name)) { $script:UiSmokeLastObservedStatus = $name }
+                $match = [regex]::Match([string]$name, "^ページ:\s*(\d+)")
+                if ($match.Success -and [int]$match.Groups[1].Value -eq $expectedForwardPage) { return $name }
+                return $null
+            }
+        }
+        catch {
+            throw "$($level.Name) の進む動作を確認できませんでした。開始=$beforeStatus / 期待ページ=$expectedForwardPage / 最終観測=$script:UiSmokeLastObservedStatus。UIA操作またはページ移動処理を確認してください。原因: $($_.Exception.Message)"
+        }
+
+        Invoke-NestedMenuItem -MainWindow $mainWindow -TopLevelAutomationId 'NavigationMenuItem' -ParentAutomationId $level.ParentId -ChildAutomationId $level.BackwardId
+        $script:UiSmokeLastObservedStatus = '(未取得)'
+        try {
+            $returnedStatus = Wait-For -TimeoutSeconds 30 -Description "$($level.Name) の戻る動作" -Condition {
+                $name = Get-CurrentPageStatusText -ProcessId $process.Id
+                if (-not [string]::IsNullOrWhiteSpace($name)) { $script:UiSmokeLastObservedStatus = $name }
+                $match = [regex]::Match([string]$name, "^ページ:\s*(\d+)")
+                if ($match.Success -and [int]$match.Groups[1].Value -eq $beforePage) { return $name }
+                return $null
+            }
+        }
+        catch {
+            throw "$($level.Name) の戻る動作を確認できませんでした。開始=$beforeStatus / 期待ページ=$beforePage / 最終観測=$script:UiSmokeLastObservedStatus。UIA操作またはページ移動処理を確認してください。原因: $($_.Exception.Message)"
+        }
+        Write-Host "[成功] $($level.Name) の進む／戻る（$($level.Pages)表示単位）: $forwardStatus → $returnedStatus"
+    }
+
+    Set-FixedMoveCounts -MainWindow $mainWindow -ProcessId $process.Id -Small $originalFixedMoveCounts.Small -Medium $originalFixedMoveCounts.Medium -Large $originalFixedMoveCounts.Large
+    $fixedMoveCountsChanged = $false
+    $restoredFixedMoveCounts = Read-FixedMoveCounts -MainWindow $mainWindow -ProcessId $process.Id
+    if ($restoredFixedMoveCounts.Small -ne $originalFixedMoveCounts.Small -or
+        $restoredFixedMoveCounts.Medium -ne $originalFixedMoveCounts.Medium -or
+        $restoredFixedMoveCounts.Large -ne $originalFixedMoveCounts.Large) {
+        throw "元の固定移動設定を復元できませんでした。"
+    }
+    Write-Host "[成功] 元の固定移動設定を復元"
+
+    Assert-NoErrorDialog -ProcessId $process.Id -Stage "固定移動"
+    Write-Host "[成功] 固定移動・小中大の進む／戻る"
+
+    Assert-NoErrorDialog -ProcessId $process.Id -Stage '連続シーク'
+    Write-Host "[成功] 見開き表示と高速連続シーク: $finalStatus"
+    Write-Host '[成功] ページ移動エラーダイアログなし'
+
+    # 最終ページ判定中に別書庫を開き、旧書庫の遅延結果が新書庫へ混入しないことを確認する。
+    Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'LastPageMenuItem'
+    Open-TestArchive -MainWindow $mainWindow -ProcessId $process.Id -ArchivePath $alternateArchivePath
+    $alternateFirstPagePattern = '^ページ:\s*1-2\s*/\s*' + $alternatePageCount + '$'
+    $alternateLoadedStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $alternateFirstPagePattern -Description 'ページ移動中の別書庫への切替'
+    Assert-PageStatusStable -ProcessId $process.Id -Pattern $alternateFirstPagePattern -Description '別書庫切替後のページ位置'
+    Write-Host "[成功] 最終ページ移動中の書庫切替: $alternateLoadedStatus"
+
+    Invoke-ToolbarCustomizationSmokeTest -MainWindow $mainWindow -ProcessId $process.Id
+
+    if (-not $process.CloseMainWindow()) { throw 'メインウィンドウへ終了要求を送信できませんでした。' }
+    if (-not $process.WaitForExit(20000)) { throw 'アプリが20秒以内に終了しませんでした。' }
+    Write-Host '[成功] アプリ正常終了'
+
+    if (-not (Test-Path -LiteralPath $settingsFilePath -PathType Leaf)) {
+        throw "終了時にsettings.jsonが保存されていません: $settingsFilePath"
+    }
+    $savedSettings = Get-Content -LiteralPath $settingsFilePath -Raw | ConvertFrom-Json
+    if ($savedSettings.Toolbar.DisplayMode -ne 'TextOnly') {
+        throw "ツールバー表示形式がsettings.jsonへ保存されていません: $($savedSettings.Toolbar.DisplayMode)"
+    }
+    $savedThumbnailButton = @($savedSettings.Toolbar.Buttons | Where-Object { $_.CommandId -eq 'ShowThumbnails' })
+    if ($savedThumbnailButton.Count -ne 1 -or -not [bool]$savedThumbnailButton[0].IsVisible) {
+        throw 'ShowThumbnailsの表示状態がsettings.jsonへ保存されていません。'
+    }
+    Write-Host '[成功] ツールバー設定をsettings.jsonへ保存'
+}
+catch {
+    $testFailed = $true
+    throw
+}
+finally {
+    if ($fixedMoveCountsChanged -and $null -ne $originalFixedMoveCounts -and $null -ne $process) {
+        try {
+            if (-not $process.HasExited) {
+                Set-FixedMoveCounts -MainWindow $mainWindow -ProcessId $process.Id -Small $originalFixedMoveCounts.Small -Medium $originalFixedMoveCounts.Medium -Large $originalFixedMoveCounts.Large
+                $fixedMoveCountsChanged = $false
+                Write-Host "[復元] 元の固定移動設定へ戻しました"
+            }
+        }
+        catch { Write-Warning "元の固定移動設定を自動復元できませんでした。設定画面から元の値へ戻してください: $($_.Exception.Message)" }
+    }
+    if ($null -ne $process) {
+        try {
+            if (-not $process.HasExited) {
+                $process.Kill()
+                $process.WaitForExit(5000) | Out-Null
+            }
+        }
+        catch { }
+        $process.Dispose()
+    }
+
+    if ($settingsSnapshotCaptured) {
+        $settingsRestoreSucceeded = $false
+        try {
+            if (Test-Path -LiteralPath $settingsDirectory) {
+                Remove-Item -LiteralPath $settingsDirectory -Recurse -Force
+            }
+            if ($settingsDirectoryExisted) {
+                $appDataRoot = Split-Path -Parent $settingsDirectory
+                New-Item -ItemType Directory -Path $appDataRoot -Force | Out-Null
+                if (-not (Test-Path -LiteralPath $settingsBackupDirectory -PathType Container)) {
+                    throw "設定バックアップが見つかりません: $settingsBackupDirectory"
+                }
+                Copy-Item -LiteralPath $settingsBackupDirectory -Destination $appDataRoot -Recurse -Force
+            }
+            $settingsRestoreSucceeded = $true
+            Write-Host '[復元] MangaMeeyaNextの設定フォルダー全体をテスト開始前の状態へ復元'
+        }
+        catch {
+            $testFailed = $true
+            Write-Warning "設定フォルダーの自動復元に失敗しました。バックアップを削除せず保持します: $settingsBackupDirectory"
+            throw "設定フォルダーの復元に失敗しました。バックアップを手動で確認してください: $settingsBackupDirectory。原因: $($_.Exception.Message)"
+        }
+        finally {
+            if ($settingsRestoreSucceeded) {
+                $backupParent = Split-Path -Parent $settingsBackupDirectory
+                if (Test-Path -LiteralPath $backupParent) {
+                    Remove-Item -LiteralPath $backupParent -Recurse -Force -ErrorAction SilentlyContinue
+                }
+            }
+        }
+    }
+
+    if (-not $KeepArtifacts -and -not $testFailed -and (Test-Path -LiteralPath $workDirectory)) {
+        Remove-Item -LiteralPath $workDirectory -Recurse -Force
+    }
+    elseif (Test-Path -LiteralPath $workDirectory) {
+        Write-Host 'テスト用書庫を調査用に残しました。'
+    }
+}
+ }
+    )) {
+        Expand-MenuItem -MainWindow $mainWindow -AutomationId 'ZoomMenuItem'
+        Invoke-MenuItem -MainWindow $mainWindow -AutomationId $zoomCase.Id
+        $zoomStatus = Wait-ForZoomStatus -ProcessId $process.Id -Pattern $zoomCase.Pattern -Description "$($zoomCase.Name)の倍率表示更新"
+        if ($zoomCase.Id -eq 'FitWidthMenuItem') {
+            $singlePageFitWidthPercent = Get-CurrentZoomPercent -ProcessId $process.Id
+        }
+        elseif ($zoomCase.Id -eq 'FitHeightMenuItem') {
+            $singlePageFitHeightPercent = Get-CurrentZoomPercent -ProcessId $process.Id
+        }
         Write-Host "[成功] $($zoomCase.Name): $zoomStatus"
     }
 
