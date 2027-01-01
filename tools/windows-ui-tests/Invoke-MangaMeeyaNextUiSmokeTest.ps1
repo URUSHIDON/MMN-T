@@ -1656,10 +1656,7 @@ try {
         $seekTargetPage
     }
     $expectedSeekEndPage = [Math]::Min($expectedSeekStartPage + 1, $PageCount)
-    $expectedSeekPattern = '^ページ:\s*{0}-{1}\s*/\s*{2}$' -f $expectedSeekStartPage, $expectedSeekEndPage, $PageCount
-    $finalStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $expectedSeekPattern -Description '連続シーク後の最終指定ページを含む表示単位'
-    Assert-PageStatusStable -ProcessId $process.Id -Pattern $expectedSeekPattern -Description '高速連続シーク後の最終表示位置'
-    $fixedMoveLevels = @(
+    $expectedSeekPattern = '^ページ:\s*{0}-{1}\s*/\s*{2}    $fixedMoveLevels = @(
         [pscustomobject]@{ Name = "固定移動・小"; ParentId = "FixedMoveSmallMenuItem"; ForwardId = "FixedMoveSmallForwardMenuItem"; BackwardId = "FixedMoveSmallBackwardMenuItem"; Pages = $fixedMoveCounts.Small },
         [pscustomobject]@{ Name = "固定移動・中"; ParentId = "FixedMoveMediumMenuItem"; ForwardId = "FixedMoveMediumForwardMenuItem"; BackwardId = "FixedMoveMediumBackwardMenuItem"; Pages = $fixedMoveCounts.Medium },
         [pscustomobject]@{ Name = "固定移動・大"; ParentId = "FixedMoveLargeMenuItem"; ForwardId = "FixedMoveLargeForwardMenuItem"; BackwardId = "FixedMoveLargeBackwardMenuItem"; Pages = $fixedMoveCounts.Large }
@@ -1804,7 +1801,7 @@ finally {
         Write-Host 'テスト用書庫を調査用に残しました。'
     }
 }
-
+ -f $expectedSeekStartPage, $expectedSeekEndPage, $PageCount
     $finalStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $expectedSeekPattern -Description '連続シーク後の最終指定ページを含む表示単位'
     Assert-PageStatusStable -ProcessId $process.Id -Pattern $expectedSeekPattern -Description '高速連続シーク後の最終表示位置'
     $fixedMoveLevels = @(
