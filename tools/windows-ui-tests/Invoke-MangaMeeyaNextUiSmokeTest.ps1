@@ -702,6 +702,16 @@ function Invoke-ImageLoadSettingsSmokeTest {
                 throw "読み込みスキップ拡張子の再表示値が一致しません: index=$index"
             }
         }
+
+        # 編集してキャンセルした場合は保存済み設定を変更しないことも確認する。
+        $valuePattern.SetValue('.cancelled')
+        $cancel = Find-ByAutomationId -Parent $dialog -AutomationId 'ImageLoadSettingsCancelButton'
+        if ($null -eq $cancel) { throw '画像読み込み設定のキャンセルボタンが見つかりません。' }
+        $cancel.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+        Wait-For -TimeoutSeconds 15 -Description '画像読み込み設定のキャンセル完了' -Condition {
+            if ($null -eq (Find-ProcessWindowByName -ProcessId $ProcessId -Name $dialogName)) { return $true }
+            return $null
+        } | Out-Null
     }
     finally {
         $currentDialog = Find-ProcessWindowByName -ProcessId $ProcessId -Name $dialogName
@@ -713,7 +723,19 @@ function Invoke-ImageLoadSettingsSmokeTest {
         }
     }
 
-    Write-Host '[成功] 画像読み込み設定のUI保存・JSON値・再表示復元（拡張子正規化・重複除去）'
+    $afterCancel = [System.IO.File]::ReadAllText($SettingsFilePath, [System.Text.Encoding]::UTF8) |
+        ConvertFrom-Json -ErrorAction Stop
+    $afterCancelValues = @($afterCancel.SkipImageExtensions)
+    if ($afterCancelValues.Count -ne $expected.Count) {
+        throw 'キャンセル操作で保存済み拡張子設定が変更されました。'
+    }
+    for ($index = 0; $index -lt $expected.Count; $index++) {
+        if (-not [string]::Equals([string]$afterCancelValues[$index], $expected[$index], [System.StringComparison]::Ordinal)) {
+            throw 'キャンセル操作で保存済み拡張子設定が変更されました。'
+        }
+    }
+
+    Write-Host '[成功] 画像読み込み設定のUI保存・JSON値・再表示復元・キャンセル（拡張子正規化・重複除去）'
 }
 
 function Invoke-KeyConfigSettingsSmokeTest {
