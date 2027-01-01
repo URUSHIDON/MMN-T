@@ -348,6 +348,7 @@ internal static class Program
             TaskCreationOptions.RunContinuationsAsynchronously);
         int firstPageLoadCount = 0;
         int secondPageLoadCount = 0;
+        ThumbnailWindow? window = null;
 
         try
         {
@@ -361,7 +362,7 @@ internal static class Program
 
             var dialogTask = uiDispatcher.InvokeAsync(() =>
             {
-                var window = new ThumbnailWindow(
+                var dialog = new ThumbnailWindow(
                     Enumerable.Range(0, 24).Select(index => $"selection-{index:D2}.png").ToArray(),
                     0,
                     (index, token) =>
@@ -380,9 +381,13 @@ internal static class Program
                         return Task.FromResult(source);
                     });
 
-                window.Loaded += (_, _) => _ = SelectSecondPageItemAsync(window);
-                bool? result = window.ShowDialog();
-                return (Result: result, SelectedIndex: window.SelectedIndex);
+                window = dialog;
+                dialog.Loaded += (sender, args) =>
+                {
+                    _ = SelectSecondPageItemAsync(dialog);
+                };
+                bool? result = dialog.ShowDialog();
+                return (Result: result, SelectedIndex: dialog.SelectedIndex);
             }).Task;
 
             async Task SelectSecondPageItemAsync(ThumbnailWindow window)
@@ -433,6 +438,7 @@ internal static class Program
         }
         finally
         {
+            await uiDispatcher.InvokeAsync(() => window?.Close()).Task;
             uiDispatcher.BeginInvokeShutdown(DispatcherPriority.Background);
             if (!dispatcherThread.Join(TimeSpan.FromSeconds(10)))
                 throw new TimeoutException("サムネイル選択テスト用Dispatcherが終了しませんでした。");
