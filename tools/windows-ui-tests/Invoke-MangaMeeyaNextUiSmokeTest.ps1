@@ -413,6 +413,213 @@ function Set-KeyConfigSelection {
     } | Out-Null
 }
 
+function Get-PerformanceComboSelectedItemName {
+    param(
+        [System.Windows.Automation.AutomationElement]$Dialog,
+        [string]$AutomationId
+    )
+    $combo = Find-ByAutomationId -Parent $Dialog -AutomationId $AutomationId
+    if ($null -eq $combo) { throw "先読み・キャッシュ設定の選択欄が見つかりません: $AutomationId" }
+    $selection = $combo.GetCurrentPattern([System.Windows.Automation.SelectionPattern]::Pattern)
+    $selectedItems = $selection.Current.GetSelection()
+    if ($selectedItems.Count -ne 1) {
+        throw "先読み・キャッシュ設定の選択状態が不正です: $AutomationId / 件数=$($selectedItems.Count)"
+    }
+    return [string]$selectedItems.Item(0).Current.Name
+}
+
+function Set-PerformanceComboSelection {
+    param(
+        [int]$ProcessId,
+        [string]$AutomationId,
+        [string]$ItemName
+    )
+    $dialogName = 'ページ移動・先読み・キャッシュ設定'
+    $dialog = Find-ProcessWindowByName -ProcessId $ProcessId -Name $dialogName
+    if ($null -eq $dialog) { throw '先読み・キャッシュ設定ダイアログが見つかりません。' }
+    $combo = Find-ByAutomationId -Parent $dialog -AutomationId $AutomationId
+    if ($null -eq $combo) { throw "先読み・キャッシュ設定の選択欄が見つかりません: $AutomationId" }
+    $expand = $combo.GetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern)
+    if ($expand.Current.ExpandCollapseState -ne [System.Windows.Automation.ExpandCollapseState]::Expanded) {
+        $expand.Expand()
+    }
+
+    $item = Wait-For -TimeoutSeconds 8 -Description "$AutomationId の選択肢 '$ItemName'" -Condition {
+        foreach ($window in (Get-ProcessWindows -ProcessId $ProcessId)) {
+            $elements = $window.FindAll(
+                [System.Windows.Automation.TreeScope]::Descendants,
+                [System.Windows.Automation.Condition]::TrueCondition)
+            for ($i = 0; $i -lt $elements.Count; $i++) {
+                $candidate = $elements.Item($i)
+                if ($candidate.Current.Name -ne $ItemName) { continue }
+                try {
+                    $candidate.GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern) | Out-Null
+                    return $candidate
+                }
+                catch { }
+            }
+        }
+        return $null
+    }
+    $item.GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern).Select()
+
+    Wait-For -TimeoutSeconds 8 -Description "$AutomationId の選択反映 '$ItemName'" -Condition {
+        try {
+            $currentDialog = Find-ProcessWindowByName -ProcessId $ProcessId -Name $dialogName
+            if ($null -eq $currentDialog) { return $null }
+            if ((Get-PerformanceComboSelectedItemName -Dialog $currentDialog -AutomationId $AutomationId) -eq $ItemName) {
+                return $true
+            }
+        }
+        catch { }
+        return $null
+    } | Out-Null
+}
+
+function Set-PerformanceTextBoxValue {
+    param(
+        [System.Windows.Automation.AutomationElement]$Dialog,
+        [string]$AutomationId,
+        [string]$Value
+    )
+    $field = Find-ByAutomationId -Parent $Dialog -AutomationId $AutomationId
+    if ($null -eq $field) { throw "先読み・キャッシュ設定欄が見つかりません: $AutomationId" }
+    $field.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue($Value)
+}
+
+function Get-PerformanceTextBoxValue {
+    param(
+        [System.Windows.Automation.AutomationElement]$Dialog,
+        [string]$AutomationId
+    )
+    $field = Find-ByAutomationId -Parent $Dialog -AutomationId $AutomationId
+    if ($null -eq $field) { throw "先読み・キャッシュ設定欄が見つかりません: $AutomationId" }
+    return [string]$field.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value
+}
+
+function Invoke-PerformanceDialogButton {
+    param(
+        [System.Windows.Automation.AutomationElement]$Dialog,
+        [string]$AutomationId
+    )
+    $button = Find-ByAutomationId -Parent $Dialog -AutomationId $AutomationId
+    if ($null -eq $button) { throw "先読み・キャッシュ設定ボタンが見つかりません: $AutomationId" }
+    $button.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+}
+
+function Invoke-PerformanceSettingsSmokeTest {
+    param(
+        [System.Windows.Automation.AutomationElement]$MainWindow,
+        [int]$ProcessId,
+        [string]$SettingsFilePath,
+        [string]$TemporaryDirectory
+    )
+
+    $dialogName = 'ページ移動・先読み・キャッシュ設定'
+    Expand-MenuItem -MainWindow $MainWindow -AutomationId 'ToolsMenuItem'
+    Invoke-MenuItem -MainWindow $MainWindow -AutomationId 'PerformanceSettingsMenuItem'
+    $dialog = Wait-For -TimeoutSeconds 15 -Description '先読み・キャッシュ設定ダイアログ' -Condition {
+        return Find-ProcessWindowByName -ProcessId $ProcessId -Name $dialogName
+    }
+
+    $saved = $false
+    try {
+        # 割合値を入力してから固定容量モードへ切り替える。非選択側の値も保持されることを確認する。
+        Set-PerformanceTextBoxValue -Dialog $dialog -AutomationId 'CacheMemoryPercentTextBox' -Value '37.5'
+        Set-PerformanceComboSelection -ProcessId $ProcessId -AutomationId 'CacheModeComboBox' -ItemName '固定容量（MB）'
+        $dialog = Find-ProcessWindowByName -ProcessId $ProcessId -Name $dialogName
+        Set-PerformanceTextBoxValue -Dialog $dialog -AutomationId 'CacheLimitMegabytesTextBox' -Value '768'
+        Set-PerformanceTextBoxValue -Dialog $dialog -AutomationId 'PrefetchForwardTextBox' -Value '0'
+        Set-PerformanceTextBoxValue -Dialog $dialog -AutomationId 'PrefetchBackwardTextBox' -Value '3'
+        Set-PerformanceTextBoxValue -Dialog $dialog -AutomationId 'DecodeTemporaryDirectoryTextBox' -Value $TemporaryDirectory
+
+        $doublePrefetch = Find-ByAutomationId -Parent $dialog -AutomationId 'DoublePrefetchCheckBox'
+        if ($null -eq $doublePrefetch) { throw '見開き時2倍設定のチェック欄が見つかりません。' }
+        $toggle = $doublePrefetch.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern)
+        if ($toggle.Current.ToggleState -ne [System.Windows.Automation.ToggleState]::Off) {
+            $toggle.Toggle()
+        }
+        if ($toggle.Current.ToggleState -ne [System.Windows.Automation.ToggleState]::Off) {
+            throw '見開き時2倍設定をOFFにできませんでした。'
+        }
+
+        Invoke-PerformanceDialogButton -Dialog $dialog -AutomationId 'PerformanceSettingsSaveButton'
+        Wait-For -TimeoutSeconds 15 -Description '先読み・キャッシュ設定の保存完了' -Condition {
+            if ($null -eq (Find-ProcessWindowByName -ProcessId $ProcessId -Name $dialogName)) { return $true }
+            return $null
+        } | Out-Null
+        $saved = $true
+    }
+    finally {
+        if (-not $saved) {
+            $currentDialog = Find-ProcessWindowByName -ProcessId $ProcessId -Name $dialogName
+            if ($null -ne $currentDialog) {
+                try { Invoke-PerformanceDialogButton -Dialog $currentDialog -AutomationId 'PerformanceSettingsCancelButton' }
+                catch { }
+            }
+        }
+    }
+
+    if (-not (Test-Path -LiteralPath $SettingsFilePath -PathType Leaf)) {
+        throw '先読み・キャッシュ設定の保存後にsettings.jsonが見つかりません。'
+    }
+    $settings = [System.IO.File]::ReadAllText($SettingsFilePath, [System.Text.Encoding]::UTF8) |
+        ConvertFrom-Json -ErrorAction Stop
+    $expectedTemporaryDirectory = [System.IO.Path]::GetFullPath($TemporaryDirectory)
+    if (-not $settings.UseFixedCacheLimit -or
+        [math]::Abs([double]$settings.CacheMemoryPercent - 37.5) -gt 0.001 -or
+        [int]$settings.CacheLimitMegabytes -ne 768 -or
+        [int]$settings.PrefetchForwardPages -ne 0 -or
+        [int]$settings.PrefetchBackwardPages -ne 3 -or
+        $settings.DoublePrefetchInSpreadMode -or
+        -not [string]::Equals([string]$settings.DecodeTemporaryDirectory, $expectedTemporaryDirectory, [System.StringComparison]::OrdinalIgnoreCase)) {
+        throw '先読み・キャッシュ設定のsettings.json保存値が期待値と一致しません。'
+    }
+
+    Expand-MenuItem -MainWindow $MainWindow -AutomationId 'ToolsMenuItem'
+    Invoke-MenuItem -MainWindow $MainWindow -AutomationId 'PerformanceSettingsMenuItem'
+    $dialog = Wait-For -TimeoutSeconds 15 -Description '先読み・キャッシュ設定の再表示' -Condition {
+        return Find-ProcessWindowByName -ProcessId $ProcessId -Name $dialogName
+    }
+    try {
+        if ((Get-PerformanceComboSelectedItemName -Dialog $dialog -AutomationId 'CacheModeComboBox') -ne '固定容量（MB）') {
+            throw 'キャッシュ上限モードが再表示時に復元されません。'
+        }
+        $checks = @(
+            @{ Id = 'CacheMemoryPercentTextBox'; Expected = 37.5 },
+            @{ Id = 'CacheLimitMegabytesTextBox'; Expected = 768 },
+            @{ Id = 'PrefetchForwardTextBox'; Expected = 0 },
+            @{ Id = 'PrefetchBackwardTextBox'; Expected = 3 }
+        )
+        foreach ($check in $checks) {
+            $actual = 0.0
+            if (-not [double]::TryParse((Get-PerformanceTextBoxValue -Dialog $dialog -AutomationId $check.Id),
+                    [System.Globalization.NumberStyles]::Float,
+                    [System.Globalization.CultureInfo]::CurrentCulture,
+                    [ref]$actual) -or [math]::Abs($actual - [double]$check.Expected) -gt 0.001) {
+                throw "先読み・キャッシュ設定の再表示値が一致しません: $($check.Id)"
+            }
+        }
+        $doublePrefetch = Find-ByAutomationId -Parent $dialog -AutomationId 'DoublePrefetchCheckBox'
+        $toggle = $doublePrefetch.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern)
+        if ($toggle.Current.ToggleState -ne [System.Windows.Automation.ToggleState]::Off) {
+            throw '見開き時2倍設定のOFF状態が再表示時に復元されません。'
+        }
+        $actualTemporaryDirectory = Get-PerformanceTextBoxValue -Dialog $dialog -AutomationId 'DecodeTemporaryDirectoryTextBox'
+        if (-not [string]::Equals($actualTemporaryDirectory, $expectedTemporaryDirectory, [System.StringComparison]::OrdinalIgnoreCase)) {
+            throw '一時ファイル保存先が再表示時に復元されません。'
+        }
+    }
+    finally {
+        $currentDialog = Find-ProcessWindowByName -ProcessId $ProcessId -Name $dialogName
+        if ($null -ne $currentDialog) {
+            Invoke-PerformanceDialogButton -Dialog $currentDialog -AutomationId 'PerformanceSettingsCancelButton'
+        }
+    }
+
+    Write-Host '[成功] 先読み・キャッシュ設定のUI保存・JSON値・再表示復元（割合/固定MB/先読み0枚/見開き2倍OFF/一時保存先）'
+}
+
 function Invoke-KeyConfigSettingsSmokeTest {
     param([System.Windows.Automation.AutomationElement]$MainWindow, [int]$ProcessId)
 
@@ -1074,6 +1281,7 @@ try {
     Write-Host '[成功] アプリ起動'
 
     Invoke-KeyConfigSettingsSmokeTest -MainWindow $mainWindow -ProcessId $process.Id
+    Invoke-PerformanceSettingsSmokeTest -MainWindow $mainWindow -ProcessId $process.Id -SettingsFilePath $settingsFilePath -TemporaryDirectory $workDirectory
 
     Open-TestArchive -MainWindow $mainWindow -ProcessId $process.Id -ArchivePath $archivePath
     $pageStatus = Find-ByAutomationId -Parent $mainWindow -AutomationId 'PageStatusText'
