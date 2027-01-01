@@ -118,6 +118,42 @@ if ($script -notmatch 'function Find-ThumbnailWindow' -or
 }
 
 Write-Host "[成功] MenuItem $($menuItems.Count) 件のAutomationIdが設定され、重複がありません"
+
+$goToPageXamlPath = Join-Path $root 'GoToPageWindow.xaml'
+[xml]$goToPageXaml = Get-Content -LiteralPath $goToPageXamlPath -Raw
+$goToPageIds = @(
+    $goToPageXaml.SelectNodes("//*[@AutomationProperties.AutomationId]") |
+        ForEach-Object { $_.GetAttribute('AutomationProperties.AutomationId') }
+)
+foreach ($id in @(
+    'GoToPageWindow',
+    'PageRangeText',
+    'PageNumberTextBox',
+    'GoToPageCancelButton',
+    'GoToPageConfirmButton'
+)) {
+    if ($goToPageIds -notcontains $id) {
+        throw "GoToPageWindow.xamlにAutomationIdがありません: $id"
+    }
+}
+if (($goToPageIds | Group-Object | Where-Object { $_.Count -gt 1 }).Count -gt 0) {
+    throw 'GoToPageWindow.xamlのAutomationIdが重複しています。'
+}
+foreach ($required in @(
+    'function Invoke-InvalidPageNumberAndCancel',
+    'Invoke-InvalidPageNumberAndCancel -MainWindow',
+    "AutomationId 'GoToPageWindow'",
+    'GoToPageCancelButton',
+    'GoToPageConfirmButton',
+    'PageCount + 1',
+    '入力エラー後もページ番号指定ダイアログが維持されること'
+)) {
+    if (-not $script.Contains($required)) {
+        throw "ページ番号指定の入力検証UIスモークに必要な要素がありません: $required"
+    }
+}
+Write-Host "[成功] GoToPageWindowのAutomationId $($goToPageIds.Count) 件と不正入力・キャンセルUIスモークを確認"
+
 $imageLoadXamlPath = Join-Path $root 'ImageLoadSettingsWindow.xaml'
 [xml]$imageLoadXaml = Get-Content -LiteralPath $imageLoadXamlPath -Raw
 $imageLoadIds = @(

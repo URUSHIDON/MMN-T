@@ -1087,13 +1087,10 @@ function Set-PageNumber {
     Expand-MenuItem -MainWindow $MainWindow -AutomationId 'NavigationMenuItem'
     Invoke-MenuItem -MainWindow $MainWindow -AutomationId 'GoToPageMenuItem'
     $dialog = Wait-For -TimeoutSeconds 8 -Description 'ページ番号指定ダイアログ' -Condition {
-        return Find-ProcessWindowByName -ProcessId $ProcessId -Name 'ページ番号を指定'
+        return Find-ProcessWindowByAutomationId -ProcessId $ProcessId -AutomationId 'GoToPageWindow'
     }
 
-    $editCondition = New-Object System.Windows.Automation.PropertyCondition(
-        [System.Windows.Automation.AutomationElement]::ControlTypeProperty,
-        [System.Windows.Automation.ControlType]::Edit)
-    $edit = $dialog.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $editCondition)
+    $edit = Find-ByAutomationId -Parent $dialog -AutomationId 'PageNumberTextBox'
     if ($null -eq $edit) { throw 'ページ番号入力欄が見つかりません。' }
     try {
         $edit.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue([string]$PageNumber)
@@ -1105,19 +1102,83 @@ function Set-PageNumber {
         $shell.SendKeys([string]$PageNumber)
     }
 
-    $buttonCondition = New-Object System.Windows.Automation.PropertyCondition(
-        [System.Windows.Automation.AutomationElement]::ControlTypeProperty,
-        [System.Windows.Automation.ControlType]::Button)
-    $buttons = $dialog.FindAll([System.Windows.Automation.TreeScope]::Descendants, $buttonCondition)
-    $moveButton = $null
-    for ($i = 0; $i -lt $buttons.Count; $i++) {
-        if ($buttons.Item($i).Current.Name -eq '移動') {
-            $moveButton = $buttons.Item($i)
-            break
-        }
-    }
+    $moveButton = Find-ByAutomationId -Parent $dialog -AutomationId 'GoToPageConfirmButton'
     if ($null -eq $moveButton) { throw 'ページ番号指定ダイアログの「移動」ボタンが見つかりません。' }
     $moveButton.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+}
+
+function Invoke-InvalidPageNumberAndCancel {
+    param(
+        [System.Windows.Automation.AutomationElement]$MainWindow,
+        [int]$ProcessId,
+        [int]$PageCount
+    )
+
+    $before = Get-CurrentPageStatusText -ProcessId $ProcessId
+    if ([string]::IsNullOrWhiteSpace($before)) { throw '不正入力テスト前のページ状態を取得できません。' }
+
+    Expand-MenuItem -MainWindow $MainWindow -AutomationId 'NavigationMenuItem'
+    Invoke-MenuItem -MainWindow $MainWindow -AutomationId 'GoToPageMenuItem'
+    Wait-For -TimeoutSeconds 8 -Description 'ページ番号指定ダイアログ' -Condition {
+        return Find-ProcessWindowByAutomationId -ProcessId $ProcessId -AutomationId 'GoToPageWindow'
+    } | Out-Null
+
+    foreach ($invalidValue in @('abc', '0', [string]($PageCount + 1))) {
+        $dialog = Find-ProcessWindowByAutomationId -ProcessId $ProcessId -AutomationId 'GoToPageWindow'
+        if ($null -eq $dialog) { throw '入力エラー後にページ番号指定ダイアログが閉じています。' }
+        $edit = Find-ByAutomationId -Parent $dialog -AutomationId 'PageNumberTextBox'
+        $confirm = Find-ByAutomationId -Parent $dialog -AutomationId 'GoToPageConfirmButton'
+        if ($null -eq $edit -or $null -eq $confirm) { throw 'ページ番号指定ダイアログの入力欄または移動ボタンが見つかりません。' }
+        $edit.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue($invalidValue)
+        $confirm.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+
+        $errorDialog = Wait-For -TimeoutSeconds 8 -Description "ページ番号の入力エラー: $invalidValue" -Condition {
+            return Find-ProcessWindowByName -ProcessId $ProcessId -Name '入力エラー'
+        }
+        $textCondition = New-Object System.Windows.Automation.PropertyCondition(
+            [System.Windows.Automation.AutomationElement]::ControlTypeProperty,
+            [System.Windows.Automation.ControlType]::Text)
+        $texts = $errorDialog.FindAll([System.Windows.Automation.TreeScope]::Descendants, $textCondition)
+        $messageFound = $false
+        for ($index = 0; $index -lt $texts.Count; $index++) {
+            if ($texts.Item($index).Current.Name -like '*ページ番号を正しく入力してください。*') {
+                $messageFound = $true
+                break
+            }
+        }
+        if (-not $messageFound) { throw 'ページ番号の入力エラー理由が表示されていません。' }
+
+        $buttonCondition = New-Object System.Windows.Automation.PropertyCondition(
+            [System.Windows.Automation.AutomationElement]::ControlTypeProperty,
+            [System.Windows.Automation.ControlType]::Button)
+        $buttons = $errorDialog.FindAll([System.Windows.Automation.TreeScope]::Descendants, $buttonCondition)
+        $okButton = $null
+        for ($index = 0; $index -lt $buttons.Count; $index++) {
+            if ($buttons.Item($index).Current.Name -eq 'OK') { $okButton = $buttons.Item($index); break }
+        }
+        if ($null -eq $okButton) { throw '入力エラーダイアログのOKボタンが見つかりません。' }
+        $okButton.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+        Wait-For -TimeoutSeconds 8 -Description 'ページ番号入力エラーダイアログを閉じる' -Condition {
+            if ($null -eq (Find-ProcessWindowByName -ProcessId $ProcessId -Name '入力エラー')) { return $true }
+            return $null
+        } | Out-Null
+        Wait-For -TimeoutSeconds 8 -Description '入力エラー後もページ番号指定ダイアログが維持されること' -Condition {
+            return Find-ProcessWindowByAutomationId -ProcessId $ProcessId -AutomationId 'GoToPageWindow'
+        } | Out-Null
+    }
+
+    $dialog = Find-ProcessWindowByAutomationId -ProcessId $ProcessId -AutomationId 'GoToPageWindow'
+    $cancel = Find-ByAutomationId -Parent $dialog -AutomationId 'GoToPageCancelButton'
+    if ($null -eq $cancel) { throw 'ページ番号指定ダイアログのキャンセルボタンが見つかりません。' }
+    $cancel.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+    Wait-For -TimeoutSeconds 8 -Description 'ページ番号指定ダイアログのキャンセル' -Condition {
+        if ($null -eq (Find-ProcessWindowByAutomationId -ProcessId $ProcessId -AutomationId 'GoToPageWindow')) { return $true }
+        return $null
+    } | Out-Null
+
+    $expected = '^' + [regex]::Escape($before) + '$'
+    Assert-PageStatusStable -ProcessId $ProcessId -Pattern $expected -Description '不正入力後のキャンセルによるページ位置維持'
+    Write-Host '[成功] ページ番号の不正文字・下限外・上限外入力はエラー表示し、ダイアログを維持。キャンセル後もページ位置を保持'
 }
 
 function Wait-ForPageStatus {
@@ -1810,6 +1871,7 @@ try {
     Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'FirstPageMenuItem'
     Wait-ForPageStatus -ProcessId $process.Id -Pattern $firstPagePattern -Description '見開き表示への復帰' | Out-Null
 
+    Invoke-InvalidPageNumberAndCancel -MainWindow $mainWindow -ProcessId $process.Id -PageCount $PageCount
     Set-PageNumber -MainWindow $mainWindow -ProcessId $process.Id -PageNumber 50
     $gotoFiftyStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $gotoFiftyPattern -Description 'ページ番号指定'
     Invoke-PageNavigationMenuItem -MainWindow $mainWindow -AutomationId 'NextPageMenuItem'
