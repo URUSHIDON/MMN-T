@@ -24,6 +24,7 @@ internal static class Program
             await VerifyTemporaryDecodeDiagnosticsAsync(diagnosticsPath);
             await VerifyThumbnailWindowLifecycleAsync();
             await VerifyThumbnailWindowConcurrencyAsync();
+            await VerifyThumbnailFailureIsolationAsync();
 
             string fixtureDirectory = RequireEnvironmentPath("MMN_REAL_RAR_FIXTURE_DIR");
             await RunArchitectureAsync(
@@ -317,6 +318,108 @@ internal static class Program
             uiDispatcher.BeginInvokeShutdown(DispatcherPriority.Background);
             if (!dispatcherThread.Join(TimeSpan.FromSeconds(10)))
                 throw new TimeoutException("サムネイル並列数テスト用Dispatcherが終了しませんでした。");
+        }
+    }
+
+    private static async Task VerifyThumbnailFailureIsolationAsync()
+    {
+        var dispatcherReady = new TaskCompletionSource<Dispatcher>(
+            TaskCreationOptions.RunContinuationsAsynchronously);
+        var dispatcherThread = new Thread(() =>
+        {
+            Dispatcher dispatcher = Dispatcher.CurrentDispatcher;
+            dispatcherReady.TrySetResult(dispatcher);
+            Dispatcher.Run();
+        })
+        {
+            IsBackground = true,
+            Name = "MMN thumbnail failure integration test UI"
+        };
+        dispatcherThread.SetApartmentState(ApartmentState.STA);
+        dispatcherThread.Start();
+
+        Dispatcher uiDispatcher = await dispatcherReady.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        ThumbnailWindow? window = null;
+        var allLoadAttemptsFinished = new TaskCompletionSource<bool>(
+            TaskCreationOptions.RunContinuationsAsynchronously);
+        int loadAttempts = 0;
+
+        try
+        {
+            BitmapSource source = await uiDispatcher.InvokeAsync(() =>
+            {
+                BitmapSource image = BitmapSource.Create(
+                    2, 2, 96, 96, PixelFormats.Bgra32, null, new byte[16], 8);
+                image.Freeze();
+                return image;
+            }).Task;
+
+            window = await uiDispatcher.InvokeAsync(() =>
+            {
+                var thumbnailWindow = new ThumbnailWindow(
+                    Enumerable.Range(0, 12).Select(index => $"failure-{index:D2}.png").ToArray(),
+                    0,
+                    async (index, token) =>
+                    {
+                        await Task.Yield();
+                        token.ThrowIfCancellationRequested();
+                        if (index == 4)
+                            throw new InvalidDataException("intentional thumbnail test failure");
+
+                        if (Interlocked.Increment(ref loadAttempts) == 11)
+                            allLoadAttemptsFinished.TrySetResult(true);
+                        return source;
+                    });
+                thumbnailWindow.Show();
+                return thumbnailWindow;
+            }).Task;
+
+            // 失敗項目も含め、12件すべてのローダー呼び出しが終了するまで待つ。
+            // 失敗項目は例外を投げる前にカウントする。
+            // そのため成功11件の完了を待ち、失敗項目の状態反映をDispatcher上で確認する。
+            await allLoadAttemptsFinished.Task.WaitAsync(TimeSpan.FromSeconds(10));
+
+            DateTime deadline = DateTime.UtcNow.AddSeconds(10);
+            ThumbnailItem[] items = Array.Empty<ThumbnailItem>();
+            while (DateTime.UtcNow < deadline)
+            {
+                items = await uiDispatcher.InvokeAsync(() =>
+                {
+                    var itemsControl = (ItemsControl?)window!.FindName("ThumbnailItemsControl")
+                        ?? throw new InvalidOperationException("サムネイル一覧コントロールが見つかりません。");
+                    return (itemsControl.ItemsSource as IEnumerable<ThumbnailItem>)?.ToArray()
+                        ?? throw new InvalidOperationException("サムネイル一覧の項目ソースが不正です。");
+                }).Task;
+
+                bool failureReported = items.Length == 12 &&
+                    items[4].Thumbnail is null &&
+                    items[4].StatusText == "読み込み失敗";
+                bool otherItemsLoaded = items.Where((_, index) => index != 4)
+                    .All(item => item.Thumbnail is { IsFrozen: true });
+                if (failureReported && otherItemsLoaded)
+                    break;
+
+                await Task.Delay(20);
+            }
+
+            if (items.Length != 12 ||
+                items[4].Thumbnail is not null ||
+                items[4].StatusText != "読み込み失敗" ||
+                items.Where((_, index) => index != 4)
+                    .Any(item => item.Thumbnail is not { IsFrozen: true }))
+            {
+                throw new InvalidDataException(
+                    "1件のサムネイル読み込み失敗が他項目へ波及したか、失敗表示が正しくありません。");
+            }
+
+            Console.WriteLine("成功: サムネイル1件の読み込み失敗を個別表示し、他11件の読み込みを継続");
+        }
+        finally
+        {
+            await uiDispatcher.InvokeAsync(() => window?.Close()).Task;
+            uiDispatcher.BeginInvokeShutdown(DispatcherPriority.Background);
+            if (!dispatcherThread.Join(TimeSpan.FromSeconds(10)))
+                throw new TimeoutException("サムネイル失敗分離テスト用Dispatcherが終了しませんでした。");
         }
     }
 
