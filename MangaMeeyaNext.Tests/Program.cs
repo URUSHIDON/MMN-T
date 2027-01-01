@@ -749,6 +749,68 @@ internal static class Program
             Equal("DR", GesturePathRecognizer.Recognize(points, settings));
         });
 
+        Run("ジェスチャー認識は8方向すべてを正しい方角へ分類する", () =>
+        {
+            var settings = new GestureSettings { AllowDiagonal = true };
+            (Point End, string Expected)[] cases =
+            {
+                (new Point(50, 0), "R"),
+                (new Point(50, 50), "DR"),
+                (new Point(0, 50), "D"),
+                (new Point(-50, 50), "DL"),
+                (new Point(-50, 0), "L"),
+                (new Point(-50, -50), "UL"),
+                (new Point(0, -50), "U"),
+                (new Point(50, -50), "UR")
+            };
+
+            foreach ((Point end, string expected) in cases)
+                Equal(expected, GesturePathRecognizer.Recognize(
+                    new[] { new Point(0, 0), end }, settings));
+        });
+
+        Run("ジェスチャー認識は4方向設定で上下左右を正しく分類する", () =>
+        {
+            var settings = new GestureSettings { AllowDiagonal = false };
+            (Point End, string Expected)[] cases =
+            {
+                (new Point(50, 0), "R"),
+                (new Point(0, 50), "D"),
+                (new Point(-50, 0), "L"),
+                (new Point(0, -50), "U")
+            };
+
+            foreach ((Point end, string expected) in cases)
+                Equal(expected, GesturePathRecognizer.Recognize(
+                    new[] { new Point(0, 0), end }, settings));
+        });
+
+        Run("ジェスチャー認識は最小区間距離未満を除外し境界値を受け入れる", () =>
+        {
+            var settings = new GestureSettings { MinimumDistance = 35, AllowDiagonal = true };
+            Equal(string.Empty, GesturePathRecognizer.Recognize(
+                new[] { new Point(0, 0), new Point(8.74, 0) }, settings));
+            Equal("R", GesturePathRecognizer.Recognize(
+                new[] { new Point(0, 0), new Point(8.75, 0) }, settings));
+        });
+
+        Run("ジェスチャー認識は重複点と完全停止軌跡を安全に扱う", () =>
+        {
+            var settings = new GestureSettings { AllowDiagonal = true };
+            Point[] repeated =
+            {
+                new(0, 0), new(0, 0), new(50, 0), new(50, 0)
+            };
+            Point[] stationary = { new(10, 10), new(10, 10), new(10, 10) };
+
+            Equal("R", GesturePathRecognizer.Recognize(repeated, settings));
+            Equal(string.Empty, GesturePathRecognizer.Recognize(stationary, settings));
+            Equal(string.Empty, GesturePathRecognizer.Recognize(
+                Array.Empty<Point>(), settings));
+            Equal(string.Empty, GesturePathRecognizer.Recognize(
+                new[] { new Point(0, 0) }, settings));
+        });
+
         Run("ジェスチャー認識は4方向設定で斜め移動を縦横へ分類する", () =>
         {
             var settings = new GestureSettings { AllowDiagonal = false };
