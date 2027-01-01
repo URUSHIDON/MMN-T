@@ -622,6 +622,117 @@ function Invoke-PerformanceSettingsSmokeTest {
     Write-Host '[成功] 先読み・キャッシュ設定のUI保存・JSON値・再表示復元（割合/固定MB/先読み0枚/見開き2倍OFF/一時保存先）'
 }
 
+function Invoke-ImageLoadSettingsSmokeTest {
+    param(
+        [System.Windows.Automation.AutomationElement]$MainWindow,
+        [int]$ProcessId,
+        [string]$SettingsFilePath
+    )
+
+    $dialogName = '画像読み込み設定'
+    $openDialog = {
+        Expand-MenuItem -MainWindow $MainWindow -AutomationId 'ToolsMenuItem'
+        Invoke-MenuItem -MainWindow $MainWindow -AutomationId 'ImageLoadSettingsMenuItem'
+        return Wait-For -TimeoutSeconds 15 -Description '画像読み込み設定ダイアログ' -Condition {
+            return Find-ProcessWindowByName -ProcessId $ProcessId -Name $dialogName
+        }
+    }
+    $dialog = & $openDialog
+    $saved = $false
+    try {
+        $field = Find-ByAutomationId -Parent $dialog -AutomationId 'SkipExtensionsTextBox'
+        if ($null -eq $field) { throw '読み込みスキップ拡張子の入力欄が見つかりません。' }
+        $field.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue("exe`r`n.MSI`r`ntxt`r`n.TXT`r`n.exe")
+
+        $button = Find-ByAutomationId -Parent $dialog -AutomationId 'ImageLoadSettingsOkButton'
+        if ($null -eq $button) { throw '画像読み込み設定のOKボタンが見つかりません。' }
+        $button.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+        Wait-For -TimeoutSeconds 15 -Description '画像読み込み設定の保存完了' -Condition {
+            if ($null -eq (Find-ProcessWindowByName -ProcessId $ProcessId -Name $dialogName)) { return $true }
+            return $null
+        } | Out-Null
+        $saved = $true
+    }
+    finally {
+        if (-not $saved) {
+            $currentDialog = Find-ProcessWindowByName -ProcessId $ProcessId -Name $dialogName
+            if ($null -ne $currentDialog) {
+                try {
+                    $cancel = Find-ByAutomationId -Parent $currentDialog -AutomationId 'ImageLoadSettingsCancelButton'
+                    if ($null -ne $cancel) { $cancel.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke() }
+                }
+                catch { }
+            }
+        }
+    }
+
+    if (-not (Test-Path -LiteralPath $SettingsFilePath -PathType Leaf)) {
+        throw '画像読み込み設定の保存後にsettings.jsonが見つかりません。'
+    }
+    $settings = [System.IO.File]::ReadAllText($SettingsFilePath, [System.Text.Encoding]::UTF8) |
+        ConvertFrom-Json -ErrorAction Stop
+    $actualExtensions = @($settings.SkipImageExtensions | ForEach-Object { [string]$_ })
+    $expectedExtensions = @('.exe', '.msi', '.txt')
+    if ($actualExtensions.Count -ne $expectedExtensions.Count) {
+        throw "読み込みスキップ拡張子の正規化後件数が一致しません: $($actualExtensions -join ',')"
+    }
+    foreach ($expected in $expectedExtensions) {
+        if (@($actualExtensions | Where-Object { [string]::Equals($_, $expected, [System.StringComparison]::OrdinalIgnoreCase) }).Count -ne 1) {
+            throw "読み込みスキップ拡張子のドット・大小文字・重複正規化に失敗しました: $expected"
+        }
+    }
+
+    $dialog = & $openDialog
+    try {
+        $field = Find-ByAutomationId -Parent $dialog -AutomationId 'SkipExtensionsTextBox'
+        if ($null -eq $field) { throw '再表示された拡張子入力欄が見つかりません。' }
+        $reopened = [string]$field.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value
+        $reopenedEntries = @($reopened -split '[\r\n]+' | Where-Object { $_.Length -gt 0 })
+        if ($reopenedEntries.Count -ne $expectedExtensions.Count) {
+            throw '画像読み込み設定の再表示時に拡張子件数が復元されません。'
+        }
+        foreach ($expected in $expectedExtensions) {
+            if (@($reopenedEntries | Where-Object { [string]::Equals($_, $expected, [System.StringComparison]::OrdinalIgnoreCase) }).Count -ne 1) {
+                throw "画像読み込み設定の再表示値が一致しません: $expected"
+            }
+        }
+
+        # 編集してキャンセルした場合は保存済み設定を変更しないことも確認する。
+        $field.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue('.cancelled')
+        $cancel = Find-ByAutomationId -Parent $dialog -AutomationId 'ImageLoadSettingsCancelButton'
+        if ($null -eq $cancel) { throw '画像読み込み設定のキャンセルボタンが見つかりません。' }
+        $cancel.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+        Wait-For -TimeoutSeconds 15 -Description '画像読み込み設定のキャンセル完了' -Condition {
+            if ($null -eq (Find-ProcessWindowByName -ProcessId $ProcessId -Name $dialogName)) { return $true }
+            return $null
+        } | Out-Null
+    }
+    finally {
+        $currentDialog = Find-ProcessWindowByName -ProcessId $ProcessId -Name $dialogName
+        if ($null -ne $currentDialog) {
+            try {
+                $cancel = Find-ByAutomationId -Parent $currentDialog -AutomationId 'ImageLoadSettingsCancelButton'
+                if ($null -ne $cancel) { $cancel.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke() }
+            }
+            catch { }
+        }
+    }
+
+    $afterCancel = [System.IO.File]::ReadAllText($SettingsFilePath, [System.Text.Encoding]::UTF8) |
+        ConvertFrom-Json -ErrorAction Stop
+    $afterCancelExtensions = @($afterCancel.SkipImageExtensions | ForEach-Object { [string]$_ })
+    if ($afterCancelExtensions.Count -ne $expectedExtensions.Count) {
+        throw 'キャンセル操作で保存済み拡張子設定が変更されました。'
+    }
+    foreach ($expected in $expectedExtensions) {
+        if (@($afterCancelExtensions | Where-Object { [string]::Equals($_, $expected, [System.StringComparison]::OrdinalIgnoreCase) }).Count -ne 1) {
+            throw 'キャンセル操作で保存済み拡張子設定が変更されました。'
+        }
+    }
+
+    Write-Host '[成功] 画像読み込み設定のUI保存・JSON正規化・再表示復元・キャンセル'
+}
+
 function Invoke-KeyConfigSettingsSmokeTest {
     param([System.Windows.Automation.AutomationElement]$MainWindow, [int]$ProcessId)
 
@@ -1284,6 +1395,7 @@ try {
 
     Invoke-KeyConfigSettingsSmokeTest -MainWindow $mainWindow -ProcessId $process.Id
     Invoke-PerformanceSettingsSmokeTest -MainWindow $mainWindow -ProcessId $process.Id -SettingsFilePath $settingsFilePath -TemporaryDirectory $workDirectory
+    Invoke-ImageLoadSettingsSmokeTest -MainWindow $mainWindow -ProcessId $process.Id -SettingsFilePath $settingsFilePath
 
     Open-TestArchive -MainWindow $mainWindow -ProcessId $process.Id -ArchivePath $archivePath
     $pageStatus = Find-ByAutomationId -Parent $mainWindow -AutomationId 'PageStatusText'
