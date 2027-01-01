@@ -247,6 +247,68 @@ public sealed class PluginCatalogService
         return removed;
     }
 
+    /// <summary>
+    /// 登録済みプラグインが1件だけの場合、意味を失った古い優先順位を0へ正規化する。
+    /// 複数件ある場合は既存の優先順を保持する。
+    /// </summary>
+    public static bool NormalizeSinglePluginPriority(PluginCatalogSettings settings)
+    {
+        ArgumentNullException.ThrowIfNull(settings);
+        if (settings.Plugins is null || settings.Plugins.Count != 1)
+            return false;
+
+        SusiePluginEntry onlyPlugin = settings.Plugins[0];
+        if (onlyPlugin.Priority == 0)
+            return false;
+
+        onlyPlugin.Priority = 0;
+        return true;
+    }
+
+    /// <summary>
+    /// 指定プラグインを優先順で1段移動し、必要な場合だけ優先順位を連番へ正規化する。
+    /// 境界で移動しない場合でも欠番があれば修復し、変更がなければfalseを返す。
+    /// </summary>
+    public static bool MovePluginPriority(PluginCatalogSettings settings, SusiePluginEntry plugin, int delta)
+    {
+        ArgumentNullException.ThrowIfNull(settings);
+        ArgumentNullException.ThrowIfNull(plugin);
+        if (delta is not (-1 or 1))
+            throw new ArgumentOutOfRangeException(nameof(delta));
+        if (settings.Plugins is null || settings.Plugins.Count == 0)
+            return false;
+
+        var ordered = settings.Plugins
+            .OrderBy(p => p.Priority)
+            .ThenBy(p => p.FileName, StringComparer.OrdinalIgnoreCase).ToList();
+        int index = ordered.IndexOf(plugin);
+        if (index < 0)
+            return false;
+
+        int target = Math.Clamp(index + delta, 0, ordered.Count - 1);
+        bool orderChanged = target != index;
+        if (orderChanged)
+        {
+            ordered.RemoveAt(index);
+            ordered.Insert(target, plugin);
+        }
+
+        bool prioritiesChanged = false;
+        for (int i = 0; i < ordered.Count; i++)
+        {
+            if (ordered[i].Priority == i)
+                continue;
+            ordered[i].Priority = i;
+            prioritiesChanged = true;
+        }
+
+        if (!orderChanged && !prioritiesChanged)
+            return false;
+
+        settings.Plugins = ordered;
+        return true;
+    }
+
     private static bool IsConfirmedMissing(SusiePluginEntry plugin)
     {
         if (!plugin.IsPresenceKnown || plugin.IsPresent) return false;
