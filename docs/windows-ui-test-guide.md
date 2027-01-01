@@ -4,16 +4,26 @@
 
 ## 対象範囲
 
-`tools/windows-ui-tests/Invoke-MangaMeeyaNextUiSmokeTest.ps1` は次を自動実行します。
+`tools/windows-ui-tests/Invoke-MangaMeeyaNextUiSmokeTest.ps1` は、テスト専用の設定フォルダーと一時ZIP書庫を用意してアプリを起動し、実際のWPF UI Automationで次の操作・状態を確認します。
 
-1. 2x3ピクセルのBMP画像を指定枚数生成し、ZIP書庫を一時作成する。
-2. MangaMeeya Nextを起動し、ファイル選択ダイアログから書庫を開く。
-3. 見開き表示へ切り替える。
-4. ページシークスライダーへ複数の離れた位置を連続指定する。
-5. 最終ページ位置が更新され、ページ移動エラーダイアログが出ていないことを確認する。
-6. アプリの終了要求を送り、20秒以内に終了することを確認する。
+- 見開き表示、表紙単独OFF、先頭/次/前/最終ページへの移動。
+- ページ番号指定（正常値・文字列・0・上限超過）と、入力エラー後のダイアログ維持・キャンセル。
+- 最終ページ移動中の表示モード切替、書庫切替、先頭ページ要求などの競合ケース。
+- 高速シークと固定移動・小/中/大。
+- サムネイル一覧のページ切替・項目選択。
+- キー設定、ページ移動/先読み/キャッシュ設定、画像読み込み設定の保存・復元。
+- ツールバーの表示形式・コマンド構成の変更と復元。
+- Susieプラグイン管理で、無効状態の空ダミーSPIを使った単独プラグインの優先順位13→0正規化、および上下ボタンの無効状態。
+- FitWindow/FitWidth/FitHeight/OriginalSizeの倍率表示、実ウィンドウリサイズ後の再計算、指定倍率の維持。
+- アプリの正常終了と、テスト前の設定フォルダー全体の復元。
 
-これはB-28の一部操作を繰り返す**スモークテスト**です。内部のキャンセル状態、共有待機者、ストリーム解放を直接検証するものではありません。B-28の正式なWindows実機確認は、チェックリストに従った操作と結果確認を別途行ってください。
+このスクリプトは複数機能をまとめて確認するUI E2Eスモークテストです。ページ移動調停の内部状態、共有待機者、書庫ストリーム解放、倍率計算の全数値条件などは、別の単体/統合テストで検証します。テスト書庫や小さなBMP画像は、実画像の画質・クロップ・複数DPI環境の目視確認を代替しません。正式なWindows実機確認はチェックリストの各項目に従って別途記録してください。
+
+### CIと実行環境の区別
+
+- GitHub ActionsのWindows Buildワークフローは、PowerShell構文・XAML AutomationId・スクリプト参照の**静的契約テスト**を実行します。
+- GitHub Actionsの非対話runnerでは、ログイン済みデスクトップを必要とする `Invoke-MangaMeeyaNextUiSmokeTest.ps1` と `Invoke-MangaMeeyaNextErrorUiTests.ps1` は実行しません。
+- 実際のWPF UI操作は、ログイン済み・ロックされていないWindows VM/実機でスクリプトを手動起動して確認します。VMでの自動UIテスト成功と、ユーザーの物理Windows PCでの実機確認は別の状態です。
 
 ## 前提条件
 
@@ -56,7 +66,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\tools\windows-ui-tests
 
 ## UI Automationのメニュー項目
 
-WPFのメニュー項目は、`AutomationProperties.AutomationId` をXAMLに指定していてもWindows PowerShell 5.1のUI Automationツリー上でAutomationIdが空になる場合があります。このスクリプトではメニュー項目を `ControlType.MenuItem` と表示名の組み合わせで取得します。メニューを展開してから子項目を検索するため、表示名はアプリの日本語UIに合わせています。
+メニュー項目はXAMLに設定した安定した `AutomationProperties.AutomationId` で検索します。WPFの階層メニューは展開直後にPopup HWND/UIAツリーが非同期で構築されるため、各階層の展開完了を確認してから子項目を検索します。検索時はRootElementから同一プロセスのWindow/MainMenuを取り直し、古いAutomationElement参照を再利用しません。取得後にMenuItem型を確認します。
 
 スクリプトはWindows PowerShell 5.1で日本語を正しく解析できるよう、UTF-8 BOM付きで保存してください。GitHubからファイルを直接取得した場合は、BOMなしUTF-8をANSIとして誤読する環境があるため、次の方法で保存し直せます。
 
