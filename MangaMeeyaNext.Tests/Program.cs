@@ -2748,6 +2748,62 @@ internal static class Program
             }
         });
 
+        Run("Susieプラグインが1件だけなら古い優先順位を0へ正規化する", () =>
+        {
+            var settings = new PluginCatalogSettings();
+            settings.Plugins.Add(new SusiePluginEntry
+            {
+                Path = @"C:\Plugins\only.spi",
+                Priority = 13
+            });
+            settings.Plugins.Add(new SusiePluginEntry
+            {
+                Path = @"C:\Plugins\second.spi",
+                Priority = 20
+            });
+
+            Equal(false, PluginCatalogService.NormalizeSinglePluginPriority(settings));
+            Equal(13, settings.Plugins.Single(p => p.FileName == "only.spi").Priority);
+            Equal(20, settings.Plugins.Single(p => p.FileName == "second.spi").Priority);
+
+            settings.Plugins.RemoveAll(p => p.FileName == "second.spi");
+            Equal(true, PluginCatalogService.NormalizeSinglePluginPriority(settings));
+            Equal(0, settings.Plugins.Single().Priority);
+            Equal(false, PluginCatalogService.NormalizeSinglePluginPriority(settings));
+        });
+
+        Run("単独Susieプラグインの境界移動は古い優先順位を0へ修復する", () =>
+        {
+            var settings = new PluginCatalogSettings();
+            var only = new SusiePluginEntry { Path = @"C:\Plugins\only.spi", Priority = 13 };
+            settings.Plugins.Add(only);
+
+            Equal(true, PluginCatalogService.MovePluginPriority(settings, only, -1));
+            Equal(0, only.Priority);
+            Equal(false, PluginCatalogService.MovePluginPriority(settings, only, -1));
+            Equal(0, only.Priority);
+        });
+
+        Run("Susieプラグインの優先順位移動は順序を更新して連番へ正規化する", () =>
+        {
+            var settings = new PluginCatalogSettings();
+            var first = new SusiePluginEntry { Path = @"C:\Plugins\first.spi", Priority = 0 };
+            var middle = new SusiePluginEntry { Path = @"C:\Plugins\middle.spi", Priority = 13 };
+            var last = new SusiePluginEntry { Path = @"C:\Plugins\last.spi", Priority = 20 };
+            settings.Plugins.AddRange(new[] { first, middle, last });
+
+            Equal(true, PluginCatalogService.MovePluginPriority(settings, last, -1));
+            Equal("first.spi", settings.Plugins[0].FileName);
+            Equal("last.spi", settings.Plugins[1].FileName);
+            Equal("middle.spi", settings.Plugins[2].FileName);
+            Equal(0, settings.Plugins[0].Priority);
+            Equal(1, settings.Plugins[1].Priority);
+            Equal(2, settings.Plugins[2].Priority);
+
+            Equal(false, PluginCatalogService.MovePluginPriority(settings, first, -1));
+            Equal(0, first.Priority);
+        });
+
         Run("Susieプラグインの一括整理は確認済みのファイルなし登録だけを削除し、実ファイルに触れない", () =>
         {
             string temp = Path.Combine(Path.GetTempPath(), "MangaMeeyaNext.PluginMissingCleanup." + Guid.NewGuid().ToString("N"));

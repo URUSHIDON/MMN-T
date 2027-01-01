@@ -33,6 +33,7 @@ public partial class PluginManagerWindow : Window
     private void RefreshCatalog()
     {
         _catalog.Refresh(_settings);
+        PluginCatalogService.NormalizeSinglePluginPriority(_settings);
         _settings.Save();
         ApplyFilter();
     }
@@ -150,22 +151,12 @@ public partial class PluginManagerWindow : Window
     private void MovePriority(int delta)
     {
         if (SelectedPlugin is not { } plugin) return;
-        int index = _settings.Plugins.IndexOf(plugin);
-        int target = Math.Clamp(index + delta, 0, _settings.Plugins.Count - 1);
-        if (index < 0 || target == index) return;
-        var ordered = _settings.Plugins
-            .OrderBy(p => p.Priority)
-            .ThenBy(p => p.FileName, StringComparer.OrdinalIgnoreCase).ToList();
-        ordered.Remove(plugin);
-        ordered.Insert(target, plugin);
-        for (int i = 0; i < ordered.Count; i++)
-            ordered[i].Priority = i;
-        _settings.Plugins = ordered;
+        if (!PluginCatalogService.MovePluginPriority(_settings, plugin, delta)) return;
+
         _settings.Save();
         ApplyFilter();
         PluginGrid.SelectedItem = _visiblePlugins.FirstOrDefault(p => p.Path == plugin.Path);
     }
-
     private void Details_Click(object sender, RoutedEventArgs e) => ShowDetails();
     private void PluginGrid_MouseDoubleClick(object sender, MouseButtonEventArgs e) => ShowDetails();
 
