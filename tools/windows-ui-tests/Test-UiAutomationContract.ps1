@@ -187,3 +187,46 @@ if (-not $script.Contains('ToolbarCommand_$CommandId') -or
     throw 'ツールバーのShowThumbnails表示状態を動的AutomationIdで操作する必要があります。'
 }
 Write-Host '[成功] ツールバー設定の保存・キャンセルUIスモークが登録されています'
+
+
+
+$keyConfigXamlPath = Join-Path $root 'KeyConfigWindow.xaml'
+[xml]$keyConfigXaml = Get-Content -LiteralPath $keyConfigXamlPath -Raw
+if ($keyConfigXaml.DocumentElement.GetAttribute('AutomationProperties.AutomationId') -ne 'KeyConfigWindow') {
+    throw 'KeyConfigWindowに安定したAutomationIdが設定されていません。'
+}
+$keyConfigIds = @(
+    'WheelUpCombo', 'WheelDownCombo', 'CtrlWheelUpCombo', 'CtrlWheelDownCombo',
+    'LeftButtonCombo', 'RightButtonCombo', 'MiddleButtonCombo', 'XButton1Combo', 'XButton2Combo',
+    'KeyConfigSaveButton', 'KeyConfigCancelButton'
+)
+$keyConfigStaticIds = @(
+    $keyConfigXaml.SelectNodes("//*[@AutomationProperties.AutomationId]") |
+        ForEach-Object { $_.GetAttribute('AutomationProperties.AutomationId') } |
+        Where-Object { -not [string]::IsNullOrWhiteSpace($_) }
+)
+foreach ($id in $keyConfigIds) {
+    if ($keyConfigStaticIds -notcontains $id) {
+        throw "KeyConfigWindow.xamlにAutomationIdがありません: $id"
+    }
+}
+if (($keyConfigStaticIds | Group-Object | Where-Object { $_.Count -gt 1 }).Count -gt 0) {
+    throw 'KeyConfigWindow.xamlのAutomationIdが重複しています。'
+}
+$keyConfigSmoke = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'Invoke-MangaMeeyaNextUiSmokeTest.ps1') -Raw
+foreach ($required in @(
+    'function Find-ProcessWindowByAutomationId',
+    'function Invoke-KeyConfigSettingsSmokeTest',
+    "AutomationId 'KeyConfigWindow'",
+    'KeyConfigSaveButton',
+    'KeyConfigCancelButton',
+    'keyconfig.json',
+    '$cancelValues',
+    'キャンセル後に保存済み設定が変化しました',
+    'SelectionContainer.Current.AutomationId -eq $AutomationId'
+)) {
+    if (-not $keyConfigSmoke.Contains($required)) {
+        throw "キー・マウス設定の保存・キャンセルUIスモークに必要な要素がありません: $required"
+    }
+}
+Write-Host "[成功] KeyConfigWindowのAutomationId $($keyConfigStaticIds.Count) 件と既存UIスモークの保存・キャンセル検証を確認"
