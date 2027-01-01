@@ -183,9 +183,11 @@ function Invoke-WheelTrial([IntPtr]$Window,[string]$Directory,[string]$Mode,[str
         $next = Get-WheelAction $pos $still $reversePending
         if ($i -eq 0 -and $next -eq 'Page2') { $next = 'Review' }
         if ($i -eq 32 -and $next -in 'Up','Down') { $next = 'Limit' }
+        $rowPosition = $pos
+        if (!$pos) { $rowPosition = [pscustomobject]@{Page=$null; First=$null; Last=$null} }
         [pscustomobject]@{
             Mode=$Mode; Lines=$lines; Step=$i; SentMs=$sent; Delta=$delta; File=$file
-            Page=if ($pos) { $pos.Page }; First=if ($pos) { $pos.First }; Last=if ($pos) { $pos.Last }
+            Page=$rowPosition.Page; First=$rowPosition.First; Last=$rowPosition.Last
             Still=$still; Next=$next; Dpi=[OriginalProbe]::GetDpiForWindow($Window)
         } | Export-Csv $Report -NoTypeInformation -Append -Encoding UTF8
         if ($next -notin 'Up','Down') { break }
