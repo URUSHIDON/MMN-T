@@ -1,7 +1,7 @@
 # 原版ページ移動コマンドとNext実装の監査
 
 - 監査日: 2026-12-30
-- 基準: GitHub main `5a77189932d7095b9c1cef5b314e54f240259633`
+- 基準: GitHub main `f7172c710e14f4c577110294d4dc145c6c38644f`
 - 原版根拠: ユーザー提供 `MangaMeeya v7.4b.zip` 内 `コマンド番号.txt`、標準 `MangaMeeya.ini`
 - Next根拠: `MainWindow.xaml.cs`、`PageNavigationCoordinator.cs`、`PageMovementDelta.cs`、`DisplayLayoutPlanner.cs`、`AppSettings.cs`、`PerformanceSettingsWindow.xaml.cs`、`CommandCatalog.cs`、`MangaMeeyaNext.Tests/Program.cs`
 - 目的: 原版コマンド1～13の区別と、Nextの現行ページ移動実装・設定・自動テストの範囲を明確にする。
@@ -25,6 +25,20 @@
 | 13 | 指定ページへ | `GoToPage` | 同一候補 | 見開き内の指定ページを表示単位先頭へ正規化する挙動 |
 
 コマンド番号表が直接示すのは番号と表示名であり、上記の未確定事項を単独で確定する説明ではない。特にID 1/3/5、ID 2/4/6の違いを、名称だけから「同じ動作」または「異なる動作」と断定しない。v6.5説明書やカスタム漫画専用INIの挙動をv7.4b標準動作へ読み替えない。
+
+### 1.1 標準INIのキーボード割り当て（補助根拠）
+
+標準 `MangaMeeya.ini` の `[KeyBoardKeyConfig]` には、ページ移動コマンドの割り当て値として次が記録されている。
+
+| コマンドID | INIキー | 標準値 |
+|---:|---|---:|
+| 1～6 | `CMD1`～`CMD6` | 39 / 37 / 296 / 294 / 34 / 33 |
+| 7～10 | `CMD7`～`CMD10` | 1063 / 1061 / 295 / 293 |
+| 11～13 | `CMD11`～`CMD13` | 35 / 36 / 590 |
+
+これらはINIに保存された生の割り当て値である。296、1063、295、293、590等は単純なWindows仮想キーコード範囲ではなく、原版の符号化規則も未解明であるため、値を特定のキー名・修飾キー・操作挙動へ変換しない。特にCMD9/10に標準割り当て値が存在することは確認できるが、それだけでは割合の計算基準・移動枚数・端数処理・ページ端の動作は確定しない。
+
+根拠は原版ZIP内の `MangaMeeya v7.4b/MangaMeeya.ini` の `[KeyBoardKeyConfig]`。この記録は静的INI調査であり、原版アプリで割り当てを実行した観察結果ではない。
 
 ## 2. Nextのページ移動経路
 
