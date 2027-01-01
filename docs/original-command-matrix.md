@@ -1,7 +1,7 @@
 # MangaMeeya v7.4b 原版コマンド対応表
 
-- 作成日: 2026-12-30
-- 基準: GitHub main `edeb9c6937ddc87de005ca97fc2aaa22ef4309f5`（PR #164 Merge後）
+- 最終更新: 2027-01-01
+- 基準main: `90c03f6f9f9065e1ce349bd147e09e8582e970c2`（PR #201 Merge後）
 - 原版根拠: ユーザー提供 `MangaMeeya v7.4b.zip` 内 `コマンド番号.txt`、標準 `MangaMeeya.ini`
 - Next根拠: `CommandCatalog.cs`、`MainWindow.xaml.cs` の `ExecuteCommand`、キー/マウス/ジェスチャー/ツールバー設定、`MangaMeeyaNext.Tests/Program.cs`
 - 目的: 原版コマンド1～175を欠落なく列挙し、Nextの現在の共通コマンドカタログ・実際の実行経路と照合する。
