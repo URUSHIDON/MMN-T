@@ -54,6 +54,8 @@ public partial class PluginManagerWindow : Window
         _visiblePlugins.Clear();
         foreach (var item in items) _visiblePlugins.Add(item);
 
+        UpdatePriorityButtons();
+
         int missingCount = _settings.Plugins.Count(p => p.IsPresenceKnown && !p.IsPresent);
         RemoveMissingButton.Content = $"ファイルなしを一括整理 ({missingCount})";
         RemoveMissingButton.IsEnabled = missingCount > 0;
@@ -145,6 +147,18 @@ public partial class PluginManagerWindow : Window
         ApplyFilter();
     }
 
+    private void PluginGrid_SelectionChanged(object sender, SelectionChangedEventArgs e) =>
+        UpdatePriorityButtons();
+
+    private void UpdatePriorityButtons()
+    {
+        // 単独登録では優先順位を変更する相手がいないため、誤解を招く操作を無効化する。
+        // 複数件の境界操作は、MovePluginPriorityによる欠番修復を残すため従来どおり許可する。
+        bool canMove = SelectedPlugin is not null && _settings.Plugins.Count > 1;
+        MoveUpButton.IsEnabled = canMove;
+        MoveDownButton.IsEnabled = canMove;
+    }
+
     private void MoveUp_Click(object sender, RoutedEventArgs e) => MovePriority(-1);
     private void MoveDown_Click(object sender, RoutedEventArgs e) => MovePriority(1);
 
@@ -156,6 +170,7 @@ public partial class PluginManagerWindow : Window
         _settings.Save();
         ApplyFilter();
         PluginGrid.SelectedItem = _visiblePlugins.FirstOrDefault(p => p.Path == plugin.Path);
+        UpdatePriorityButtons();
     }
     private void Details_Click(object sender, RoutedEventArgs e) => ShowDetails();
     private void PluginGrid_MouseDoubleClick(object sender, MouseButtonEventArgs e) => ShowDetails();

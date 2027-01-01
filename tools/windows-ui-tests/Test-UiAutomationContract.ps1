@@ -119,6 +119,46 @@ if ($script -notmatch 'function Find-ThumbnailWindow' -or
 
 Write-Host "[成功] MenuItem $($menuItems.Count) 件のAutomationIdが設定され、重複がありません"
 
+$pluginManagerXamlPath = Join-Path $root 'PluginManagerWindow.xaml'
+[xml]$pluginManagerXaml = Get-Content -LiteralPath $pluginManagerXamlPath -Raw
+$pluginManagerIds = @(
+    $pluginManagerXaml.SelectNodes("//*[@AutomationProperties.AutomationId]") |
+        ForEach-Object { $_.GetAttribute('AutomationProperties.AutomationId') }
+)
+foreach ($id in @(
+    'PluginManagerWindow',
+    'PluginGrid',
+    'PluginPriorityMoveUpButton',
+    'PluginPriorityMoveDownButton',
+    'PluginManagerCloseButton'
+)) {
+    if ($pluginManagerIds -notcontains $id) {
+        throw "PluginManagerWindow.xamlにAutomationIdがありません: $id"
+    }
+}
+if (($pluginManagerIds | Group-Object | Where-Object { $_.Count -gt 1 }).Count -gt 0) {
+    throw 'PluginManagerWindow.xamlのAutomationIdが重複しています。'
+}
+$pluginManagerCode = Get-Content -LiteralPath (Join-Path $root 'PluginManagerWindow.xaml.cs') -Raw
+foreach ($required in @(
+    'function Invoke-SinglePluginPrioritySmokeTest',
+    'Invoke-SinglePluginPrioritySmokeTest -MainWindow',
+    'PluginPriorityMoveUpButton',
+    'PluginPriorityMoveDownButton',
+    'Priority = 13',
+    '単独プラグインでは優先順位ボタンを無効化する必要があります'
+)) {
+    if (-not $script.Contains($required)) {
+        throw "単独プラグイン優先順位UIスモークに必要な要素がありません: $required"
+    }
+}
+if (-not $pluginManagerCode.Contains('PluginGrid_SelectionChanged') -or
+    -not $pluginManagerCode.Contains('UpdatePriorityButtons') -or
+    -not $pluginManagerCode.Contains('_settings.Plugins.Count > 1')) {
+    throw '単独プラグイン選択時に優先順位ボタンを無効化する処理がありません。'
+}
+Write-Host "[成功] PluginManagerWindowのAutomationId $($pluginManagerIds.Count) 件と単独優先順位UIスモークを確認"
+
 $goToPageXamlPath = Join-Path $root 'GoToPageWindow.xaml'
 [xml]$goToPageXaml = Get-Content -LiteralPath $goToPageXamlPath -Raw
 $goToPageIds = @(
