@@ -85,7 +85,7 @@ Button22=23
 
 ### 3.2 現行Nextのツールバー候補
 
-`CommandCatalog.ToolbarCommands` は、`CanShowInToolbar` と `IsImplemented` がともにtrueのコマンドを返す。現行カタログは26コマンドすべてが実装済み・ツールバー表示可能として定義されている。
+`CommandCatalog.ToolbarCommands` は、`CanShowInToolbar` と `IsImplemented` がともにtrueのコマンドを返す。現行カタログは29コマンドすべてが実装済み・ツールバー表示可能として定義されている。
 
 原版の標準配置に含まれるコマンドとNextの候補の対応を、機能の近さで整理する。
 
