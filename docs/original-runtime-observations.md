@@ -58,3 +58,34 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\tools\original-observa
 2プロファイルでは複数の値が変わる。差が出たら同じ初期状態から設定を1つずつ変え、再現性を確認する。次は大きな画像でスクロール端、実キー長押し、ホイール反転時の追従と誤送りを調べる。
 
 Nextの MainWindow.xaml.cs では NextPage / PreviousPage が MovePage(±1) に進み、PageNavigationCoordinator の要求調停には自動テストがある。これだけでは原版の3 / 4や5 / 6との一致を示せない。原版の結果確定後に、入力・初期状態・期待する表示順をNextの回帰テストに落とす。A-04・A-06はNext側の確認項目として独立に扱う。
+
+## 観察02　横長の直後にある正方形の境界と往復
+
+**原版の実行結果は未採取**。同じZIPの標準・漫画専用ともに AutoDisp の TwoPage は `@height>@width`、HalfPageV は `@width>@height`、HalfPageH は `@height>@width`。正方形で3式は全て偽になる。どの画像を評価するか、偽の場合の表示方法、分割モードとの優先順はこの記述だけでは分からない。
+
+前節と同じVMで、次のコマンドを単独で実行できる。Nextのビルドや観察01の実行結果は不要。
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\tools\original-observation\Measure-OriginalPages.ps1 -ZipPath "C:\MMN-Test\MangaMeeya v7.4b.zip" -LayoutSweep
+```
+
+各INIに対して05の幅だけを359、360、361pxと変え、高さを360pxに固定する。04は600×300のまま。各条件で新規展開し01から起動する。起動時とSpace後の画面を保存し、Space後を往路の起点とする。標準はコマンド15、漫画専用は137に割当。実際の表示モードはPNGで確認する。比較は同じINIの3条件の間で行う。
+
+- →で07が見えるまで進み、その画面から←で01が見えるまで戻る。往路は最大6入力、全体で起動時を含め最大14画面。前後で同じ候補が続くか、色を識別できない場合はその条件の送りを止める。
+- 出力先直下の **layout.csv** だけで6条件のページ候補を共有できる。各行の `/` は画面の区切り、カンマは画面内の左から右への順序。例として `2,1 / 3` は左02・右01の画面の次に03だけを検出したことを表す。条件別のPNG・frames.csvは standard または manga の幅別フォルダーに残す。
+- SameHints は01～07が往路で各1回現れ、復路を逆にたどると画面内の左右順も一致。Different は画面数・組・左右順のいずれかに差がある。Review は読み取り停止、欠落、重複などで要確認。いずれも合否を示さない。分割・スクロールで同じ番号が続いた可能性や、白紙の位置、入力の取りこぼしはPNGと照合する。
+- CIの自己テストは3寸法の画像生成と番号判定、末尾反転、先頭停止、停滞、色不検出、左右逆転、復路の長さ違い、ページ欠落を対象とする。原版への入力と画面取得はVMで確認する。
+
+### Next側の比較基準
+
+main c0a2e42 の ImageLandscapeCache は寸法取得時に `Width > Height` で横長と判定する。MainWindow の ProcessPageNavigationStepAsync は順方向に DisplayLayoutPlanner.FindNextStartIndex を使い、戻りでは直前の表示開始位置をキャッシュから優先して参照する。GetDisplayEndIndex は現在または次が横長なら現在の1枚で区切る。1枚だけ検出した場合でも、IsSinglePageDisplay が偽なら白紙を伴う見開きの可能性がある。
+
+次はNextの見開きで寸法取得に成功した場合のコード上の予測。04が単独となるため、表紙単独の有無にかかわらず05から新しい組が始まる。番号はファイル順で、画面上の左右順を表さない。
+
+| 05の寸法 | 原版TwoPage式に05を代入 | Nextでの04以降の表示グループ |
+|---|---|---|
+| 359×360 | 真 | 04 / 05+06 / 07 |
+| 360×360 | 偽 | 04 / 05+06 / 07 |
+| 361×360 | 偽 | 04 / 05 / 06+07 |
+
+既存の全横長パターンテストは分類後の移動整合性を扱う。原版と異なる結果が出ても、まずモード、白紙、左右順、05の寸法による変化を個別に照合する。Nextの仕様変更は保留する。
