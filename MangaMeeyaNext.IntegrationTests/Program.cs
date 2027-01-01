@@ -25,6 +25,7 @@ internal static class Program
             await VerifyThumbnailWindowLifecycleAsync();
             await VerifyThumbnailWindowConcurrencyAsync();
             await VerifyThumbnailSelectionAsync();
+            await VerifyToolbarCustomizationDialogAsync();
             await VerifyThumbnailFailureIsolationAsync();
 
             string fixtureDirectory = RequireEnvironmentPath("MMN_REAL_RAR_FIXTURE_DIR");
@@ -455,6 +456,127 @@ internal static class Program
                 return match;
 
             T? nested = FindVisualChild<T>(child);
+            if (nested is not null)
+                return nested;
+        }
+
+        return null;
+    }
+
+    private static async Task VerifyToolbarCustomizationDialogAsync()
+    {
+        var dispatcherReady = new TaskCompletionSource<Dispatcher>(
+            TaskCreationOptions.RunContinuationsAsynchronously);
+        var dispatcherThread = new Thread(() =>
+        {
+            Dispatcher dispatcher = Dispatcher.CurrentDispatcher;
+            dispatcherReady.TrySetResult(dispatcher);
+            Dispatcher.Run();
+        })
+        {
+            IsBackground = true,
+            Name = "MMN toolbar customization integration test UI"
+        };
+        dispatcherThread.SetApartmentState(ApartmentState.STA);
+        dispatcherThread.Start();
+
+        Dispatcher uiDispatcher = await dispatcherReady.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        var interactionFailed = new TaskCompletionSource<Exception>(
+            TaskCreationOptions.RunContinuationsAsynchronously);
+        ToolbarCustomizationWindow? activeDialog = null;
+        try
+        {
+            var originalSettings = new ToolbarSettings();
+            originalSettings.Normalize();
+
+            var dialogTask = uiDispatcher.InvokeAsync(() =>
+            {
+                var dialog = new ToolbarCustomizationWindow(originalSettings);
+                activeDialog = dialog;
+                dialog.ContentRendered += (_, _) =>
+                {
+                    try
+                    {
+                        var displayMode = (ComboBox?)dialog.FindName("DisplayModeComboBox")
+                            ?? throw new InvalidOperationException("ツールバー表示形式の選択欄が見つかりません。");
+                        displayMode.SelectedIndex = (int)ToolbarDisplayMode.TextOnly;
+
+                        var buttonList = (ListBox?)dialog.FindName("ButtonListBox")
+                            ?? throw new InvalidOperationException("ツールバーボタン一覧が見つかりません。");
+                        var option = ((IEnumerable<ToolbarButtonOption>?)buttonList.ItemsSource)?
+                            .Single(item => item.CommandId == "ShowThumbnails")
+                            ?? throw new InvalidOperationException("ShowThumbnailsの設定項目がありません。");
+                        buttonList.ScrollIntoView(option);
+                        buttonList.UpdateLayout();
+                        int optionIndex = buttonList.Items.IndexOf(option);
+                        DependencyObject container = buttonList.ItemContainerGenerator.ContainerFromIndex(optionIndex)
+                            ?? throw new InvalidOperationException("ShowThumbnailsの項目コンテナが生成されていません。");
+                        CheckBox checkbox = FindVisualChild<CheckBox>(container)
+                            ?? throw new InvalidOperationException("ShowThumbnailsのチェックボックスが見つかりません。");
+                        checkbox.IsChecked = true;
+
+                        Button okButton = FindButtonByContent(dialog, "OK")
+                            ?? throw new InvalidOperationException("ツールバー設定のOKボタンが見つかりません。");
+                        okButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                    }
+                    catch (Exception exception)
+                    {
+                        interactionFailed.TrySetResult(exception);
+                        dialog.Close();
+                    }
+                };
+
+                bool? result = dialog.ShowDialog();
+                return (Result: result, Settings: dialog.ResultSettings);
+            }).Task;
+
+            (bool? Result, ToolbarSettings? Settings) result =
+                await dialogTask.WaitAsync(TimeSpan.FromSeconds(10));
+            if (interactionFailed.Task.IsCompleted)
+                throw new InvalidOperationException(
+                    "ツールバー設定ダイアログの操作に失敗しました。",
+                    await interactionFailed.Task);
+            if (result.Result != true || result.Settings is null)
+                throw new InvalidDataException("ツールバー設定のOK操作でダイアログが確定しませんでした。");
+            if (result.Settings.DisplayMode != ToolbarDisplayMode.TextOnly)
+                throw new InvalidDataException("ツールバー表示形式の変更が確定結果へ反映されていません。");
+            if (!result.Settings.Buttons.Single(button => button.CommandId == "ShowThumbnails").IsVisible)
+                throw new InvalidDataException("ShowThumbnailsの表示状態が確定結果へ反映されていません。");
+            if (!originalSettings.Buttons.Select(button => button.CommandId)
+                .SequenceEqual(result.Settings.Buttons.Select(button => button.CommandId)))
+                throw new InvalidDataException("表示形式・表示状態の変更でツールバーボタン順が変化しています。");
+
+            if (originalSettings.DisplayMode != ToolbarDisplayMode.IconOnly ||
+                originalSettings.Buttons.Single(button => button.CommandId == "ShowThumbnails").IsVisible)
+            {
+                throw new InvalidDataException("ダイアログ編集中に元のToolbarSettingsが変更されています。");
+            }
+
+            Console.WriteLine("成功: ツールバー設定ダイアログの表示形式・ボタン表示を確定し、入力設定を非破壊");
+        }
+        finally
+        {
+            await uiDispatcher.InvokeAsync(() =>
+            {
+                if (activeDialog?.IsVisible == true)
+                    activeDialog.Close();
+            }).Task;
+            uiDispatcher.BeginInvokeShutdown(DispatcherPriority.Background);
+            if (!dispatcherThread.Join(TimeSpan.FromSeconds(10)))
+                throw new TimeoutException("ツールバー設定統合テスト用Dispatcherが終了しませんでした。");
+        }
+    }
+
+    private static Button? FindButtonByContent(DependencyObject parent, string content)
+    {
+        for (int index = 0; index < VisualTreeHelper.GetChildrenCount(parent); index++)
+        {
+            DependencyObject child = VisualTreeHelper.GetChild(parent, index);
+            if (child is Button button && string.Equals(
+                button.Content as string, content, StringComparison.Ordinal))
+                return button;
+
+            Button? nested = FindButtonByContent(child, content);
             if (nested is not null)
                 return nested;
         }
