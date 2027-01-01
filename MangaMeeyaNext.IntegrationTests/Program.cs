@@ -542,6 +542,9 @@ internal static class Program
                 throw new InvalidDataException("ツールバー表示形式の変更が確定結果へ反映されていません。");
             if (!result.Settings.Buttons.Single(button => button.CommandId == "ShowThumbnails").IsVisible)
                 throw new InvalidDataException("ShowThumbnailsの表示状態が確定結果へ反映されていません。");
+            if (!originalSettings.Buttons.Select(button => button.CommandId)
+                .SequenceEqual(result.Settings.Buttons.Select(button => button.CommandId)))
+                throw new InvalidDataException("表示形式・表示状態の変更でツールバーボタン順が変化しています。");
 
             if (originalSettings.DisplayMode != ToolbarDisplayMode.IconOnly ||
                 originalSettings.Buttons.Single(button => button.CommandId == "ShowThumbnails").IsVisible)
