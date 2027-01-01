@@ -1898,6 +1898,56 @@ try {
     }
     Write-Host "[成功] 固定移動設定の保存・再読込: 小=2 / 中=4 / 大=6"
 
+    # 見開きリサイズ試験は最大化状態ではサイズ変更できないため、いったん通常表示にし、
+    # この通常ウィンドウ寸法で単ページ基準倍率を取り直してから見開きへ切り替える。
+    $spreadTestWindow = Wait-For -TimeoutSeconds 8 -Description '見開き倍率テストのウィンドウ状態' -Condition {
+        foreach ($candidate in (Get-ProcessWindows -ProcessId $process.Id)) {
+            if ($candidate.Current.Name -eq 'MangaMeeya Next') { return $candidate }
+        }
+        return $null
+    }
+    $spreadTestWindowPattern = $spreadTestWindow.GetCurrentPattern([System.Windows.Automation.WindowPattern]::Pattern)
+    $spreadTestInitialVisualState = $spreadTestWindowPattern.Current.WindowVisualState
+    if ($spreadTestInitialVisualState -eq [System.Windows.Automation.WindowVisualState]::Minimized) {
+        throw '見開き倍率テスト開始時にメインウィンドウが最小化されています。'
+    }
+    if ($spreadTestInitialVisualState -ne [System.Windows.Automation.WindowVisualState]::Normal) {
+        $spreadTestWindowPattern.SetWindowVisualState([System.Windows.Automation.WindowVisualState]::Normal)
+        Wait-For -TimeoutSeconds 8 -Description '見開き倍率テストの通常ウィンドウ復帰' -Condition {
+            foreach ($candidate in (Get-ProcessWindows -ProcessId $process.Id)) {
+                try {
+                    $pattern = $candidate.GetCurrentPattern([System.Windows.Automation.WindowPattern]::Pattern)
+                    if ($candidate.Current.Name -eq 'MangaMeeya Next' -and
+                        $pattern.Current.WindowVisualState -eq [System.Windows.Automation.WindowVisualState]::Normal) {
+                        return $true
+                    }
+                }
+                catch { }
+            }
+            return $null
+        } | Out-Null
+    }
+    $spreadTestInitialBounds = Get-CurrentWindowBounds -ProcessId $process.Id
+    $spreadTestSmallerWindowWidth = [Math]::Max(240, [int][Math]::Floor($spreadTestInitialBounds.Width * 0.70))
+    $spreadTestSmallerWindowHeight = [Math]::Max(240, [int][Math]::Floor($spreadTestInitialBounds.Height * 0.70))
+    if ($spreadTestSmallerWindowWidth -ge $spreadTestInitialBounds.Width -or
+        $spreadTestSmallerWindowHeight -ge $spreadTestInitialBounds.Height) {
+        throw '見開き倍率テスト用のウィンドウ縮小幅を確保できません。'
+    }
+
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'ViewMenuItem'
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'PageDisplayMenuItem'
+    Ensure-MenuItemChecked -MainWindow $mainWindow -AutomationId 'SinglePageMenuItem'
+    Wait-ForPageStatus -ProcessId $process.Id -Pattern ('^ページ:\s*\d+\s*/\s*' + $PageCount + '$') -Description '見開き倍率テストの単ページ基準状態' | Out-Null
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'ZoomMenuItem'
+    Invoke-MenuItem -MainWindow $mainWindow -AutomationId 'FitWidthMenuItem'
+    Wait-ForZoomStatus -ProcessId $process.Id -Pattern '^倍率:\s*[0-9,]+%$' -Description '単ページ基準FitWidth倍率' | Out-Null
+    $singlePageFitWidthPercent = Get-CurrentZoomPercent -ProcessId $process.Id
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'ZoomMenuItem'
+    Invoke-MenuItem -MainWindow $mainWindow -AutomationId 'FitHeightMenuItem'
+    Wait-ForZoomStatus -ProcessId $process.Id -Pattern '^倍率:\s*[0-9,]+%$' -Description '単ページ基準FitHeight倍率' | Out-Null
+    $singlePageFitHeightPercent = Get-CurrentZoomPercent -ProcessId $process.Id
+
     Expand-MenuItem -MainWindow $mainWindow -AutomationId 'ViewMenuItem'
     Expand-MenuItem -MainWindow $mainWindow -AutomationId 'PageDisplayMenuItem'
     Ensure-MenuItemChecked -MainWindow $mainWindow -AutomationId 'SpreadPageMenuItem'
@@ -1912,6 +1962,82 @@ try {
         return $null
     }
     Write-Host "[成功] 見開き表示を確認: $spreadStatus"
+
+    # A-09/A-10: 見開き時は左右2ページの合成寸法で倍率を計算し、リサイズにも追従する。
+    # 2x3 BMPを2枚並べるため、FitWidthは単ページ時の約1/2、FitHeightは同倍率になる。
+    if ($null -eq $singlePageFitWidthPercent -or $null -eq $singlePageFitHeightPercent) {
+        throw '単ページ表示の幅/高さフィット基準倍率を取得できませんでした。'
+    }
+
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'ZoomMenuItem'
+    Invoke-MenuItem -MainWindow $mainWindow -AutomationId 'FitWidthMenuItem'
+    Wait-ForZoomStatus -ProcessId $process.Id -Pattern '^倍率:\s*[0-9,]+%$' -Description '見開きFitWidth倍率' | Out-Null
+    $spreadFitWidthPercent = Get-CurrentZoomPercent -ProcessId $process.Id
+    $expectedSpreadFitWidthPercent = [int][Math]::Round($singlePageFitWidthPercent / 2.0)
+    if ([Math]::Abs($spreadFitWidthPercent - $expectedSpreadFitWidthPercent) -gt 2) {
+        throw "見開きFitWidthが左右合成幅に一致しません。単ページ=$singlePageFitWidthPercent% / 見開き=$spreadFitWidthPercent% / 期待=$expectedSpreadFitWidthPercent%"
+    }
+
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'ZoomMenuItem'
+    Invoke-MenuItem -MainWindow $mainWindow -AutomationId 'FitHeightMenuItem'
+    Wait-ForZoomStatus -ProcessId $process.Id -Pattern '^倍率:\s*[0-9,]+%$' -Description '見開きFitHeight倍率' | Out-Null
+    $spreadFitHeightPercent = Get-CurrentZoomPercent -ProcessId $process.Id
+    if ([Math]::Abs($spreadFitHeightPercent - $singlePageFitHeightPercent) -gt 2) {
+        throw "見開きFitHeightがページ高さに一致しません。単ページ=$singlePageFitHeightPercent% / 見開き=$spreadFitHeightPercent%"
+    }
+
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'ZoomMenuItem'
+    Invoke-MenuItem -MainWindow $mainWindow -AutomationId 'FitWindowMenuItem'
+    Wait-ForZoomStatus -ProcessId $process.Id -Pattern '^倍率:\s*[0-9,]+%$' -Description '見開きFitWindow倍率' | Out-Null
+    $spreadFitWindowPercent = Get-CurrentZoomPercent -ProcessId $process.Id
+    $expectedSpreadFitWindowPercent = [Math]::Min($spreadFitWidthPercent, $spreadFitHeightPercent)
+    if ([Math]::Abs($spreadFitWindowPercent - $expectedSpreadFitWindowPercent) -gt 2) {
+        throw "見開きFitWindowが合成領域の内接倍率に一致しません。幅=$spreadFitWidthPercent% / 高さ=$spreadFitHeightPercent% / 実際=$spreadFitWindowPercent%"
+    }
+    Write-Host "[成功] 見開き倍率: FitWidth=$spreadFitWidthPercent% / FitHeight=$spreadFitHeightPercent% / FitWindow=$spreadFitWindowPercent%"
+
+    # 見開きのFitWidthでウィンドウを縮小し、サイズ変更イベント後に倍率が変化することを確認する。
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'ZoomMenuItem'
+    Invoke-MenuItem -MainWindow $mainWindow -AutomationId 'FitWidthMenuItem'
+    $spreadFitWidthBeforeResize = Get-CurrentZoomPercent -ProcessId $process.Id
+    Set-ProcessWindowSize -ProcessId $process.Id -Width $spreadTestSmallerWindowWidth -Height $spreadTestSmallerWindowHeight | Out-Null
+    $spreadFitWidthAfterResize = Wait-ForZoomChange -ProcessId $process.Id -PreviousPercent $spreadFitWidthBeforeResize -Description '見開きFitWidthのリサイズ後倍率再計算'
+    if ($spreadFitWidthAfterResize -ge $spreadFitWidthBeforeResize) {
+        throw "見開きFitWidthの縮小後倍率が低下していません。変更前=$spreadFitWidthBeforeResize% / 変更後=$spreadFitWidthAfterResize%"
+    }
+    Set-ProcessWindowSize -ProcessId $process.Id -Width $spreadTestInitialBounds.Width -Height $spreadTestInitialBounds.Height | Out-Null
+    $spreadFitWidthRestored = Wait-ForZoomChange -ProcessId $process.Id -PreviousPercent $spreadFitWidthAfterResize -Description '見開きFitWidthの元サイズ復帰'
+    if ([Math]::Abs($spreadFitWidthRestored - $expectedSpreadFitWidthPercent) -gt 2) {
+        throw "見開きFitWidthの元サイズ復帰倍率が一致しません。期待=$expectedSpreadFitWidthPercent% / 実際=$spreadFitWidthRestored%"
+    }
+    Write-Host "[成功] 見開きFitWidthリサイズ: $spreadFitWidthBeforeResize% → $spreadFitWidthAfterResize% → $spreadFitWidthRestored%"
+
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'ZoomMenuItem'
+    Invoke-MenuItem -MainWindow $mainWindow -AutomationId 'OriginalSizeMenuItem'
+    Wait-ForZoomStatus -ProcessId $process.Id -Pattern '^倍率:\s*100%$' -Description '見開き倍率テスト後の原寸復帰' | Out-Null
+    if ($spreadTestInitialVisualState -eq [System.Windows.Automation.WindowVisualState]::Maximized) {
+        $spreadRestoreWindow = Wait-For -TimeoutSeconds 8 -Description '見開き倍率テストの表示状態復元対象' -Condition {
+            foreach ($candidate in (Get-ProcessWindows -ProcessId $process.Id)) {
+                if ($candidate.Current.Name -eq 'MangaMeeya Next') { return $candidate }
+            }
+            return $null
+        }
+        $spreadRestoreWindow.GetCurrentPattern([System.Windows.Automation.WindowPattern]::Pattern).SetWindowVisualState(
+            [System.Windows.Automation.WindowVisualState]::Maximized)
+        Wait-For -TimeoutSeconds 8 -Description '見開き倍率テストの最大化状態復元' -Condition {
+            foreach ($candidate in (Get-ProcessWindows -ProcessId $process.Id)) {
+                try {
+                    $pattern = $candidate.GetCurrentPattern([System.Windows.Automation.WindowPattern]::Pattern)
+                    if ($candidate.Current.Name -eq 'MangaMeeya Next' -and
+                        $pattern.Current.WindowVisualState -eq [System.Windows.Automation.WindowVisualState]::Maximized) {
+                        return $true
+                    }
+                }
+                catch { }
+            }
+            return $null
+        } | Out-Null
+    }
 
     # ページ送りのUIイベント経路をUI Automationから通し、表示状態まで確認する。
     # 表紙単独をOFFに固定し、全ページ縦長のテスト書庫で2ページ単位の移動を検証する。
