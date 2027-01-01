@@ -352,6 +352,141 @@ function Set-FixedMoveCounts {
     }
 }
 
+function Get-KeyConfigSelectedItemName {
+    param(
+        [System.Windows.Automation.AutomationElement]$Dialog,
+        [string]$AutomationId
+    )
+    $combo = Find-ByAutomationId -Parent $Dialog -AutomationId $AutomationId
+    if ($null -eq $combo) { throw "キー・マウス設定の選択欄が見つかりません: $AutomationId" }
+    $selection = $combo.GetCurrentPattern([System.Windows.Automation.SelectionPattern]::Pattern)
+    $selectedItems = $selection.Current.GetSelection()
+    if ($selectedItems.Count -ne 1) {
+        throw "キー・マウス設定の選択状態が不正です: $AutomationId / 件数=$($selectedItems.Count)"
+    }
+    return [string]$selectedItems.Item(0).Current.Name
+}
+
+function Set-KeyConfigSelection {
+    param(
+        [System.Windows.Automation.AutomationElement]$Dialog,
+        [int]$ProcessId,
+        [string]$AutomationId,
+        [string]$ItemName
+    )
+    $combo = Find-ByAutomationId -Parent $Dialog -AutomationId $AutomationId
+    if ($null -eq $combo) { throw "キー・マウス設定の選択欄が見つかりません: $AutomationId" }
+    $expand = $combo.GetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern)
+    if ($expand.Current.ExpandCollapseState -ne [System.Windows.Automation.ExpandCollapseState]::Expanded) {
+        $expand.Expand()
+    }
+
+    $item = Wait-For -TimeoutSeconds 8 -Description "$AutomationId の選択肢 '$ItemName'" -Condition {
+        foreach ($window in (Get-ProcessWindows -ProcessId $ProcessId)) {
+            $elements = $window.FindAll(
+                [System.Windows.Automation.TreeScope]::Descendants,
+                [System.Windows.Automation.Condition]::TrueCondition)
+            for ($i = 0; $i -lt $elements.Count; $i++) {
+                $candidate = $elements.Item($i)
+                if ($candidate.Current.Name -ne $ItemName) { continue }
+                try {
+                    $candidate.GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern) | Out-Null
+                    return $candidate
+                }
+                catch { }
+            }
+        }
+        return $null
+    }
+    $item.GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern).Select()
+
+    Wait-For -TimeoutSeconds 8 -Description "$AutomationId の選択反映 '$ItemName'" -Condition {
+        try {
+            $currentDialog = Find-ProcessWindowByName -ProcessId $ProcessId -Name 'キー・マウス操作設定'
+            if ($null -eq $currentDialog) { return $null }
+            if ((Get-KeyConfigSelectedItemName -Dialog $currentDialog -AutomationId $AutomationId) -eq $ItemName) {
+                return $true
+            }
+        }
+        catch { }
+        return $null
+    } | Out-Null
+}
+
+function Invoke-KeyConfigSettingsSmokeTest {
+    param([System.Windows.Automation.AutomationElement]$MainWindow, [int]$ProcessId)
+
+    $expected = @(
+        [pscustomobject]@{ Id = 'WheelUpCombo'; Name = '何もしない'; Property = 'WheelUpAction' },
+        [pscustomobject]@{ Id = 'WheelDownCombo'; Name = '最初のページ'; Property = 'WheelDownAction' },
+        [pscustomobject]@{ Id = 'CtrlWheelUpCombo'; Name = '縮小'; Property = 'CtrlWheelUpAction' },
+        [pscustomobject]@{ Id = 'CtrlWheelDownCombo'; Name = '拡大'; Property = 'CtrlWheelDownAction' },
+        [pscustomobject]@{ Id = 'LeftButtonCombo'; Name = '最後のページ'; Property = 'LeftButtonAction' },
+        [pscustomobject]@{ Id = 'RightButtonCombo'; Name = '最初のページ'; Property = 'RightButtonAction' },
+        [pscustomobject]@{ Id = 'MiddleButtonCombo'; Name = '原寸表示'; Property = 'MiddleButtonAction' },
+        [pscustomobject]@{ Id = 'XButton1Combo'; Name = '次のページ'; Property = 'XButton1Action' },
+        [pscustomobject]@{ Id = 'XButton2Combo'; Name = '前のページ'; Property = 'XButton2Action' }
+    )
+
+    Expand-MenuItem -MainWindow $MainWindow -AutomationId 'ToolsMenuItem'
+    Invoke-MenuItem -MainWindow $MainWindow -AutomationId 'KeyConfigMenuItem'
+    $dialog = Wait-For -TimeoutSeconds 15 -Description 'キー・マウス操作設定ダイアログ' -Condition {
+        return Find-ProcessWindowByName -ProcessId $ProcessId -Name 'キー・マウス操作設定'
+    }
+    foreach ($entry in $expected) {
+        Set-KeyConfigSelection -Dialog $dialog -ProcessId $ProcessId -AutomationId $entry.Id -ItemName $entry.Name
+    }
+
+    $saveButton = Find-ByAutomationId -Parent $dialog -AutomationId 'KeyConfigSaveButton'
+    if ($null -eq $saveButton) { throw 'キー・マウス設定の保存ボタンが見つかりません。' }
+    $saveButton.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+    Wait-For -TimeoutSeconds 15 -Description 'キー・マウス操作設定の保存完了' -Condition {
+        if ($null -eq (Find-ProcessWindowByName -ProcessId $ProcessId -Name 'キー・マウス操作設定')) { return $true }
+        return $null
+    } | Out-Null
+
+    $keyConfigPath = Join-Path $script:UiSmokeSettingsDirectory 'keyconfig.json'
+    $saved = Get-Content -LiteralPath $keyConfigPath -Raw -Encoding UTF8 | ConvertFrom-Json -ErrorAction Stop
+    foreach ($entry in $expected) {
+        $actual = [string]$saved.($entry.Property)
+        $expectedId = switch ($entry.Name) {
+            '何もしない' { 'None' }
+            '最初のページ' { 'FirstPage' }
+            '縮小' { 'ZoomOut' }
+            '拡大' { 'ZoomIn' }
+            '最後のページ' { 'LastPage' }
+            '原寸表示' { 'OriginalSize' }
+            '次のページ' { 'NextPage' }
+            '前のページ' { 'PreviousPage' }
+            default { throw "未定義のキー・マウス設定テスト値: $($entry.Name)" }
+        }
+        if ($actual -ne $expectedId) {
+            throw "キー・マウス設定のJSON保存値が一致しません: $($entry.Property) / 期待=$expectedId / 実際=$actual"
+        }
+    }
+
+    # 保存結果を再度UIへ読み戻し、ComboBoxの選択状態まで確認する。
+    Expand-MenuItem -MainWindow $MainWindow -AutomationId 'ToolsMenuItem'
+    Invoke-MenuItem -MainWindow $MainWindow -AutomationId 'KeyConfigMenuItem'
+    $dialog = Wait-For -TimeoutSeconds 15 -Description 'キー・マウス操作設定の再読込ダイアログ' -Condition {
+        return Find-ProcessWindowByName -ProcessId $ProcessId -Name 'キー・マウス操作設定'
+    }
+    foreach ($entry in $expected) {
+        $actualName = Get-KeyConfigSelectedItemName -Dialog $dialog -AutomationId $entry.Id
+        if ($actualName -ne $entry.Name) {
+            throw "キー・マウス設定の再読込結果が一致しません: $($entry.Id) / 期待=$($entry.Name) / 実際=$actualName"
+        }
+    }
+    $cancelButton = Find-ByAutomationId -Parent $dialog -AutomationId 'KeyConfigCancelButton'
+    if ($null -eq $cancelButton) { throw 'キー・マウス設定のキャンセルボタンが見つかりません。' }
+    $cancelButton.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+    Wait-For -TimeoutSeconds 15 -Description 'キー・マウス操作設定の再読込ダイアログ終了' -Condition {
+        if ($null -eq (Find-ProcessWindowByName -ProcessId $ProcessId -Name 'キー・マウス操作設定')) { return $true }
+        return $null
+    } | Out-Null
+    Write-Host '[成功] キー・マウス設定UIの9項目保存・JSON往復・再読込'
+}
+
 function Get-CurrentPageStatusText {
     param([int]$ProcessId)
 
@@ -876,6 +1011,7 @@ $fixedMoveCountsChanged = $false
 $appDataRoot = $env:APPDATA
 if ([string]::IsNullOrWhiteSpace($appDataRoot)) { throw 'APPDATA環境変数が設定されていません。' }
 $settingsDirectory = Join-Path $appDataRoot 'MangaMeeyaNext'
+$script:UiSmokeSettingsDirectory = $settingsDirectory
 $settingsFilePath = Join-Path $settingsDirectory 'settings.json'
 $settingsFileExisted = Test-Path -LiteralPath $settingsFilePath -PathType Leaf
 $settingsDirectoryExisted = Test-Path -LiteralPath $settingsDirectory -PathType Container
@@ -936,6 +1072,8 @@ try {
         return $null
     }
     Write-Host '[成功] アプリ起動'
+
+    Invoke-KeyConfigSettingsSmokeTest -MainWindow $mainWindow -ProcessId $process.Id
 
     Open-TestArchive -MainWindow $mainWindow -ProcessId $process.Id -ArchivePath $archivePath
     $pageStatus = Find-ByAutomationId -Parent $mainWindow -AutomationId 'PageStatusText'

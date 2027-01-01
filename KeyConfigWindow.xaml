@@ -32,24 +32,24 @@
                 <StackPanel x:Name="KeyboardBindingsPanel"/>
                 <Separator Margin="0,14"/>
                 <TextBlock Text="マウスホイール操作" FontSize="18" FontWeight="SemiBold" Margin="0,0,0,8"/>
-                <Grid Margin="0,4"><Grid.ColumnDefinitions><ColumnDefinition Width="150"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions><TextBlock Text="通常・上回転" VerticalAlignment="Center"/><ComboBox x:Name="WheelUpCombo" Grid.Column="1" Padding="4"/></Grid>
-                <Grid Margin="0,4"><Grid.ColumnDefinitions><ColumnDefinition Width="150"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions><TextBlock Text="通常・下回転" VerticalAlignment="Center"/><ComboBox x:Name="WheelDownCombo" Grid.Column="1" Padding="4"/></Grid>
-                <Grid Margin="0,4"><Grid.ColumnDefinitions><ColumnDefinition Width="150"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions><TextBlock Text="Ctrl＋上回転" VerticalAlignment="Center"/><ComboBox x:Name="CtrlWheelUpCombo" Grid.Column="1" Padding="4"/></Grid>
-                <Grid Margin="0,4"><Grid.ColumnDefinitions><ColumnDefinition Width="150"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions><TextBlock Text="Ctrl＋下回転" VerticalAlignment="Center"/><ComboBox x:Name="CtrlWheelDownCombo" Grid.Column="1" Padding="4"/></Grid>
+                <Grid Margin="0,4"><Grid.ColumnDefinitions><ColumnDefinition Width="150"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions><TextBlock Text="通常・上回転" VerticalAlignment="Center"/><ComboBox x:Name="WheelUpCombo" AutomationProperties.AutomationId="WheelUpCombo" Grid.Column="1" Padding="4"/></Grid>
+                <Grid Margin="0,4"><Grid.ColumnDefinitions><ColumnDefinition Width="150"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions><TextBlock Text="通常・下回転" VerticalAlignment="Center"/><ComboBox x:Name="WheelDownCombo" AutomationProperties.AutomationId="WheelDownCombo" Grid.Column="1" Padding="4"/></Grid>
+                <Grid Margin="0,4"><Grid.ColumnDefinitions><ColumnDefinition Width="150"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions><TextBlock Text="Ctrl＋上回転" VerticalAlignment="Center"/><ComboBox x:Name="CtrlWheelUpCombo" AutomationProperties.AutomationId="CtrlWheelUpCombo" Grid.Column="1" Padding="4"/></Grid>
+                <Grid Margin="0,4"><Grid.ColumnDefinitions><ColumnDefinition Width="150"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions><TextBlock Text="Ctrl＋下回転" VerticalAlignment="Center"/><ComboBox x:Name="CtrlWheelDownCombo" AutomationProperties.AutomationId="CtrlWheelDownCombo" Grid.Column="1" Padding="4"/></Grid>
                 <TextBlock Text="ホイール操作には「何もしない」も設定できます。" Foreground="Gray" TextWrapping="Wrap" Margin="0,8,0,0"/>
                 <Separator Margin="0,14"/>
                 <TextBlock Text="マウスボタン操作" FontSize="18" FontWeight="SemiBold" Margin="0,0,0,8"/>
-                <Grid Margin="0,4"><Grid.ColumnDefinitions><ColumnDefinition Width="150"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions><TextBlock Text="左クリック" VerticalAlignment="Center"/><ComboBox x:Name="LeftButtonCombo" Grid.Column="1" Padding="4"/></Grid>
-                <Grid Margin="0,4"><Grid.ColumnDefinitions><ColumnDefinition Width="150"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions><TextBlock Text="右クリック" VerticalAlignment="Center"/><ComboBox x:Name="RightButtonCombo" Grid.Column="1" Padding="4"/></Grid>
-                <Grid Margin="0,4"><Grid.ColumnDefinitions><ColumnDefinition Width="150"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions><TextBlock Text="中クリック（ホイール押下）" VerticalAlignment="Center"/><ComboBox x:Name="MiddleButtonCombo" Grid.Column="1" Padding="4"/></Grid>
-                <Grid Margin="0,4"><Grid.ColumnDefinitions><ColumnDefinition Width="150"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions><TextBlock Text="サイドボタン X1" VerticalAlignment="Center"/><ComboBox x:Name="XButton1Combo" Grid.Column="1" Padding="4"/></Grid>
-                <Grid Margin="0,4"><Grid.ColumnDefinitions><ColumnDefinition Width="150"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions><TextBlock Text="サイドボタン X2" VerticalAlignment="Center"/><ComboBox x:Name="XButton2Combo" Grid.Column="1" Padding="4"/></Grid>
+                <Grid Margin="0,4"><Grid.ColumnDefinitions><ColumnDefinition Width="150"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions><TextBlock Text="左クリック" VerticalAlignment="Center"/><ComboBox x:Name="LeftButtonCombo" AutomationProperties.AutomationId="LeftButtonCombo" Grid.Column="1" Padding="4"/></Grid>
+                <Grid Margin="0,4"><Grid.ColumnDefinitions><ColumnDefinition Width="150"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions><TextBlock Text="右クリック" VerticalAlignment="Center"/><ComboBox x:Name="RightButtonCombo" AutomationProperties.AutomationId="RightButtonCombo" Grid.Column="1" Padding="4"/></Grid>
+                <Grid Margin="0,4"><Grid.ColumnDefinitions><ColumnDefinition Width="150"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions><TextBlock Text="中クリック（ホイール押下）" VerticalAlignment="Center"/><ComboBox x:Name="MiddleButtonCombo" AutomationProperties.AutomationId="MiddleButtonCombo" Grid.Column="1" Padding="4"/></Grid>
+                <Grid Margin="0,4"><Grid.ColumnDefinitions><ColumnDefinition Width="150"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions><TextBlock Text="サイドボタン X1" VerticalAlignment="Center"/><ComboBox x:Name="XButton1Combo" AutomationProperties.AutomationId="XButton1Combo" Grid.Column="1" Padding="4"/></Grid>
+                <Grid Margin="0,4"><Grid.ColumnDefinitions><ColumnDefinition Width="150"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions><TextBlock Text="サイドボタン X2" VerticalAlignment="Center"/><ComboBox x:Name="XButton2Combo" AutomationProperties.AutomationId="XButton2Combo" Grid.Column="1" Padding="4"/></Grid>
                 <TextBlock Text="マウスボタンの初期設定は「何もしない」です。画像表示領域でクリックしたときだけ動作します。" Foreground="Gray" TextWrapping="Wrap" Margin="0,8,0,0"/>
             </StackPanel>
         </ScrollViewer>
         <StackPanel Grid.Row="2" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,14,0,0">
-            <Button Content="キャンセル" Width="90" Margin="0,0,8,0" IsCancel="True"/>
-            <Button Content="保存" Width="90" IsDefault="True" Click="SaveButton_Click"/>
+            <Button Content="キャンセル" AutomationProperties.AutomationId="KeyConfigCancelButton" Width="90" Margin="0,0,8,0" IsCancel="True"/>
+            <Button Content="保存" AutomationProperties.AutomationId="KeyConfigSaveButton" Width="90" IsDefault="True" Click="SaveButton_Click"/>
         </StackPanel>
     </Grid>
 </Window>
