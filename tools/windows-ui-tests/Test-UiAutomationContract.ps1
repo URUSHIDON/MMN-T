@@ -117,5 +117,20 @@ if ($script -notmatch 'function Find-ThumbnailWindow' -or
     throw 'UIスモークテストにサムネイル一覧のページ切替・13ページ目選択検証がありません。'
 }
 
+$imageLoadXamlPath = Join-Path $root 'ImageLoadSettingsWindow.xaml'
+[xml]$imageLoadXaml = Get-Content -LiteralPath $imageLoadXamlPath -Raw
+$imageLoadIds = @(
+    $imageLoadXaml.SelectNodes("//*[@AutomationProperties.AutomationId]") |
+        ForEach-Object { $_.GetAttribute('AutomationProperties.AutomationId') }
+)
+foreach ($id in @('SkipExtensionsTextBox', 'ImageLoadSettingsOkButton', 'ImageLoadSettingsCancelButton')) {
+    if ($imageLoadIds -notcontains $id) { throw "ImageLoadSettingsWindow.xamlにAutomationIdがありません: $id" }
+}
+if ($script -notmatch 'function Invoke-ImageLoadSettingsSmokeTest' -or
+    $script -notmatch 'Invoke-ImageLoadSettingsSmokeTest -MainWindow') {
+    throw '画像読み込み設定UIの保存・復元スモークテストが登録されていません。'
+}
+
+Write-Host "[成功] ImageLoadSettingsWindowのAutomationIdと保存・復元テスト参照を確認"
 Write-Host "[成功] MenuItem $($menuItems.Count) 件のAutomationIdが設定され、重複がありません"
 Write-Host "[成功] UIスモークテストのAutomationId $($references.Count) 件がXAMLに存在します"
