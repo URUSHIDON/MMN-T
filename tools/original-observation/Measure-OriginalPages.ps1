@@ -2,10 +2,12 @@
 param(
     [Parameter(Mandatory,ParameterSetName='Observe')][string]$ZipPath,
     [Parameter(ParameterSetName='Observe')][switch]$LayoutSweep,
+    [Parameter(ParameterSetName='Observe')][switch]$WheelSweep,
     [Parameter(Mandatory,ParameterSetName='SelfTest')][switch]$SelfTest
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
+if ($WheelSweep -and $LayoutSweep) { throw 'Choose only one sweep' }
 Add-Type -AssemblyName System.Drawing
 Add-Type -AssemblyName System.IO.Compression
 Add-Type -AssemblyName System.IO.Compression.FileSystem
@@ -21,6 +23,15 @@ public static class OriginalProbe {
     [DllImport("user32.dll")] public static extern uint GetDpiForWindow(IntPtr w);
     [DllImport("user32.dll")] public static extern uint MapVirtualKey(uint key, uint type);
     [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr w, uint msg, IntPtr key, IntPtr data);
+    public static void Wheel(IntPtr window, int delta) {
+        Rect area;
+        if (GetForegroundWindow() != window || !GetWindowRect(window, out area))
+            throw new InvalidOperationException("Viewer lost focus");
+        int x = (area.Left + area.Right) / 2, y = (area.Top + area.Bottom) / 2;
+        int point = (x & 65535) | (y << 16);
+        if (!PostMessage(window, 0x020A, (IntPtr)(delta << 16), (IntPtr)point))
+            throw new InvalidOperationException("Wheel message failed");
+    }
     public static void Press(IntPtr window, int key) {
         int data = 1 | ((int)MapVirtualKey((uint)key, 0) << 16);
         if (key >= 33 && key <= 40) data |= 1 << 24;
@@ -69,7 +80,7 @@ function Get-PageHints([Drawing.Bitmap]$Image) {
         Sort-Object { $hits[$_].Sum / $hits[$_].Samples }) -join ','
 }
 
-function Save-Frame([IntPtr]$Window,[string]$Path) {
+function Save-Frame([IntPtr]$Window,[string]$Path,[switch]$Wheel) {
     $rect = New-Object OriginalProbe+Rect
     if ([OriginalProbe]::GetForegroundWindow() -ne $Window -or
         ![OriginalProbe]::GetWindowRect($Window,[ref]$rect)) { throw 'Viewer lost focus' }
@@ -79,8 +90,149 @@ function Save-Frame([IntPtr]$Window,[string]$Path) {
         $canvas.CopyFromScreen($rect.Left,$rect.Top,0,0,$image.Size)
         if ([OriginalProbe]::GetForegroundWindow() -ne $Window) { throw 'Focus changed' }
         $image.Save($Path,[Drawing.Imaging.ImageFormat]::Png)
-        Get-PageHints $image
+        if ($Wheel) { Get-WheelPosition $image } else { Get-PageHints $image }
     } finally { $canvas.Dispose(); $image.Dispose() }
+}
+
+# A 320 x 1536 page has 192 eight-pixel bands. Red identifies the page,
+# green is the zero-based band, and blue is a marker. No OCR or window text.
+function New-WheelPages([string]$Directory) {
+    [void][IO.Directory]::CreateDirectory($Directory)
+    foreach ($page in 1,2) {
+        $bmp = [Drawing.Bitmap]::new(320,1536)
+        $g = [Drawing.Graphics]::FromImage($bmp)
+        $brush = [Drawing.SolidBrush]::new([Drawing.Color]::Black)
+        try {
+            for ($band=0; $band -lt 192; $band++) {
+                $brush.Color = [Drawing.Color]::FromArgb((17+80*$page),$band,149)
+                $g.FillRectangle($brush,0,($band*8),320,8)
+            }
+            $bmp.Save((Join-Path $Directory "0$page.bmp"),[Drawing.Imaging.ImageFormat]::Bmp)
+        } finally { $brush.Dispose(); $g.Dispose(); $bmp.Dispose() }
+    }
+}
+
+function Get-WheelPosition([Drawing.Bitmap]$Image) {
+    $pages = @{}
+    for ($y=0; $y -lt $Image.Height; $y+=4) {
+        $counts = @{}
+        for ($x=8; $x -lt $Image.Width; $x+=32) {
+            $pixel = $Image.GetPixel($x,$y)
+            if ($pixel.B -ne 149 -or $pixel.G -gt 191 -or $pixel.R -notin 97,177) { continue }
+            $id = $pixel.ToArgb()
+            if (!$counts.ContainsKey($id)) { $counts[$id] = 0 }
+            $counts[$id]++
+            if ($counts[$id] -eq 4) {
+                $p = if ($pixel.R -eq 97) { 1 } else { 2 }
+                if (!$pages.ContainsKey($p)) { $pages[$p] = @{} }
+                $pages[$p][[int]$pixel.G] = $true
+            }
+        }
+    }
+    if ($pages.Count -ne 1) { return }
+    $page = @($pages.Keys)[0]
+    $bands = @($pages[$page].Keys | Sort-Object)
+    if ($bands.Count -lt 8 -or $bands.Count -ne ($bands[-1]-$bands[0]+1)) { return }
+    [pscustomobject]@{Page=$page; First=$bands[0]; Last=$bands[-1]}
+}
+
+function Set-WheelProfile([string]$Path, [string]$Mode) {
+    if ($Mode -eq 'standard') { return }
+    # Keep every unrelated byte, including CP932 text, intact.
+    $encoding = [Text.Encoding]::GetEncoding(28591)
+    $data = $encoding.GetString([IO.File]::ReadAllBytes($Path))
+    $changes = @{Button_3_1=@(17,130); Button_4_1=@(19,128)}
+    if ($Mode -in 'spool2','reverse') { $changes.ScrollSpool = @(0,2) }
+    foreach ($k in $changes.Keys) {
+        $pattern = "(?m)^$k=" + $changes[$k][0] + '(?=\r?$)'
+        if ([regex]::Matches($data,$pattern).Count -ne 1) { throw "Unexpected setting: $k" }
+        $data = $data -replace $pattern,("$k=" + $changes[$k][1])
+    }
+    [IO.File]::WriteAllBytes($Path,$encoding.GetBytes($data))
+}
+
+function Get-WheelAction($Position, [int]$Still, [bool]$ReversePending) {
+    if (!$Position) { return 'Review' }
+    if ($Position.Page -eq 2) { return 'Page2' }
+    if ($Position.Last -eq 191 -and $Position.First -eq 0) { return 'Fits' }
+    if ($ReversePending -and $Position.Last -eq 191 -and $Still -eq 1) { return 'Up' }
+    if ($Still -ge 5) { return 'Stationary' }
+    return 'Down'
+}
+
+function Invoke-WheelTrial([IntPtr]$Window,[string]$Directory,[string]$Mode,[string]$Report) {
+    if ([OriginalProbe]::GetForegroundWindow() -ne $Window) { throw 'Viewer lost focus' }
+    [OriginalProbe]::Press($Window,67) # C, command 27 (original size)
+    Add-Type -AssemblyName System.Windows.Forms
+    $lines = [Windows.Forms.SystemInformation]::MouseWheelScrollLines
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    $reversePending = $Mode -eq 'reverse'
+    $previous = $null
+    $still = 0
+    $delta = 0
+    for ($i=0; $i -le 32; $i++) {
+        $sent = $clock.ElapsedMilliseconds
+        if ($i) { [OriginalProbe]::Wheel($Window,$delta) }
+        Start-Sleep -Milliseconds 800
+        $file = '{0:D2}.png' -f $i
+        $pos = Save-Frame $Window (Join-Path $Directory $file) -Wheel
+        if ($pos -and $previous -and $pos.Page -eq $previous.Page -and
+            $pos.First -eq $previous.First -and $pos.Last -eq $previous.Last) {
+            $still++
+        } else { $still = 0 }
+        $next = Get-WheelAction $pos $still $reversePending
+        if ($i -eq 0 -and $next -eq 'Page2') { $next = 'Review' }
+        if ($i -eq 32 -and $next -in 'Up','Down') { $next = 'Limit' }
+        $rowPosition = $pos
+        if (!$pos) { $rowPosition = [pscustomobject]@{Page=$null; First=$null; Last=$null} }
+        [pscustomobject]@{
+            Mode=$Mode; Lines=$lines; Step=$i; SentMs=$sent; Delta=$delta; File=$file
+            Page=$rowPosition.Page; First=$rowPosition.First; Last=$rowPosition.Last
+            Still=$still; Next=$next; Dpi=[OriginalProbe]::GetDpiForWindow($Window)
+        } | Export-Csv $Report -NoTypeInformation -Append -Encoding UTF8
+        if ($next -notin 'Up','Down') { break }
+        $previous = $pos
+        $delta = -120
+        if ($next -eq 'Up') { $delta = 120; $reversePending = $false }
+    }
+}
+
+function Test-WheelProbe([string]$Directory) {
+    New-WheelPages $Directory
+    foreach ($page in 1,2) {
+        $bmp = [Drawing.Bitmap]::new((Join-Path $Directory "0$page.bmp"))
+        try {
+            foreach ($top in 0,512,1152) {
+                $crop = $bmp.Clone([Drawing.Rectangle]::new(0,$top,320,384),$bmp.PixelFormat)
+                try {
+                    $pos = Get-WheelPosition $crop
+                    if (!$pos -or $pos.Page -ne $page -or $pos.First -ne ($top/8) -or
+                        $pos.Last -ne ($top/8+47)) { throw 'Wheel crop' }
+                } finally { $crop.Dispose() }
+            }
+            if ($page -eq 1) {
+                if ((Get-WheelAction (Get-WheelPosition $bmp) 0 $false) -ne 'Fits' -or
+                    (Get-WheelAction $pos 1 $true) -ne 'Up' -or
+                    (Get-WheelAction $pos 1 $false) -ne 'Down' -or
+                    (Get-WheelAction $pos 5 $false) -ne 'Stationary') { throw 'Wheel boundary' }
+            } elseif ((Get-WheelAction $pos 0 $false) -ne 'Page2') { throw 'Page transition' }
+        } finally { $bmp.Dispose() }
+    }
+    if ((Get-WheelAction $null 0 $false) -ne 'Review') { throw 'Missing marker' }
+    $ini = Join-Path $Directory 'test.ini'
+    $prefix = [byte[]](59,130,160,13,10)
+    $sample = "ScrollSpool=0`r`nButton_3_1=17`r`nButton_4_1=19`r`nButton_4_10=19`r`n"
+    foreach ($mode in 'standard','combined','spool2','reverse') {
+        [IO.File]::WriteAllBytes($ini,($prefix + [Text.Encoding]::ASCII.GetBytes($sample)))
+        Set-WheelProfile $ini $mode
+        $expected = $sample
+        if ($mode -ne 'standard') { $expected = $sample.Replace('=17','=130').Replace('4_1=19','4_1=128') }
+        if ($mode -in 'spool2','reverse') { $expected = $expected.Replace('Spool=0','Spool=2') }
+        if ([BitConverter]::ToString([IO.File]::ReadAllBytes($ini)) -ne
+            [BitConverter]::ToString([byte[]]($prefix + [Text.Encoding]::ASCII.GetBytes($expected)))) {
+            throw "Wheel profile $mode"
+        }
+    }
 }
 
 # Each hint is one frame, in left-to-right screen order. Never sort the pair.
@@ -150,6 +302,7 @@ if ($SelfTest) {
             (Get-SweepResult $fwd @('7','5,6','4','3','2,1')) -ne 'Different' -or
             (Get-SweepResult $fwd @('7','2,1')) -ne 'Different' -or
             (Get-SweepResult @('1','7') @('7','1')) -ne 'Review') { throw 'Sweep results' }
+        Test-WheelProbe (Join-Path $root 'wheel')
         Write-Host 'PASS'
     } finally { if (Test-Path $root) { Remove-Item -LiteralPath $root -Recurse -Force } }
     return
@@ -160,17 +313,25 @@ if ($root -match '[^\x00-\x7f]') { throw 'Use an ASCII TEMP path in the VM' }
 $zip = (Get-Item -LiteralPath $ZipPath).FullName
 $expected = '0be3202b20b0f2930d98efe3f716ecc5215012dc24e9c24b345824a89a44b2de'
 if ((Get-FileHash -LiteralPath $zip).Hash -ne $expected) { throw 'Unexpected original ZIP' }
-if (!$LayoutSweep) { New-ProbePages $pages }
+if ($WheelSweep) { New-WheelPages $pages }
+elseif (!$LayoutSweep) { New-ProbePages $pages }
 $keys = @{Start=0; Right=39; Left=37; Home=36; End=35; Space=32; Down=40; Up=38; PgDn=34; PgUp=33}
 $steps = 'Start','Right','Right','Left','Home','Down','Up','Home','PgDn','PgUp','Home','Space','Right','Right','Right','Left','End','Home'
-$cases = foreach ($name in 'standard','manga') {
-    if ($LayoutSweep) {
-        foreach ($w in 359,360,361) { [pscustomobject]@{Name=$name; Width=$w} }
-    } else { [pscustomobject]@{Name=$name; Width=360} }
+$cases = if ($WheelSweep) {
+    foreach ($mode in 'standard','combined','spool2','reverse') {
+        [pscustomobject]@{Name='standard'; Mode=$mode}
+    }
+} else {
+    foreach ($name in 'standard','manga') {
+        if ($LayoutSweep) {
+            foreach ($w in 359,360,361) { [pscustomobject]@{Name=$name; Width=$w} }
+        } else { [pscustomobject]@{Name=$name; Width=360} }
+    }
 }
 foreach ($case in $cases) {
     $profile = $case.Name
     $out = Join-Path $root $profile
+    if ($WheelSweep) { $out = Join-Path $root $case.Mode }
     if ($LayoutSweep) {
         $out = Join-Path $out ([string]$case.Width)
         $pages = Join-Path $out 'pages'
@@ -208,6 +369,10 @@ foreach ($case in $cases) {
         '7526fc184980f412131ad476d1a89a77d1b1384e27c64736631fa8e9ebc1938e'
     }
     if ($iniHash -ne $expectedIni) { throw 'Wrong profile' }
+    if ($WheelSweep) {
+        Set-WheelProfile $ini $case.Mode
+        Copy-Item $ini (Join-Path $out 'trial.ini')
+    }
     $process = Start-Process -FilePath $exe -WorkingDirectory $app -ArgumentList ('"' + (Join-Path $pages '01.bmp') + '"') -PassThru
     try {
         for ($n=0; $n -lt 100; $n++) {
@@ -219,29 +384,33 @@ foreach ($case in $cases) {
         $window = $process.MainWindowHandle
         if ($window -eq [IntPtr]::Zero) { throw 'Viewer did not open' }
         Start-Sleep -Milliseconds 1500
-        for ($i=0; $i -lt $limit; $i++) {
-            $key = if ($LayoutSweep) { $action } else { $steps[$i] }
-            if ($process.HasExited -or [OriginalProbe]::GetForegroundWindow() -ne $window) { throw 'Viewer unavailable' }
-            if ($i) { [OriginalProbe]::Press($window,$keys[$key]) }
-            Start-Sleep -Milliseconds 800
-            $file = '{0:D2}-{1}.png' -f $i,$key
-            $hint = Save-Frame $window (Join-Path $out $file)
-            [pscustomobject]@{
-                Profile=$profile; Step=$i; Key=$key; File=$file; LeftToRight=$hint
-                Ini=$iniHash; Dpi=[OriginalProbe]::GetDpiForWindow($window); OS=[Environment]::OSVersion.VersionString
-            } | Export-Csv (Join-Path $out 'frames.csv') -NoTypeInformation -Append -Encoding UTF8
-            if ($LayoutSweep) {
-                $action = Get-SweepAction $key $hint $previous
-                if ($key -in 'Space','Right') { $forward += $hint }
-                if ($action -eq 'Left' -or $action -eq 'Done') { $backward += $hint }
-                $previous = $hint
-                if ($action -eq 'Done') {
-                    $result = Get-SweepResult $forward $backward
-                    break
+        if ($WheelSweep) {
+            Invoke-WheelTrial $window $out $case.Mode (Join-Path $root 'wheel.csv')
+        } else {
+            for ($i=0; $i -lt $limit; $i++) {
+                $key = if ($LayoutSweep) { $action } else { $steps[$i] }
+                if ($process.HasExited -or [OriginalProbe]::GetForegroundWindow() -ne $window) { throw 'Viewer unavailable' }
+                if ($i) { [OriginalProbe]::Press($window,$keys[$key]) }
+                Start-Sleep -Milliseconds 800
+                $file = '{0:D2}-{1}.png' -f $i,$key
+                $hint = Save-Frame $window (Join-Path $out $file)
+                [pscustomobject]@{
+                    Profile=$profile; Step=$i; Key=$key; File=$file; LeftToRight=$hint
+                    Ini=$iniHash; Dpi=[OriginalProbe]::GetDpiForWindow($window); OS=[Environment]::OSVersion.VersionString
+                } | Export-Csv (Join-Path $out 'frames.csv') -NoTypeInformation -Append -Encoding UTF8
+                if ($LayoutSweep) {
+                    $action = Get-SweepAction $key $hint $previous
+                    if ($key -in 'Space','Right') { $forward += $hint }
+                    if ($action -eq 'Left' -or $action -eq 'Done') { $backward += $hint }
+                    $previous = $hint
+                    if ($action -eq 'Done') {
+                        $result = Get-SweepResult $forward $backward
+                        break
+                    }
+                    if ($action -eq 'Review' -or ($action -eq 'Right' -and $forward.Count -ge 7)) { break }
                 }
-                if ($action -eq 'Review' -or ($action -eq 'Right' -and $forward.Count -ge 7)) { break }
+                if (!$hint) { throw "No page color detected in $file" }
             }
-            if (!$hint) { throw "No page color detected in $file" }
         }
     } finally {
         if (!$process.HasExited) {
@@ -258,5 +427,6 @@ foreach ($case in $cases) {
         } | Export-Csv (Join-Path $root 'layout.csv') -NoTypeInformation -Append -Encoding UTF8
     }
 }
-if ($LayoutSweep) { Write-Host 'Review layout.csv with frames.csv and PNGs.' }
+if ($WheelSweep) { Write-Host 'Review wheel.csv and PNGs.' }
+elseif ($LayoutSweep) { Write-Host 'Review layout.csv with frames.csv and PNGs.' }
 else { Write-Host 'Captured both profiles. Review frames.csv and PNGs.' }
