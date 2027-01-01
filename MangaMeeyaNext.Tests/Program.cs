@@ -2532,6 +2532,49 @@ internal static class Program
             Equal(false, ToolbarCommandAvailability.IsEnabled("UnknownCommand", -1, 0));
         });
 
+        Run("ツールバー設定のButtons欠落・空配列は既定ボタンから復元する", () =>
+        {
+            foreach (var settings in new[]
+            {
+                new ToolbarSettings { Buttons = null! },
+                new ToolbarSettings { Buttons = new() }
+            })
+            {
+                settings.Normalize();
+
+                Equal(29, settings.Buttons.Count);
+                Equal(true, settings.Buttons.Take(6).All(button => button.IsVisible));
+                Equal(true, settings.Buttons.Skip(6).All(button => !button.IsVisible));
+                Equal(29, settings.Buttons.Select(button => button.CommandId).Distinct().Count());
+            }
+        });
+
+        Run("ツールバー設定は重複コマンドの最小Orderを採用し順序を連番化する", () =>
+        {
+            var settings = new ToolbarSettings
+            {
+                Buttons = new()
+                {
+                    new() { CommandId = "ZoomOut", IsVisible = true, Order = 30 },
+                    new() { CommandId = "NextPage", IsVisible = false, Order = 20 },
+                    new() { CommandId = "PreviousPage", IsVisible = true, Order = 10 },
+                    new() { CommandId = "NextPage", IsVisible = true, Order = 5 }
+                }
+            };
+
+            settings.Normalize();
+
+            Equal(29, settings.Buttons.Count);
+            Equal("NextPage", settings.Buttons[0].CommandId);
+            Equal(true, settings.Buttons[0].IsVisible);
+            Equal("PreviousPage", settings.Buttons[1].CommandId);
+            Equal("ZoomOut", settings.Buttons[2].CommandId);
+            Equal(29, settings.Buttons.Select(button => button.CommandId).Distinct().Count());
+            for (int index = 0; index < settings.Buttons.Count; index++)
+                Equal(index, settings.Buttons[index].Order);
+            Equal(false, settings.Buttons.Single(button => button.CommandId == "ShowThumbnails").IsVisible);
+        });
+
         Run("ツールバーは実装済み29コマンドを候補として保持できる", () =>
         {
             var settings = new ToolbarSettings();
