@@ -1,9 +1,12 @@
 # MangaMeeya v7.4b ローダー・ルーペ・背景設定の監査
 
-- 対象原版資料: ユーザー提供 `MangaMeeya v7.4b.zip` 内の標準 `MangaMeeya.ini` と `コマンド番号.txt`
-- Next基準: 2026-12-30時点のmain
+- 監査更新日: 2027-01-01
+- 基準main: `998968b9adc971e9ec09676dfe737a4bf035d50d`
+- 原版根拠: ユーザー提供 `MangaMeeya v7.4b.zip` 内の標準 `MangaMeeya.ini` と `コマンド番号.txt`
+- 補助資料: mangameeya @ Wiki「環境設定(C)」「基本操作（マンガ専用設定ファイル仕様）」「表示(V)」
+- Next根拠: `AppSettings.cs`、`CommandCatalog.cs`、`MainWindow.xaml`、`MainWindow.xaml.cs`、`MangaMeeyaNext.Tests/Program.cs`
 - 目的: `[Loader]`、`[Loupe]`、`[BG]`、`[BG2]` の標準値と関連コマンドを整理し、Next現行実装との差を記録する。
-- 注意: キー名から処理方式・値域・設定UIを推測して確定しない。原版v7.4b実機の詳細動作は未確認。
+- 注意: キー名・Wikiの画面説明だけから処理方式・値域・v7.4bの既定動作を推測して確定しない。原版v7.4b実機の詳細動作は未確認。
 
 ## 1. 原版v7.4b標準INI
 
@@ -41,6 +44,23 @@
 
 コマンド名からルーペの表示切替、半径調整、倍率調整が存在することは確認できる。ただし、Radius/Scaleの数値との対応、変更刻み、上下限、ルーペ位置やマウス追従の詳細は未確認。
 
+#### 公開Wikiで確認できる補助情報
+
+第三者編集のWikiには、次の説明がある。
+
+- 「環境設定(C)」はルーペを丸型/四角型から選択し、枠表示、半径（画面例では192 pixel）、拡大率（%）、ルーペ使用時のメニュー/ツールバーのポップ表示抑制、画面外へ出ないようにする設定を掲載している。
+- 「基本操作（マンガ専用設定ファイル仕様）」は、中央ボタンでルーペ表示を切り替える操作と、キーボードの `L` キーを掲載している。
+- 「表示(V)」は、縮小表示された画像の一部分を拡大表示する機能としてルーペを説明している。
+- 「バージョンアップ履歴」には、ウィンドウよりルーペサイズを大きくした場合に表示が崩れる不具合の修正記録がある。
+
+参照:
+- [mangameeya @ Wiki - 環境設定(C)](https://w.atwiki.jp/mangameeya/pages/40.html)
+- [mangameeya @ Wiki - 基本操作（マンガ専用設定ファイル仕様）](https://w.atwiki.jp/mangameeya/pages/20.html)
+- [mangameeya @ Wiki - 表示(V)](https://w.atwiki.jp/mangameeya/pages/22.html)
+- [mangameeya @ Wiki - バージョンアップ履歴](https://w.atwiki.jp/mangameeya/pages/15.html)
+
+これらはv7.3初期状態等を含む第三者編集の二次資料であり、v7.4bの設定初期値やID 29～33との直接対応を保証しない。特にWikiの192 pixelという画面例と、v7.4b標準INIの `Radius=4` は値の単位・変換規則が不明なため、矛盾と断定せず別の根拠として保持する。中央ボタン/`L` キーもルーペ切替の操作例であり、コマンドID 29との対応は原版実機で確認する。
+
 ### 1.3 [BG] と [BG2]
 
 | キー | [BG]標準値 | [BG2]標準値 | 現時点で確認できる範囲 |
@@ -54,25 +74,25 @@
 
 ## 2. Next現行実装との照合
 
-確認対象:
-- `AppSettings.cs`
-- `ImageLoadSettingsWindow.xaml` / `.cs`
-- `ImageCacheService.cs`
-- `CommandCatalog.cs`
-- `MainWindow.xaml`
+基準main `998968b9` のソースを再確認した。
 
 ### ローダー
+
 - Nextには標準画像デコード、ZIP/RAR、Susie IFローダーの実装がある。
 - 現行AppSettingsと画像読み込み設定UIに、ArcNoncache/ArcAtonce/JpegYCbCr/JpegForceGray/PdfTypeに対応する設定項目は見当たらない。
 - PDFローダーは現行の標準対応形式に含まれていない。
 - したがって、原版[Loader]の5設定はNext未実装/未対応として扱う。SusieやZIP/RARの存在だけで原版Loader設定の互換性を主張しない。
 
 ### ルーペ
-- 原版コマンド29～33に相当するコマンドは、Nextの現行26コマンドカタログにない。
-- 現行MainWindowの画像表示領域に、ルーペ表示・追従・半径/倍率調整のUIまたは呼び出し経路は確認できない。
-- 原版[Loupe]設定とルーペ操作はNext未実装として扱う。
+
+- 現行 `CommandCatalog` の定義は29コマンドで、ID 29～33に相当するルーペ切替・半径変更・倍率変更コマンドは含まれていない。
+- `MainWindow.xaml`、`MainWindow.xaml.cs` にルーペ表示・マウス追従・半径/倍率調整のUIまたは実行経路は確認できない。
+- `AppSettings` に原版[Loupe]の設定に対応する永続項目は確認できない。
+- `MangaMeeyaNext.Tests/Program.cs` にルーペ機能の専用自動テストは確認できない。
+- よって、原版[Loupe]設定とルーペ操作はNext未実装として扱う。中央ボタン/キー割当が設定可能であることだけでは、ルーペ機能の実装を意味しない。
 
 ### 背景
+
 - 原版[BG]/[BG2]に相当するユーザー設定は現行AppSettingsにない。
 - 現行MainWindowの画像ビューポート背景はXAMLで固定色 `#242424` として定義されており、背景色/壁紙の設定UI・設定経路は確認できない。
 - 原版[BG]/[BG2]の設定機能はNext未実装として扱う。固定色の存在だけで原版の背景設定を再現しているとはみなさない。
@@ -95,4 +115,4 @@
 - [BG]/[BG2]の適用対象と表示モード、壁紙表示規則
 - 原版v7.4b実機での上記設定・操作の確認結果
 
-本監査は提供資料とNextソースの静的照合であり、原版v7.4b実機の動作を確認したものではない。
+本監査は提供資料・公開Wiki・Nextソースの静的照合であり、原版v7.4b実機の動作を確認したものではない。
