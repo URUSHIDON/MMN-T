@@ -134,6 +134,10 @@ jobs:
       - name: ソースを取得
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
+      - name: 原版観察用のテスト画像と左右ページ判定を検証（原版不要）
+        shell: powershell
+        run: ./tools/original-observation/Measure-OriginalPages.ps1 -SelfTest
+
       - name: 実在Susieプラグインのテスト成果物を取得
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
