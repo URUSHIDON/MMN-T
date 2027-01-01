@@ -957,6 +957,20 @@ internal static class Program
             Equal(0, coordinator.PendingDelta);
         });
 
+        await RunAsync("ページ移動調停は要求トークン外のTaskCanceledExceptionをエラー通知する", async () =>
+        {
+            var coordinator = new PageNavigationCoordinator();
+            Exception? reported = null;
+            Task run = coordinator.EnqueueAsync(
+                1,
+                (_, _) => throw new TaskCanceledException("unexpected cancellation"),
+                ex => reported = ex,
+                () => true);
+            await run.WaitAsync(TimeSpan.FromSeconds(5));
+            Equal(true, reported is TaskCanceledException);
+            Equal(0, coordinator.PendingDelta);
+        });
+
         await RunAsync("ページ移動調停は古い結果の再試行で保留枚数を消費しない", async () =>
         {
             var coordinator = new PageNavigationCoordinator();
