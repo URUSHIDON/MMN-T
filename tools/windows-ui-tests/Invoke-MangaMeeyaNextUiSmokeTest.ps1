@@ -643,7 +643,7 @@ function Invoke-ImageLoadSettingsSmokeTest {
         $textBox = Find-ByAutomationId -Parent $dialog -AutomationId 'SkipExtensionsTextBox'
         if ($null -eq $textBox) { throw '読み込みスキップ拡張子の入力欄が見つかりません。' }
         $valuePattern = $textBox.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern)
-        $valuePattern.SetValue("EXE`r`n.msi`r`ntxt`r`.TXT")
+        $valuePattern.SetValue("EXE`r`n.msi`r`ntxt`r`n.TXT")
 
         $ok = Find-ByAutomationId -Parent $dialog -AutomationId 'ImageLoadSettingsOkButton'
         if ($null -eq $ok) { throw '画像読み込み設定のOKボタンが見つかりません。' }
@@ -693,7 +693,7 @@ function Invoke-ImageLoadSettingsSmokeTest {
         $textBox = Find-ByAutomationId -Parent $dialog -AutomationId 'SkipExtensionsTextBox'
         if ($null -eq $textBox) { throw '再表示した読み込みスキップ拡張子の入力欄が見つかりません。' }
         $restored = [string]$textBox.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value
-        $restoredLines = @($restored -split "`r?`n" | Where-Object { $_.Length -gt 0 })
+        $restoredLines = @($restored -split '\r?\n' | Where-Object { $_.Length -gt 0 })
         if ($restoredLines.Count -ne $expected.Count) {
             throw '読み込みスキップ拡張子の再表示件数が一致しません。'
         }
