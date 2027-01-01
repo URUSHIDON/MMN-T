@@ -169,3 +169,21 @@ if (-not $toolbarCode.Contains('public string AutomationId => $"ToolbarCommand_{
     throw 'ツールバーコマンド項目のAutomationIdはCommandIdから安定生成する必要があります。'
 }
 Write-Host "[成功] ToolbarCustomizationWindowの固定AutomationId $($toolbarStaticIds.Count) 件とコマンド別動的AutomationIdを確認"
+
+foreach ($required in @(
+    'function Invoke-ToolbarCustomizationSmokeTest',
+    'Invoke-ToolbarCustomizationSmokeTest -MainWindow',
+    'ToolbarDisplayModeComboBox',
+    'ToolbarOkButton',
+    'ToolbarCancelButton',
+    'settings.json'
+)) {
+    if (-not $script.Contains($required)) {
+        throw "ツールバー設定の保存・キャンセルUIスモークに必要な要素がありません: $required"
+    }
+}
+if (-not $script.Contains('ToolbarCommand_$CommandId') -or
+    $script -notmatch "CommandId 'ShowThumbnails'") {
+    throw 'ツールバーのShowThumbnails表示状態を動的AutomationIdで操作する必要があります。'
+}
+Write-Host '[成功] ツールバー設定の保存・キャンセルUIスモークが登録されています'

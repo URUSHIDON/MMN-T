@@ -1202,6 +1202,145 @@ function Open-TestArchive {
     }
 }
 
+function Find-ToolbarCustomizationWindow {
+    param([int]$ProcessId)
+    foreach ($window in (Get-ProcessWindows -ProcessId $ProcessId)) {
+        if ($window.Current.AutomationId -eq 'ToolbarCustomizationWindow') {
+            return $window
+        }
+    }
+    return $null
+}
+
+function Get-ToolbarComboSelectedItemName {
+    param([System.Windows.Automation.AutomationElement]$Dialog)
+    $combo = Find-ByAutomationId -Parent $Dialog -AutomationId 'ToolbarDisplayModeComboBox'
+    if ($null -eq $combo) { throw 'ツールバー表示形式の選択欄が見つかりません。' }
+    $selected = $combo.GetCurrentPattern([System.Windows.Automation.SelectionPattern]::Pattern).Current.GetSelection()
+    if ($selected.Count -ne 1) { throw "ツールバー表示形式の選択状態が不正です: $($selected.Count)" }
+    return [string]$selected.Item(0).Current.Name
+}
+
+function Set-ToolbarComboSelection {
+    param([int]$ProcessId, [System.Windows.Automation.AutomationElement]$Dialog, [string]$ItemName)
+    $combo = Find-ByAutomationId -Parent $Dialog -AutomationId 'ToolbarDisplayModeComboBox'
+    if ($null -eq $combo) { throw 'ツールバー表示形式の選択欄が見つかりません。' }
+    $expand = $combo.GetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern)
+    if ($expand.Current.ExpandCollapseState -ne [System.Windows.Automation.ExpandCollapseState]::Expanded) {
+        $expand.Expand()
+    }
+
+    $item = Wait-For -TimeoutSeconds 8 -Description "ツールバー表示形式 '$ItemName'" -Condition {
+        foreach ($window in (Get-ProcessWindows -ProcessId $ProcessId)) {
+            $elements = $window.FindAll(
+                [System.Windows.Automation.TreeScope]::Descendants,
+                [System.Windows.Automation.Condition]::TrueCondition)
+            for ($index = 0; $index -lt $elements.Count; $index++) {
+                $candidate = $elements.Item($index)
+                if ($candidate.Current.Name -ne $ItemName) { continue }
+                try {
+                    $candidate.GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern) | Out-Null
+                    return $candidate
+                }
+                catch { }
+            }
+        }
+        return $null
+    }
+    $item.GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern).Select()
+
+    Wait-For -TimeoutSeconds 8 -Description "ツールバー表示形式の反映 '$ItemName'" -Condition {
+        try {
+            $currentDialog = Find-ToolbarCustomizationWindow -ProcessId $ProcessId
+            if ($null -ne $currentDialog -and
+                (Get-ToolbarComboSelectedItemName -Dialog $currentDialog) -eq $ItemName) {
+                return $true
+            }
+        }
+        catch { }
+        return $null
+    } | Out-Null
+}
+
+function Get-ToolbarCommandChecked {
+    param([System.Windows.Automation.AutomationElement]$Dialog, [string]$CommandId)
+    $checkbox = Find-ByAutomationId -Parent $Dialog -AutomationId "ToolbarCommand_$CommandId"
+    if ($null -eq $checkbox) { throw "ツールバーコマンドのチェック項目が見つかりません: $CommandId" }
+    return ($checkbox.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern).Current.ToggleState -eq
+        [System.Windows.Automation.ToggleState]::On)
+}
+
+function Set-ToolbarCommandChecked {
+    param(
+        [System.Windows.Automation.AutomationElement]$Dialog,
+        [string]$CommandId,
+        [bool]$IsChecked
+    )
+    $checkbox = Find-ByAutomationId -Parent $Dialog -AutomationId "ToolbarCommand_$CommandId"
+    if ($null -eq $checkbox) { throw "ツールバーコマンドのチェック項目が見つかりません: $CommandId" }
+    $toggle = $checkbox.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern)
+    $current = $toggle.Current.ToggleState -eq [System.Windows.Automation.ToggleState]::On
+    if ($current -ne $IsChecked) { $toggle.Toggle() }
+    if ((Get-ToolbarCommandChecked -Dialog $Dialog -CommandId $CommandId) -ne $IsChecked) {
+        throw "ツールバーコマンドのチェック状態を変更できません: $CommandId"
+    }
+}
+
+function Open-ToolbarCustomizationDialog {
+    param([System.Windows.Automation.AutomationElement]$MainWindow, [int]$ProcessId)
+    Expand-MenuItem -MainWindow $MainWindow -AutomationId 'ToolsMenuItem'
+    Invoke-MenuItem -MainWindow $MainWindow -AutomationId 'CustomizeToolBarMenuItem'
+    return (Wait-For -TimeoutSeconds 10 -Description 'ツールバーのカスタマイズ画面' -Condition {
+        $dialog = Find-ToolbarCustomizationWindow -ProcessId $ProcessId
+        if ($null -ne $dialog) { return $dialog }
+        return $null
+    })
+}
+
+function Invoke-ToolbarCustomizationSmokeTest {
+    param([System.Windows.Automation.AutomationElement]$MainWindow, [int]$ProcessId)
+
+    $dialog = Open-ToolbarCustomizationDialog -MainWindow $MainWindow -ProcessId $ProcessId
+    Set-ToolbarComboSelection -ProcessId $ProcessId -Dialog $dialog -ItemName '文字のみ'
+    Set-ToolbarCommandChecked -Dialog $dialog -CommandId 'ShowThumbnails' -IsChecked $true
+    (Find-ByAutomationId -Parent $dialog -AutomationId 'ToolbarOkButton').GetCurrentPattern(
+        [System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+    Wait-For -TimeoutSeconds 10 -Description 'ツールバー設定画面の確定終了' -Condition {
+        if ($null -eq (Find-ToolbarCustomizationWindow -ProcessId $ProcessId)) { return $true }
+        return $null
+    } | Out-Null
+
+    $dialog = Open-ToolbarCustomizationDialog -MainWindow $MainWindow -ProcessId $ProcessId
+    if ((Get-ToolbarComboSelectedItemName -Dialog $dialog) -ne '文字のみ' -or
+        -not (Get-ToolbarCommandChecked -Dialog $dialog -CommandId 'ShowThumbnails')) {
+        throw '確定したツールバー表示形式・表示コマンドが再表示時に復元されません。'
+    }
+
+    # 変更後にキャンセルし、確定済み設定が巻き戻らないことを次の再表示で確認する。
+    Set-ToolbarComboSelection -ProcessId $ProcessId -Dialog $dialog -ItemName 'アイコン＋文字'
+    Set-ToolbarCommandChecked -Dialog $dialog -CommandId 'ShowThumbnails' -IsChecked $false
+    (Find-ByAutomationId -Parent $dialog -AutomationId 'ToolbarCancelButton').GetCurrentPattern(
+        [System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+    Wait-For -TimeoutSeconds 10 -Description 'ツールバー設定画面のキャンセル終了' -Condition {
+        if ($null -eq (Find-ToolbarCustomizationWindow -ProcessId $ProcessId)) { return $true }
+        return $null
+    } | Out-Null
+
+    $dialog = Open-ToolbarCustomizationDialog -MainWindow $MainWindow -ProcessId $ProcessId
+    if ((Get-ToolbarComboSelectedItemName -Dialog $dialog) -ne '文字のみ' -or
+        -not (Get-ToolbarCommandChecked -Dialog $dialog -CommandId 'ShowThumbnails')) {
+        throw 'キャンセルしたツールバー設定が確定済み設定へ反映されています。'
+    }
+    (Find-ByAutomationId -Parent $dialog -AutomationId 'ToolbarCancelButton').GetCurrentPattern(
+        [System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+    Wait-For -TimeoutSeconds 10 -Description 'ツールバー設定画面の最終終了' -Condition {
+        if ($null -eq (Find-ToolbarCustomizationWindow -ProcessId $ProcessId)) { return $true }
+        return $null
+    } | Out-Null
+
+    Write-Host '[成功] ツールバー表示形式・コマンド表示の確定／再表示／キャンセル'
+}
+
 function Assert-NoErrorDialog {
     param([int]$ProcessId, [string]$Stage)
     foreach ($window in (Get-ProcessWindows -ProcessId $ProcessId)) {
@@ -1735,9 +1874,24 @@ try {
     Assert-PageStatusStable -ProcessId $process.Id -Pattern $alternateFirstPagePattern -Description '別書庫切替後のページ位置'
     Write-Host "[成功] 最終ページ移動中の書庫切替: $alternateLoadedStatus"
 
+    Invoke-ToolbarCustomizationSmokeTest -MainWindow $mainWindow -ProcessId $process.Id
+
     if (-not $process.CloseMainWindow()) { throw 'メインウィンドウへ終了要求を送信できませんでした。' }
     if (-not $process.WaitForExit(20000)) { throw 'アプリが20秒以内に終了しませんでした。' }
     Write-Host '[成功] アプリ正常終了'
+
+    if (-not (Test-Path -LiteralPath $settingsFilePath -PathType Leaf)) {
+        throw "終了時にsettings.jsonが保存されていません: $settingsFilePath"
+    }
+    $savedSettings = Get-Content -LiteralPath $settingsFilePath -Raw | ConvertFrom-Json
+    if ($savedSettings.Toolbar.DisplayMode -ne 'TextOnly') {
+        throw "ツールバー表示形式がsettings.jsonへ保存されていません: $($savedSettings.Toolbar.DisplayMode)"
+    }
+    $savedThumbnailButton = @($savedSettings.Toolbar.Buttons | Where-Object { $_.CommandId -eq 'ShowThumbnails' })
+    if ($savedThumbnailButton.Count -ne 1 -or -not [bool]$savedThumbnailButton[0].IsVisible) {
+        throw 'ShowThumbnailsの表示状態がsettings.jsonへ保存されていません。'
+    }
+    Write-Host '[成功] ツールバー設定をsettings.jsonへ保存'
 }
 catch {
     $testFailed = $true
