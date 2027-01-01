@@ -1645,15 +1645,20 @@ try {
         $range.SetValue([double][Math]::Max(2, [Math]::Min($PageCount, $value)))
     }
 
-    $finalStatus = Wait-For -TimeoutSeconds 30 -Description '連続シーク後のページ位置更新' -Condition {
-        $name = Get-CurrentPageStatusText -ProcessId $process.Id
-        if ($name -match '^ページ:\s*(\d+)' -and
-            [int]$matches[1] -gt [int]($PageCount * 0.5) -and
-            $name -match ('/ ' + $PageCount + '$')) {
-            return $name
-        }
-        return $null
+    # 最後の75%指定はページ番号へ正規化され、見開きではそのページを含む表示単位へ移動する。
+    # 縦長画像・表紙単独OFFなので、偶数ページ指定なら直前の奇数ページからの見開きになる。
+    $seekTargetPage = [int]($PageCount * 0.75)
+    $seekTargetPage = [Math]::Max(2, [Math]::Min($PageCount, $seekTargetPage))
+    $expectedSeekStartPage = if (($seekTargetPage % 2) -eq 0) {
+        $seekTargetPage - 1
     }
+    else {
+        $seekTargetPage
+    }
+    $expectedSeekEndPage = [Math]::Min($expectedSeekStartPage + 1, $PageCount)
+    $expectedSeekPattern = '^ページ:\s*{0}-{1}\s*/\s*{2}$' -f $expectedSeekStartPage, $expectedSeekEndPage, $PageCount
+    $finalStatus = Wait-ForPageStatus -ProcessId $process.Id -Pattern $expectedSeekPattern -Description '連続シーク後の最終指定ページを含む表示単位'
+    Assert-PageStatusStable -ProcessId $process.Id -Pattern $expectedSeekPattern -Description '高速連続シーク後の最終表示位置'
     $fixedMoveLevels = @(
         [pscustomobject]@{ Name = "固定移動・小"; ParentId = "FixedMoveSmallMenuItem"; ForwardId = "FixedMoveSmallForwardMenuItem"; BackwardId = "FixedMoveSmallBackwardMenuItem"; Pages = $fixedMoveCounts.Small },
         [pscustomobject]@{ Name = "固定移動・中"; ParentId = "FixedMoveMediumMenuItem"; ForwardId = "FixedMoveMediumForwardMenuItem"; BackwardId = "FixedMoveMediumBackwardMenuItem"; Pages = $fixedMoveCounts.Medium },
