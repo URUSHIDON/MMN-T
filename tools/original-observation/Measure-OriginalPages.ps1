@@ -2,6 +2,7 @@
 param(
     [Parameter(Mandatory,ParameterSetName='Observe')][string]$ZipPath,
     [Parameter(ParameterSetName='Observe')][switch]$LayoutSweep,
+    [Parameter(ParameterSetName='Observe')][switch]$StartupLayout,
     [Parameter(ParameterSetName='Observe')][switch]$WheelSweep,
     [Parameter(ParameterSetName='Observe')][switch]$GestureSweep,
     [Parameter(ParameterSetName='Observe')][switch]$AllStudies,
@@ -9,7 +10,7 @@ param(
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
-$selected = @($WheelSweep,$LayoutSweep,$GestureSweep,$AllStudies) | Where-Object { $_ }
+$selected = @($WheelSweep,$LayoutSweep,$StartupLayout,$GestureSweep,$AllStudies) | Where-Object { $_ }
 if (@($selected).Count -gt 1) { throw 'Choose one sweep or AllStudies' }
 Add-Type -AssemblyName System.Drawing
 Add-Type -AssemblyName System.IO.Compression
@@ -398,7 +399,7 @@ function Test-GestureProbe([string]$Directory) {
 function Get-SweepAction([string]$Key, [string]$Hint, [string]$Previous) {
     if ($Hint -notmatch '^[1-7](,[1-7])?$') { return 'Review' }
     if ($Key -eq 'Start') { return 'Space' }
-    if ($Key -eq 'Space') {
+    if ($Key -in 'Space','Opening') {
         if ($Hint.Split(',') -notcontains '1') { return 'Review' }
         return 'Right'
     }
@@ -451,6 +452,8 @@ if ($SelfTest) {
             } finally { $bmp.Dispose() }
         }
         if ((Get-SweepAction Start '1' '') -ne 'Space' -or
+            (Get-SweepAction Opening '1' '') -ne 'Right' -or
+            (Get-SweepAction Opening '3,2' '') -ne 'Review' -or
             (Get-SweepAction Space '2,1' '1') -ne 'Right' -or
             (Get-SweepAction Right '7,6' '5') -ne 'Left' -or
             (Get-SweepAction Left '2,1' '3') -ne 'Done' -or
@@ -490,6 +493,7 @@ function Invoke-OriginalStudy([string]$Root,[bool]$LayoutSweep,[bool]$WheelSweep
         }
     } else {
         foreach ($name in 'standard','manga') {
+            if ($StartupLayout -and $name -ne 'manga') { continue }
             if ($LayoutSweep) {
                 foreach ($w in 359,360,361) { [pscustomobject]@{Name=$name; Width=$w} }
             } else { [pscustomobject]@{Name=$name; Width=360} }
@@ -507,7 +511,7 @@ function Invoke-OriginalStudy([string]$Root,[bool]$LayoutSweep,[bool]$WheelSweep
             $backward = @()
             $previous = ''
             $result = 'Review'
-            $action = 'Start'
+            $action = if ($StartupLayout) { 'Opening' } else { 'Start' }
             $limit = 14 # Start, Space, at most six moves each way
         } else { $limit = $steps.Length }
         $app = Join-Path $out 'app'
@@ -570,7 +574,7 @@ function Invoke-OriginalStudy([string]$Root,[bool]$LayoutSweep,[bool]$WheelSweep
                     } | Export-Csv (Join-Path $out 'frames.csv') -NoTypeInformation -Append -Encoding UTF8
                     if ($LayoutSweep) {
                         $action = Get-SweepAction $key $hint $previous
-                        if ($key -in 'Space','Right') { $forward += $hint }
+                        if ($key -in 'Opening','Space','Right') { $forward += $hint }
                         if ($action -eq 'Left' -or $action -eq 'Done') { $backward += $hint }
                         $previous = $hint
                         if ($action -eq 'Done') {
@@ -596,7 +600,7 @@ function Invoke-OriginalStudy([string]$Root,[bool]$LayoutSweep,[bool]$WheelSweep
         Copy-Item $ini (Join-Path $out 'after.ini')
         if ($LayoutSweep) {
             [pscustomobject]@{
-                Profile=$profile; Width=$case.Width; Height=360
+                Profile=$profile; Width=$case.Width; Height=360; FromStartup=$StartupLayout.IsPresent
                 Forward=$forward -join ' / '; Backward=$backward -join ' / '; Result=$result
             } | Export-Csv (Join-Path $root 'layout.csv') -NoTypeInformation -Append -Encoding UTF8
         }
@@ -617,5 +621,5 @@ if ($AllStudies) {
         if (Test-Path -LiteralPath $root) { New-ObservationReport $root }
     }
 } else {
-    Invoke-OriginalStudy $root $LayoutSweep.IsPresent $WheelSweep.IsPresent $GestureSweep.IsPresent
+    Invoke-OriginalStudy $root ($LayoutSweep.IsPresent -or $StartupLayout.IsPresent) $WheelSweep.IsPresent $GestureSweep.IsPresent
 }
