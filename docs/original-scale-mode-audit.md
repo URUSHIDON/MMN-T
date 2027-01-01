@@ -82,7 +82,9 @@ Next側では、`FitWindow` / `FitWidth` / `FitHeight` / `OriginalSize` / `Custo
 - 実際の画像ソース切替、見開き画像の非同期読込完了後の表示更新。
 - DPI/複数モニター/全画面を含むWindows実機での配置・クロップ有無。
 
-A-09/A-10はWindows実機の手順として残っており、純粋関数の数値テストがUI統合・実機確認を代替するわけではない。
+A-09/A-10は `tools/windows-ui-tests/Invoke-MangaMeeyaNextUiSmokeTest.ps1` のUI Automationシナリオにも接続されている。単ページ4モードに加え、見開き時のFitWidth（単ページ比で約1/2）、FitHeight（単ページと同倍率）、FitWindow（幅/高さの小さい倍率）、見開きFitWidthのウィンドウ縮小・元サイズ復帰を検証する。これらはWPFの実イベント経路を通す統合UIテストであり、純粋関数の数値テストとは別の検証層である。
+
+ただしGitHub ActionsではPowerShell構文・UI Automation静的契約までを確認し、ログイン済みデスクトップでのスモーク実行は行わない。追加した見開きシナリオはHyper-V Windows VMでの再実行待ちであり、物理Windows実機での画像配置・クロップ確認も別途必要。
 
 ## 3. 差分と設計上の注意
 
@@ -104,8 +106,8 @@ A-09/A-10はWindows実機の手順として残っており、純粋関数の数�
 
 ### Next
 
-- 倍率計算関数 `ImageScaleCalculator` と単ページ/見開き/無効寸法の数値テストは実装済み。次はA-09/A-10のWPFイベント統合を既存UI Automationで検証できるか調べる。
-- 既存のA-09/A-10の自動化可能性を調べる。画像表示領域の倍率や配置をUI Automationから安定して取得できない場合のみ、具体的な理由を残して手動確認を維持する。
+- 倍率計算関数 `ImageScaleCalculator` の数値テストと、A-09/A-10の単ページ・見開きWPFイベント統合UI Automationシナリオを実装済み。追加シナリオはHyper-V Windows VMで再実行する。
+- 画像の縦横比・実配置・クロップ有無はUI Automationの倍率表示だけでは保証できないため、Windows実機で目視確認する。
 - 原版確認前に新しい設定項目や既定値を追加しない。
 
 ## 5. 判定
