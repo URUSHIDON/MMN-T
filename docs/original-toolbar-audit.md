@@ -85,7 +85,7 @@ Button22=23
 
 ### 3.2 現行Nextのツールバー候補
 
-`CommandCatalog.ToolbarCommands` は、`CanShowInToolbar` と `IsImplemented` がともにtrueのコマンドを返す。現行カタログは26コマンドすべてが実装済み・ツールバー表示可能として定義されている。
+`CommandCatalog.ToolbarCommands` は、`CanShowInToolbar` と `IsImplemented` がともにtrueのコマンドを返す。現行カタログは29コマンドすべてが実装済み・ツールバー表示可能として定義されている。
 
 原版の標準配置に含まれるコマンドとNextの候補の対応を、機能の近さで整理する。
 
@@ -158,3 +158,9 @@ Next:
 - `CommandCatalog.cs`
 - `ToolbarCommandAvailability.cs`
 
+
+## 7. ツールバー設定画面のUI Automation識別
+
+Windows UI Automationから表示形式・コマンド一覧・並べ替え・確定/キャンセルを安定して操作できるよう、`ToolbarCustomizationWindow.xaml` に固定AutomationIdを付与する。各コマンドのチェックボックスは `ToolbarCommand_{CommandId}` の形式で識別し、表示名をAutomation Nameとして公開する。CIの `Test-UiAutomationContract.ps1` は固定IDの存在・重複なしと、動的ID/Nameのバインディングを検証する。
+
+この契約追加はUI Automationの識別性を保証するものであり、設定変更・保存・再起動後の復元や、Windows実機での操作結果を検証したものではない。これらの動作確認は別のUI統合テストで扱う。

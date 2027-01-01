@@ -93,6 +93,7 @@ namespace MangaMeeyaNext
     public sealed class ToolbarButtonOption
     {
         public string CommandId { get; set; } = string.Empty;
+        public string AutomationId => $"ToolbarCommand_{CommandId}";
         public string DisplayName { get; set; } = string.Empty;
         public bool IsVisible { get; set; }
     }
