@@ -24,6 +24,7 @@ internal static class Program
             await VerifyTemporaryDecodeDiagnosticsAsync(diagnosticsPath);
             await VerifyThumbnailWindowLifecycleAsync();
             await VerifyThumbnailWindowConcurrencyAsync();
+            await VerifyThumbnailSelectionAsync();
             await VerifyThumbnailFailureIsolationAsync();
 
             string fixtureDirectory = RequireEnvironmentPath("MMN_REAL_RAR_FIXTURE_DIR");
@@ -319,6 +320,140 @@ internal static class Program
             if (!dispatcherThread.Join(TimeSpan.FromSeconds(10)))
                 throw new TimeoutException("サムネイル並列数テスト用Dispatcherが終了しませんでした。");
         }
+    }
+
+    private static async Task VerifyThumbnailSelectionAsync()
+    {
+        var dispatcherReady = new TaskCompletionSource<Dispatcher>(
+            TaskCreationOptions.RunContinuationsAsynchronously);
+        var dispatcherThread = new Thread(() =>
+        {
+            Dispatcher dispatcher = Dispatcher.CurrentDispatcher;
+            dispatcherReady.TrySetResult(dispatcher);
+            Dispatcher.Run();
+        })
+        {
+            IsBackground = true,
+            Name = "MMN thumbnail selection test UI"
+        };
+        dispatcherThread.SetApartmentState(ApartmentState.STA);
+        dispatcherThread.Start();
+
+        Dispatcher uiDispatcher = await dispatcherReady.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        var firstPageLoaded = new TaskCompletionSource<bool>(
+            TaskCreationOptions.RunContinuationsAsynchronously);
+        var secondPageLoaded = new TaskCompletionSource<bool>(
+            TaskCreationOptions.RunContinuationsAsynchronously);
+        var selectionActionFailed = new TaskCompletionSource<Exception>(
+            TaskCreationOptions.RunContinuationsAsynchronously);
+        int firstPageLoadCount = 0;
+        int secondPageLoadCount = 0;
+
+        try
+        {
+            BitmapSource source = await uiDispatcher.InvokeAsync(() =>
+            {
+                BitmapSource image = BitmapSource.Create(
+                    2, 2, 96, 96, PixelFormats.Bgra32, null, new byte[16], 8);
+                image.Freeze();
+                return image;
+            }).Task;
+
+            var dialogTask = uiDispatcher.InvokeAsync(() =>
+            {
+                var window = new ThumbnailWindow(
+                    Enumerable.Range(0, 24).Select(index => $"selection-{index:D2}.png").ToArray(),
+                    0,
+                    (index, token) =>
+                    {
+                        token.ThrowIfCancellationRequested();
+                        if (index < 12)
+                        {
+                            if (Interlocked.Increment(ref firstPageLoadCount) == 12)
+                                firstPageLoaded.TrySetResult(true);
+                        }
+                        else if (Interlocked.Increment(ref secondPageLoadCount) == 12)
+                        {
+                            secondPageLoaded.TrySetResult(true);
+                        }
+
+                        return Task.FromResult(source);
+                    });
+
+                window.Loaded += (_, _) => _ = SelectSecondPageItemAsync(window);
+                bool? result = window.ShowDialog();
+                return (Result: result, SelectedIndex: window.SelectedIndex);
+            }).Task;
+
+            async Task SelectSecondPageItemAsync(ThumbnailWindow window)
+            {
+                try
+                {
+                    await firstPageLoaded.Task.WaitAsync(TimeSpan.FromSeconds(10));
+                    await uiDispatcher.InvokeAsync(() =>
+                    {
+                        var nextButton = (Button?)window.FindName("NextButton")
+                            ?? throw new InvalidOperationException("サムネイルの次ページボタンが見つかりません。");
+                        nextButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                    }).Task;
+
+                    await secondPageLoaded.Task.WaitAsync(TimeSpan.FromSeconds(10));
+                    await uiDispatcher.InvokeAsync(() =>
+                    {
+                        var itemsControl = (ItemsControl?)window.FindName("ThumbnailItemsControl")
+                            ?? throw new InvalidOperationException("サムネイル一覧コントロールが見つかりません。");
+                        itemsControl.UpdateLayout();
+                        DependencyObject container = itemsControl.ItemContainerGenerator.ContainerFromIndex(1)
+                            ?? throw new InvalidOperationException("2件目のサムネイルコンテナが生成されていません。");
+                        Button button = FindVisualChild<Button>(container)
+                            ?? throw new InvalidOperationException("サムネイル選択ボタンが見つかりません。");
+                        button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                    }).Task;
+                }
+                catch (Exception exception)
+                {
+                    selectionActionFailed.TrySetResult(exception);
+                }
+            }
+
+            (bool? Result, int? SelectedIndex) dialogResult =
+                await dialogTask.WaitAsync(TimeSpan.FromSeconds(15));
+            if (selectionActionFailed.Task.IsCompleted)
+                throw new InvalidOperationException(
+                    "サムネイル選択操作の実行に失敗しました。",
+                    await selectionActionFailed.Task);
+            if (dialogResult.Result != true || dialogResult.SelectedIndex != 13)
+            {
+                throw new InvalidDataException(
+                    $"2ページ目の2件目を選択した結果が不正です。DialogResult={dialogResult.Result}, " +
+                    $"SelectedIndex={dialogResult.SelectedIndex}");
+            }
+
+            Console.WriteLine("成功: サムネイル選択でモーダルウィンドウが確定し、2ページ目の絶対インデックス13を返す");
+        }
+        finally
+        {
+            uiDispatcher.BeginInvokeShutdown(DispatcherPriority.Background);
+            if (!dispatcherThread.Join(TimeSpan.FromSeconds(10)))
+                throw new TimeoutException("サムネイル選択テスト用Dispatcherが終了しませんでした。");
+        }
+    }
+
+    private static T? FindVisualChild<T>(DependencyObject parent)
+        where T : DependencyObject
+    {
+        for (int index = 0; index < VisualTreeHelper.GetChildrenCount(parent); index++)
+        {
+            DependencyObject child = VisualTreeHelper.GetChild(parent, index);
+            if (child is T match)
+                return match;
+
+            T? nested = FindVisualChild<T>(child);
+            if (nested is not null)
+                return nested;
+        }
+
+        return null;
     }
 
     private static async Task VerifyThumbnailFailureIsolationAsync()
