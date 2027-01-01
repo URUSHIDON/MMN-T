@@ -38,8 +38,8 @@
 | 2 | 前に戻る | PreviousPage | 同一候補 | 原版コマンド4/6との動作差は未照合。 |
 | 3 | 1つ進む | — | 未対応／原版挙動確認待ち | Wikiの「1ページだけ進む」との候補対応。見開きでは左画像を右へずらす説明があり、表示単位移動とは別動作の可能性。ID対応・境界条件は原版実機照合待ち。詳細は `original-single-page-step-command-audit.md`。 |
 | 4 | 1つ戻る | — | 未対応／原版挙動確認待ち | Wikiの「1ページだけ戻す」との候補対応。見開きでは右画像を左へずらす説明があり、表示単位移動とは別動作の可能性。ID対応・境界条件は原版実機照合待ち。詳細は `original-single-page-step-command-audit.md`。 |
-| 5 | PAGEDOWN | — | 未対応／個別調査 | 現行CommandCatalogに直接対応する専用コマンドは確認できない。必要性・仕様・実装可否を個別に調査する。 |
-| 6 | PAGEUP | — | 未対応／個別調査 | 現行CommandCatalogに直接対応する専用コマンドは確認できない。必要性・仕様・実装可否を個別に調査する。 |
+| 5 | PAGEDOWN | — | 未対応／設定仕様確認待ち | WikiではPAGEUP/PAGEDOWNの移動量設定が通常ページ送りと別項目で、見開き時は×2。チュートリアルの既定キー割当はPage Down＝5ページ進む。IDと既定値の対応はv7.4b実機照合待ち。詳細は `original-pageup-pagedown-command-audit.md`。 |
+| 6 | PAGEUP | — | 未対応／設定仕様確認待ち | WikiではPAGEUP/PAGEDOWNの移動量設定が通常ページ送りと別項目で、見開き時は×2。チュートリアルの既定キー割当はPage Up＝5ページ戻る。IDと既定値の対応はv7.4b実機照合待ち。詳細は `original-pageup-pagedown-command-audit.md`。 |
 | 7 | 固定ページ進む | FixedMoveSmallForward / FixedMoveMediumForward / FixedMoveLargeForward | 拡張対応 | Nextは小/中/大の3段階。原版の固定枚数値との対応は未照合。 |
 | 8 | 固定ページ戻る | FixedMoveSmallBackward / FixedMoveMediumBackward / FixedMoveLargeBackward | 拡張対応 | Nextは小/中/大の3段階。原版の固定枚数値との対応は未照合。 |
 | 9 | 固定ページ割合進む | — | 未対応／個別調査 | 現行CommandCatalogに直接対応する専用コマンドは確認できない。必要性・仕様・実装可否を個別に調査する。 |
