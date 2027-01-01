@@ -1,7 +1,7 @@
 # MangaMeeya v7.4b サムネイル設定とNext実装の照合
 
 - 対象: ユーザー提供 `MangaMeeya v7.4b.zip` 内の標準 `MangaMeeya.ini`
-- Next側の基準: 2026-12-30時点のmain
+- Next側の基準: 2027-01-01 main `67f079d7fc50b7d9d554e63549d7d49d1265dd18`
 - 目的: 原版のサムネイル設定プリセットと、Nextのサムネイル一覧の実装範囲・検証範囲を区別する。
 - 注意: INIキー名や値から設定の意味・UI上の挙動を推測で確定しない。
 
@@ -92,13 +92,17 @@
 
 単体テストに加え、`MangaMeeyaNext.IntegrationTests/Program.cs` にWPF Dispatcher専用STAスレッド上で実際の `ThumbnailWindow` を表示する決定的な統合テストを追加した。制御可能な読み込みデリゲートを使い、次ページ切替時に旧ページの進行中要求へキャンセルが届くこと、新しいページ範囲の画像だけが反映されること、ウィンドウ終了時に進行中要求へキャンセルが届くことを確認する。テストは固定SleepではなくTaskCompletionSourceとCancellationTokenで同期する。
 
-この統合テストは `ThumbnailWindow` のUI・キャンセル契約を検証する。別の決定的なWPF統合テストで、12件の読み込みをゲートで停止させた状態から、デコード要求の最大同時実行数が2件であることも確認する。一方、`MainWindow.GetImageAsync` と実フォルダー/書庫を通したアプリ全体のE2Eは直接検証しない。これらを確認済みと扱わない。
+この統合テストは `ThumbnailWindow` のUI・キャンセル契約を検証する。別の決定的なWPF統合テストで、12件の読み込みをゲートで停止させた状態から、デコード要求の最大同時実行数が2件であることも確認する。
+
+一方、最新mainには `tools/windows-ui-tests/Invoke-MangaMeeyaNextUiSmokeTest.ps1` の `Invoke-ThumbnailSelectionSmokeTest` があり、MainWindowから実際のサムネイル一覧を開くアプリ統合UIスモークのコードも実装済みである。このシナリオは1200ページのテストZIPを開き、一覧の先頭12件を読み込み完了まで待ち、次の一覧へ移動して13～24件を読み込み、13ページ目（2ページ目の先頭項目）を選択する。選択後に一覧ウィンドウが閉じ、MainWindowのページ表示が「ページ: 13 / 1200」になり、エラーダイアログがないことを確認する。これは `MainWindow.ShowThumbnailsAsync` / `GetImageAsync` を通る実アプリ経路のE2Eシナリオである。
+
+ただし、GitHub Actionsはこのスクリプトの構文・静的契約を検証するだけで、ログイン済みデスクトップ上でのUI操作は実行しない。現行スクリプトへ追加したサムネイルE2EのHyper-V Windows VM再実行は、手動チェックリストB-40/H-09のとおり未実施である。したがって「テストコード実装済み」と「VMで実行成功」を区別する。
 
 ### モーダル選択結果の検証
 
 - WPF統合テストでは実際の `ThumbnailWindow` を `ShowDialog()` で開き、次ページボタンを操作した後、2ページ目の2件目に対応する項目ボタンをVisual Treeから取得してクリックする。
 - ダイアログが `DialogResult=true` で終了し、ページ内の位置ではなく全画像一覧に対する絶対インデックス13が `SelectedIndex` として返ることを確認する。
-- このテストは `ThumbnailWindow` のモーダル選択契約を検証する。MainWindow側の `NormalizeDisplayStartIndexAsync`、実フォルダー/書庫、実画像読み込みを通した最終ページ表示は別途UIスモーク（H-09/B-40）で確認する必要があり、この統合テストだけでアプリ全体のE2Eを確認済みとは扱わない。
+- このテストは `ThumbnailWindow` のモーダル選択契約を検証する。MainWindow側の `NormalizeDisplayStartIndexAsync`、実書庫からの画像取得、最終ページ表示については、別途 `Invoke-ThumbnailSelectionSmokeTest` がE2Eシナリオを実装済み。ただし、その追加版のHyper-V VM再実行は未確認であり、このWPF統合テスト単独でアプリ全体のE2Eを確認済みとは扱わない。
 
 ### 個別読み込み失敗の分離
 
@@ -109,11 +113,11 @@
 
 - H-01～H-07: ユーザー報告によるWindows実機確認済み（2026-12-22）。
 - H-08: 個別画像の読み込み失敗についてユーザー報告あり。ただし詳細条件は継続確認。
-- H-09: WPF ThumbnailWindowのページ切替・終了キャンセルは決定的な自動統合テストを追加。MainWindow/GetImageAsyncと実フォルダー・書庫を通すE2Eは未確認。
+- H-09: WPF ThumbnailWindowのページ切替・終了キャンセル・モーダル選択結果は決定的な自動統合テスト済み。MainWindow/GetImageAsync経由で実際のテストZIPから13ページ目を選択するUIスモークコードも追加済み。Hyper-V VMでの追加版再実行待ち。
 - H-10: 共通コマンド割り当てからの起動は未確認。
 - H-11/H-12: 列・行数およびサムネイルサイズ設定は未実装。
 
-ページ切替・ウィンドウ終了時のThumbnailWindow内部のキャンセル動作は決定的なWindows統合テストで確認する。実アプリのMainWindow/GetImageAsync・実フォルダー/書庫を通すE2Eは引き続き確認対象とし、UI AutomationまたはWindows VM上で安定して自動化できるかを検討する。
+ページ切替・ウィンドウ終了時のThumbnailWindow内部のキャンセル動作は決定的なWindows統合テストで確認する。MainWindow/GetImageAsync経由の13ページ目選択E2EはUI Automationスクリプトへ実装済みであり、次はHyper-V Windows VMで追加版を実行して安定性と結果を確認する。個別読み込み失敗をMainWindow/GetImageAsyncから通すE2Eは別途検討する。
 
 ## 5. 照合したソース
 
@@ -124,5 +128,6 @@
 - Next: `MainWindow.xaml.cs`（`ShowThumbnailsAsync` とコマンド実行経路）
 - Next: `MangaMeeyaNext.Tests/Program.cs`（サムネイル縮小テスト）
 - Next: `MangaMeeyaNext.IntegrationTests/Program.cs`
+- Next: `tools/windows-ui-tests/Invoke-MangaMeeyaNextUiSmokeTest.ps1`（`Invoke-ThumbnailSelectionSmokeTest`）
 
 この監査はソースと標準INIの照合であり、原版実機で5プリセットの動作を確認したものではない。
