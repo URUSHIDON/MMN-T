@@ -43,3 +43,18 @@ foreach ($required in @(
     }
 }
 Write-Host "[成功] GestureConfigWindowの固定AutomationId $($ids.Count) 件とコマンド別動的AutomationIdを確認"
+
+$smokePath = Join-Path $root 'tools/windows-ui-tests/Invoke-GestureSettingsSmokeTest.ps1'
+$smoke = Get-Content -LiteralPath $smokePath -Raw
+foreach ($required in @(
+    'function Invoke-GestureDialogButton',
+    'function Assert-GestureDialogValues',
+    'GestureSaveButton',
+    'GestureCancelButton',
+    'gestures.json'
+)) {
+    if (-not $smoke.Contains($required)) {
+        throw "ジェスチャー設定の保存・キャンセルUIスモークに必要な要素がありません: $required"
+    }
+}
+Write-Host '[成功] ジェスチャー設定の保存・キャンセルUIスモークが登録されています'
