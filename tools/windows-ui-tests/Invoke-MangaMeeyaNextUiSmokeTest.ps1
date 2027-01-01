@@ -525,6 +525,8 @@ function Invoke-PerformanceSettingsSmokeTest {
     $saved = $false
     try {
         # 割合値を入力してから固定容量モードへ切り替える。非選択側の値も保持されることを確認する。
+        Set-PerformanceComboSelection -ProcessId $ProcessId -AutomationId 'CacheModeComboBox' -ItemName '物理メモリ容量に対する割合'
+        $dialog = Find-ProcessWindowByName -ProcessId $ProcessId -Name $dialogName
         Set-PerformanceTextBoxValue -Dialog $dialog -AutomationId 'CacheMemoryPercentTextBox' -Value '37.5'
         Set-PerformanceComboSelection -ProcessId $ProcessId -AutomationId 'CacheModeComboBox' -ItemName '固定容量（MB）'
         $dialog = Find-ProcessWindowByName -ProcessId $ProcessId -Name $dialogName
