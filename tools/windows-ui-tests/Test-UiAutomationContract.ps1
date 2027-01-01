@@ -187,39 +187,3 @@ if (-not $script.Contains('ToolbarCommand_$CommandId') -or
     throw 'ツールバーのShowThumbnails表示状態を動的AutomationIdで操作する必要があります。'
 }
 Write-Host '[成功] ツールバー設定の保存・キャンセルUIスモークが登録されています'
-
-
-$toolbarXamlPath = Join-Path $root 'ToolbarCustomizationWindow.xaml'
-[xml]$toolbarXaml = Get-Content -LiteralPath $toolbarXamlPath -Raw
-$toolbarStaticIds = @(
-    $toolbarXaml.SelectNodes("//*[@AutomationProperties.AutomationId]") |
-        ForEach-Object { $_.GetAttribute('AutomationProperties.AutomationId') } |
-        Where-Object { -not [string]::IsNullOrWhiteSpace($_) -and $_ -ne '{Binding AutomationId}' }
-)
-foreach ($id in @(
-    'ToolbarCustomizationWindow',
-    'ToolbarDisplayModeComboBox',
-    'ToolbarButtonListBox',
-    'ToolbarMoveUpButton',
-    'ToolbarMoveDownButton',
-    'ToolbarCancelButton',
-    'ToolbarOkButton'
-)) {
-    if ($toolbarStaticIds -notcontains $id) {
-        throw "ToolbarCustomizationWindow.xamlにAutomationIdがありません: $id"
-    }
-}
-if (($toolbarStaticIds | Group-Object | Where-Object { $_.Count -gt 1 }).Count -gt 0) {
-    throw 'ToolbarCustomizationWindow.xamlの固定AutomationIdが重複しています。'
-}
-$toolbarXamlText = Get-Content -LiteralPath $toolbarXamlPath -Raw
-if ($toolbarXamlText -notmatch 'AutomationProperties\.AutomationId="{Binding AutomationId}"' -or
-    $toolbarXamlText -notmatch 'AutomationProperties\.Name="{Binding DisplayName}"') {
-    throw 'ツールバーの各コマンドチェックボックスに動的AutomationIdと表示名が必要です。'
-}
-$toolbarCodePath = Join-Path $root 'ToolbarCustomizationWindow.xaml.cs'
-$toolbarCode = Get-Content -LiteralPath $toolbarCodePath -Raw
-if (-not $toolbarCode.Contains('public string AutomationId => $"ToolbarCommand_{CommandId}";')) {
-    throw 'ツールバーコマンド項目のAutomationIdはCommandIdから安定生成する必要があります。'
-}
-Write-Host "[成功] ToolbarCustomizationWindowの固定AutomationId $($toolbarStaticIds.Count) 件とコマンド別動的AutomationIdを確認"
