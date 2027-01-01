@@ -21,7 +21,7 @@
                    Text="画像キャッシュの上限"
                    FontWeight="SemiBold"
                    Margin="0,0,0,6"/>
-        <ComboBox x:Name="CacheModeComboBox"
+        <ComboBox x:Name="CacheModeComboBox" AutomationProperties.AutomationId="CacheModeComboBox"
                   Grid.Row="1"
                   Height="28"
                   Margin="0,0,0,12"
@@ -42,7 +42,7 @@
                 </Grid.ColumnDefinitions>
                 <TextBlock Text="物理メモリに対する割合（1～80%）"
                            VerticalAlignment="Center"/>
-                <TextBox x:Name="CacheMemoryPercentTextBox"
+                <TextBox x:Name="CacheMemoryPercentTextBox" AutomationProperties.AutomationId="CacheMemoryPercentTextBox"
                          Grid.Column="1"
                          Height="28"
                          VerticalContentAlignment="Center"/>
@@ -54,7 +54,7 @@
                 </Grid.ColumnDefinitions>
                 <TextBlock Text="固定容量（128～65536 MB）"
                            VerticalAlignment="Center"/>
-                <TextBox x:Name="CacheLimitMegabytesTextBox"
+                <TextBox x:Name="CacheLimitMegabytesTextBox" AutomationProperties.AutomationId="CacheLimitMegabytesTextBox"
                          Grid.Column="1"
                          Height="28"
                          VerticalContentAlignment="Center"/>
@@ -71,7 +71,7 @@
                 </Grid.ColumnDefinitions>
                 <TextBlock Text="次方向（0～100枚）"
                            VerticalAlignment="Center"/>
-                <TextBox x:Name="PrefetchForwardTextBox"
+                <TextBox x:Name="PrefetchForwardTextBox" AutomationProperties.AutomationId="PrefetchForwardTextBox"
                          Grid.Column="1"
                          Height="28"
                          VerticalContentAlignment="Center"/>
@@ -83,12 +83,12 @@
                 </Grid.ColumnDefinitions>
                 <TextBlock Text="前方向（0～100枚）"
                            VerticalAlignment="Center"/>
-                <TextBox x:Name="PrefetchBackwardTextBox"
+                <TextBox x:Name="PrefetchBackwardTextBox" AutomationProperties.AutomationId="PrefetchBackwardTextBox"
                          Grid.Column="1"
                          Height="28"
                          VerticalContentAlignment="Center"/>
             </Grid>
-            <CheckBox x:Name="DoublePrefetchCheckBox"
+            <CheckBox x:Name="DoublePrefetchCheckBox" AutomationProperties.AutomationId="DoublePrefetchCheckBox"
                       Content="見開き表示時に先読み枚数を2倍にする"
                       Margin="0,2,0,0"/>
             <Separator Margin="0,12,0,10"/>
@@ -106,7 +106,7 @@
                        Foreground="Gray"
                        FontSize="11"
                        Margin="0,0,0,6"/>
-            <TextBox x:Name="DecodeTemporaryDirectoryTextBox"
+            <TextBox x:Name="DecodeTemporaryDirectoryTextBox" AutomationProperties.AutomationId="DecodeTemporaryDirectoryTextBox"
                      Height="28"
                      VerticalContentAlignment="Center"/>
             <TextBlock Text="割合指定時の実際のキャッシュ上限は、物理メモリ容量に応じて安全範囲内に調整されます。"
@@ -122,10 +122,12 @@
                     HorizontalAlignment="Right"
                     Margin="0,14,0,0">
             <Button Content="キャンセル"
+                    AutomationProperties.AutomationId="PerformanceSettingsCancelButton"
                     Width="88"
                     Margin="0,0,8,0"
                     IsCancel="True"/>
             <Button Content="OK"
+                    AutomationProperties.AutomationId="PerformanceSettingsSaveButton"
                     Width="88"
                     IsDefault="True"
                     Click="OkButton_Click"/>
