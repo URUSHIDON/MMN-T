@@ -5,12 +5,13 @@ param(
     [Parameter(ParameterSetName='Observe')][switch]$StartupLayout,
     [Parameter(ParameterSetName='Observe')][switch]$WheelSweep,
     [Parameter(ParameterSetName='Observe')][switch]$GestureSweep,
+    [Parameter(ParameterSetName='Observe')][switch]$FollowUp,
     [Parameter(ParameterSetName='Observe')][switch]$AllStudies,
     [Parameter(Mandatory,ParameterSetName='SelfTest')][switch]$SelfTest
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
-$selected = @($WheelSweep,$LayoutSweep,$StartupLayout,$GestureSweep,$AllStudies) | Where-Object { $_ }
+$selected = @($FollowUp,$WheelSweep,$LayoutSweep,$StartupLayout,$GestureSweep,$AllStudies) | Where-Object { $_ }
 if (@($selected).Count -gt 1) { throw 'Choose one sweep or AllStudies' }
 Add-Type -AssemblyName System.Drawing
 Add-Type -AssemblyName System.IO.Compression
@@ -80,6 +81,24 @@ public static class OriginalProbe {
         }
         return Math.Round(gap, 2);
     }
+    public static bool CenterInput(IntPtr window, bool click) {
+        Rect rect;
+        if (GetForegroundWindow() != window || !GetWindowRect(window, out rect))
+            throw new InvalidOperationException("Viewer lost focus");
+        Point p = new Point { X=(rect.Left+rect.Right)/2, Y=(rect.Top+rect.Bottom)/2 };
+        IntPtr target = WindowFromPoint(p);
+        if (target == IntPtr.Zero || GetAncestor(target, 2) != window)
+            throw new InvalidOperationException("Center outside viewer");
+        if (click) {
+            if (!ScreenToClient(target, ref p) ||
+                !PostMessage(target, 0x204, (IntPtr)2, Pack(p)) ||
+                !PostMessage(target, 0x205, IntPtr.Zero, Pack(p)))
+                throw new InvalidOperationException("Click failed");
+        } else if (!PostMessage(target, 0x20A, (IntPtr)(-120 << 16), Pack(p))) {
+            throw new InvalidOperationException("Wheel failed");
+        }
+        return target != window;
+    }
     public static void Press(IntPtr window, int key) {
         int data = 1 | ((int)MapVirtualKey((uint)key, 0) << 16);
         if (key >= 33 && key <= 40) data |= 1 << 24;
@@ -92,12 +111,13 @@ public static class OriginalProbe {
 }
 
 $colors = @('Crimson','RoyalBlue','SeaGreen','DarkOrange','DarkViolet','Teal','DeepPink')
-function New-ProbePages([string]$Directory, [int]$FifthWidth = 360) {
+function New-ProbePages([string]$Directory, [int]$FifthWidth = 360, [int]$SixthWidth = 0) {
     [void][IO.Directory]::CreateDirectory($Directory)
     for ($i=0; $i -lt $colors.Count; $i++) {
         $width, $height = 300, 420
         if ($i -eq 3) { $width, $height = 600, 300 }
         if ($i -eq 4) { $width, $height = $FifthWidth, 360 }
+        if ($i -eq 5 -and $SixthWidth) { $width, $height = $SixthWidth, 360 }
         $image = [Drawing.Bitmap]::new($width,$height)
         $canvas = [Drawing.Graphics]::FromImage($image)
         $font = [Drawing.Font]::new('Arial',48)
@@ -287,6 +307,79 @@ function Test-WheelProbe([string]$Directory) {
     }
 }
 
+function Set-InputControl([string]$Path,[string]$Mode) {
+    $changes = @{Button_4_1=@(19,1); Gesture_3=@(4210,4097)}
+    if ($Mode -eq 'hookOff') { $changes.MouseHook = @(1,0) }
+    Set-ProbeValues $Path $changes
+}
+
+function Get-ControlResult([string]$Action,[string]$Before,[string]$After) {
+    if ($Before -ne '2') { return 'Review' }
+    if ($After -eq '2') { return 'Unchanged' }
+    if ($Action -eq 'Click') {
+        if ($After -eq '1') { return 'Expected' }
+    } elseif ($After -eq '3') { return 'Expected' }
+    return 'Review'
+}
+
+function Invoke-InputControl([IntPtr]$Window,[string]$Directory,[string]$Mode,[string]$Report) {
+    foreach ($action in 'Key','WheelMain','WheelCenter','Click','Drag') {
+        foreach ($key in 36,39) {
+            if ([OriginalProbe]::GetForegroundWindow() -ne $Window) { throw 'Viewer lost focus' }
+            [OriginalProbe]::Press($Window,$key)
+            Start-Sleep -Milliseconds 450
+        }
+        $before = Save-Frame $Window (Join-Path $Directory "$action-before.png")
+        $child = $null
+        $after = ''
+        if ($before -eq '2') {
+            if ([OriginalProbe]::GetForegroundWindow() -ne $Window) { throw 'Viewer lost focus' }
+            switch ($action) {
+                'Key' { [OriginalProbe]::Press($Window,39) }
+                'WheelMain' { [OriginalProbe]::Wheel($Window,-120) }
+                'WheelCenter' { $child = [OriginalProbe]::CenterInput($Window,$false) }
+                'Click' { $child = [OriginalProbe]::CenterInput($Window,$true) }
+                'Drag' { [void][OriginalProbe]::DragRight($Window,0) }
+            }
+            Start-Sleep -Milliseconds 800
+            $after = Save-Frame $Window (Join-Path $Directory "$action-after.png")
+        }
+        $result = Get-ControlResult $action $before $after
+        [pscustomobject]@{
+            Mode=$Mode; Action=$action; Before=$before; After=$after; CenterIsChild=$child; Result=$result
+        } | Export-Csv $Report -NoTypeInformation -Append -Encoding UTF8
+        if ($before -ne '2' -or ($action -eq 'Key' -and $result -ne 'Expected')) { break }
+    }
+}
+
+function Test-FollowUp([string]$Directory) {
+    foreach ($w in 359,360,361) {
+        $dir = Join-Path $Directory "pair-$w"
+        New-ProbePages $dir 359 $w
+        foreach ($n in 5,6) {
+            $image = [Drawing.Bitmap]::new((Join-Path $dir "0$n.bmp"))
+            try {
+                $width = if ($n -eq 5) { 359 } else { $w }
+                if ($image.Width -ne $width -or $image.Height -ne 360 -or (Get-PageHints $image) -ne "$n") {
+                    throw 'Second candidate dimensions'
+                }
+            } finally { $image.Dispose() }
+        }
+    }
+    $file = Join-Path $Directory 'control.ini'
+    foreach ($mode in 'hookOn','hookOff') {
+        [IO.File]::WriteAllText($file,"Button_4_1=19`r`nGesture_3=4210`r`nMouseHook=1")
+        Set-InputControl $file $mode
+        $hook = [int]($mode -eq 'hookOn')
+        if ([IO.File]::ReadAllText($file) -ne "Button_4_1=1`r`nGesture_3=4097`r`nMouseHook=$hook") { throw 'Control settings' }
+    }
+    if ((Get-ControlResult Click 2 1) -ne 'Expected' -or
+        (Get-ControlResult Drag 2 1) -ne 'Review' -or
+        (Get-ControlResult WheelMain 2 2) -ne 'Unchanged' -or
+        (Get-ControlResult Key 1 3) -ne 'Review' -or
+        (Get-ControlResult WheelCenter 2 3) -ne 'Expected') { throw 'Control results' }
+}
+
 function Set-GestureProfile([string]$Path,[string]$Mode) {
     # Test-only bindings: R -> Next, R>R -> Last. All trials start at 02.
     $changes = @{Gesture_3=@(4210,4097); Gesture_5=@(8199,8203)}
@@ -465,6 +558,7 @@ if ($SelfTest) {
             (Get-SweepResult $fwd @('7','2,1')) -ne 'Different' -or
             (Get-SweepResult @('1','7') @('7','1')) -ne 'Review') { throw 'Sweep results' }
         Test-WheelProbe (Join-Path $root 'wheel')
+        Test-FollowUp $root
         Test-GestureProbe $root
         Write-Host 'PASS'
     } finally { if (Test-Path $root) { Remove-Item -LiteralPath $root -Recurse -Force } }
@@ -477,13 +571,17 @@ $zip = (Get-Item -LiteralPath $ZipPath).FullName
 $expected = '0be3202b20b0f2930d98efe3f716ecc5215012dc24e9c24b345824a89a44b2de'
 if ((Get-FileHash -LiteralPath $zip).Hash -ne $expected) { throw 'Unexpected original ZIP' }
 
-function Invoke-OriginalStudy([string]$Root,[bool]$LayoutSweep,[bool]$WheelSweep,[bool]$GestureSweep) {
+function Invoke-OriginalStudy([string]$Root,[bool]$LayoutSweep,[bool]$WheelSweep,[bool]$GestureSweep,[bool]$Controls=$false) {
     $pages = Join-Path $Root 'pages'
     if ($WheelSweep) { New-WheelPages $pages }
     elseif (!$LayoutSweep) { New-ProbePages $pages }
     $keys = @{Start=0; Right=39; Left=37; Home=36; End=35; Space=32; Down=40; Up=38; PgDn=34; PgUp=33}
     $steps = 'Start','Right','Right','Left','Home','Down','Up','Home','PgDn','PgUp','Home','Space','Right','Right','Right','Left','End','Home'
-    $cases = if ($GestureSweep) {
+    $variablePage = if ($FollowUp) { 6 } else { 5 }
+    $opening = $StartupLayout -or $FollowUp
+    $cases = if ($Controls) {
+        foreach ($mode in 'hookOn','hookOff') { [pscustomobject]@{Name='standard'; Mode=$mode} }
+    } elseif ($GestureSweep) {
         foreach ($mode in 'base','short','ignore') {
             [pscustomobject]@{Name='standard'; Mode=$mode}
         }
@@ -493,7 +591,7 @@ function Invoke-OriginalStudy([string]$Root,[bool]$LayoutSweep,[bool]$WheelSweep
         }
     } else {
         foreach ($name in 'standard','manga') {
-            if ($StartupLayout -and $name -ne 'manga') { continue }
+            if ($opening -and $name -ne 'manga') { continue }
             if ($LayoutSweep) {
                 foreach ($w in 359,360,361) { [pscustomobject]@{Name=$name; Width=$w} }
             } else { [pscustomobject]@{Name=$name; Width=360} }
@@ -502,16 +600,17 @@ function Invoke-OriginalStudy([string]$Root,[bool]$LayoutSweep,[bool]$WheelSweep
     foreach ($case in $cases) {
         $profile = $case.Name
         $out = Join-Path $root $profile
-        if ($WheelSweep -or $GestureSweep) { $out = Join-Path $root $case.Mode }
+        if ($Controls -or $WheelSweep -or $GestureSweep) { $out = Join-Path $root $case.Mode }
         if ($LayoutSweep) {
             $out = Join-Path $out ([string]$case.Width)
             $pages = Join-Path $out 'pages'
-            New-ProbePages $pages $case.Width
+            if ($FollowUp) { New-ProbePages $pages 359 $case.Width }
+            else { New-ProbePages $pages $case.Width }
             $forward = @()
             $backward = @()
             $previous = ''
             $result = 'Review'
-            $action = if ($StartupLayout) { 'Opening' } else { 'Start' }
+            $action = if ($opening) { 'Opening' } else { 'Start' }
             $limit = 14 # Start, Space, at most six moves each way
         } else { $limit = $steps.Length }
         $app = Join-Path $out 'app'
@@ -540,8 +639,9 @@ function Invoke-OriginalStudy([string]$Root,[bool]$LayoutSweep,[bool]$WheelSweep
             '7526fc184980f412131ad476d1a89a77d1b1384e27c64736631fa8e9ebc1938e'
         }
         if ($iniHash -ne $expectedIni) { throw 'Wrong profile' }
-        if ($WheelSweep -or $GestureSweep) {
-            if ($GestureSweep) { Set-GestureProfile $ini $case.Mode }
+        if ($Controls -or $WheelSweep -or $GestureSweep) {
+            if ($Controls) { Set-InputControl $ini $case.Mode }
+            elseif ($GestureSweep) { Set-GestureProfile $ini $case.Mode }
             else { Set-WheelProfile $ini $case.Mode }
             Copy-Item $ini (Join-Path $out 'trial.ini')
         }
@@ -556,7 +656,9 @@ function Invoke-OriginalStudy([string]$Root,[bool]$LayoutSweep,[bool]$WheelSweep
             $window = $process.MainWindowHandle
             if ($window -eq [IntPtr]::Zero) { throw 'Viewer did not open' }
             Start-Sleep -Milliseconds 1500
-            if ($GestureSweep) {
+            if ($Controls) {
+                Invoke-InputControl $window $out $case.Mode (Join-Path $root 'controls.csv')
+            } elseif ($GestureSweep) {
                 Invoke-GestureTrial $window $out $case.Mode (Join-Path $root 'gesture.csv')
             } elseif ($WheelSweep) {
                 Invoke-WheelTrial $window $out $case.Mode (Join-Path $root 'wheel.csv')
@@ -600,18 +702,22 @@ function Invoke-OriginalStudy([string]$Root,[bool]$LayoutSweep,[bool]$WheelSweep
         Copy-Item $ini (Join-Path $out 'after.ini')
         if ($LayoutSweep) {
             [pscustomobject]@{
-                Profile=$profile; Width=$case.Width; Height=360; FromStartup=$StartupLayout.IsPresent
+                Profile=$profile; Width=$case.Width; Height=360; FromStartup=$opening; VariablePage=$variablePage
                 Forward=$forward -join ' / '; Backward=$backward -join ' / '; Result=$result
             } | Export-Csv (Join-Path $root 'layout.csv') -NoTypeInformation -Append -Encoding UTF8
         }
     }
-    if ($GestureSweep) { Write-Host 'Review gesture.csv and PNGs.' }
+    if ($Controls) { Write-Host 'Review controls.csv and PNGs.' }
+    elseif ($GestureSweep) { Write-Host 'Review gesture.csv and PNGs.' }
     elseif ($WheelSweep) { Write-Host 'Review wheel.csv and PNGs.' }
     elseif ($LayoutSweep) { Write-Host 'Review layout.csv with frames.csv and PNGs.' }
     else { Write-Host 'Captured both profiles. Review frames.csv and PNGs.' }
 }
 
-if ($AllStudies) {
+if ($FollowUp) {
+    Invoke-OriginalStudy $root $true $false $false
+    Invoke-OriginalStudy $root $false $false $false $true
+} elseif ($AllStudies) {
     try {
         foreach ($study in 'basic','layout','wheel','gesture') {
             Write-Host "Starting $study"
