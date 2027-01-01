@@ -1023,6 +1023,26 @@ try {
     Wait-ForZoomStatus -ProcessId $process.Id -Pattern '^倍率:\s*100%$' -Description '原寸表示のリサイズ前倍率' | Out-Null
     Set-ProcessWindowSize -ProcessId $process.Id -Width $initialWindowBounds.Width -Height $initialWindowBounds.Height | Out-Null
     Wait-ForZoomStatus -ProcessId $process.Id -Pattern '^倍率:\s*100%$' -Description '原寸表示のリサイズ後倍率' | Out-Null
+
+    # 指定倍率（拡大/縮小で設定したCustom）はリサイズ後も維持されることを確認する。
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'ZoomMenuItem'
+    Invoke-MenuItem -MainWindow $mainWindow -AutomationId 'ZoomInMenuItem'
+    $customBeforeStatus = Wait-ForZoomStatus -ProcessId $process.Id -Pattern '^倍率:\s*[0-9,]+%$' -Description '指定倍率のリサイズ前表示'
+    $customBeforePercent = Get-CurrentZoomPercent -ProcessId $process.Id
+    if ($null -eq $customBeforePercent -or $customBeforePercent -le 100) {
+        throw "拡大コマンドで指定倍率へ移行しませんでした。表示=$customBeforeStatus"
+    }
+    Set-ProcessWindowSize -ProcessId $process.Id -Width $smallerWindowWidth -Height $smallerWindowHeight | Out-Null
+    $customExpectedPattern = '^倍率:\s*' + [regex]::Escape($customBeforePercent.ToString()) + '%$'
+    Wait-ForZoomStatus -ProcessId $process.Id -Pattern $customExpectedPattern -Description '指定倍率の縮小リサイズ後維持' | Out-Null
+    Set-ProcessWindowSize -ProcessId $process.Id -Width $initialWindowBounds.Width -Height $initialWindowBounds.Height | Out-Null
+    Wait-ForZoomStatus -ProcessId $process.Id -Pattern $customExpectedPattern -Description '指定倍率の元サイズ復帰後維持' | Out-Null
+    Write-Host "[成功] A-10 指定倍率はリサイズ後も$customBeforePercent%を維持"
+
+    # 後続のサムネイル・ページ移動テストに影響しないよう倍率を原寸へ戻す。
+    Expand-MenuItem -MainWindow $mainWindow -AutomationId 'ZoomMenuItem'
+    Invoke-MenuItem -MainWindow $mainWindow -AutomationId 'OriginalSizeMenuItem'
+    Wait-ForZoomStatus -ProcessId $process.Id -Pattern '^倍率:\s*100%$' -Description '指定倍率テスト後の原寸復帰' | Out-Null
     if ($initialWindowVisualState -eq [System.Windows.Automation.WindowVisualState]::Maximized) {
         $restoreWindow = Wait-For -TimeoutSeconds 8 -Description 'A-10の表示状態復元対象' -Condition {
             foreach ($candidate in (Get-ProcessWindows -ProcessId $process.Id)) {
