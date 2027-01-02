@@ -4,6 +4,7 @@ param(
     [Parameter(ParameterSetName='Observe')][switch]$LayoutSweep,
     [Parameter(ParameterSetName='Observe')][switch]$StartupLayout,
     [Parameter(ParameterSetName='Observe')][switch]$WheelSweep,
+    [Parameter(ParameterSetName='Observe')][switch]$WheelTiming,
     [Parameter(ParameterSetName='Observe')][switch]$GestureSweep,
     [Parameter(ParameterSetName='Observe')][switch]$FollowUp,
     [Parameter(ParameterSetName='Observe')][switch]$AllStudies,
@@ -11,7 +12,7 @@ param(
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
-$selected = @($FollowUp,$WheelSweep,$LayoutSweep,$StartupLayout,$GestureSweep,$AllStudies) | Where-Object { $_ }
+$selected = @($FollowUp,$WheelTiming,$WheelSweep,$LayoutSweep,$StartupLayout,$GestureSweep,$AllStudies) | Where-Object { $_ }
 if (@($selected).Count -gt 1) { throw 'Choose one sweep or AllStudies' }
 Add-Type -AssemblyName System.Drawing
 Add-Type -AssemblyName System.IO.Compression
@@ -168,15 +169,16 @@ function Save-Frame([IntPtr]$Window,[string]$Path,[switch]$Wheel) {
 
 # A 320 x 1536 page has 192 eight-pixel bands. Red identifies the page,
 # green is the zero-based band, and blue is a marker. No OCR or window text.
-function New-WheelPages([string]$Directory) {
+function New-WheelPages([string]$Directory,[int]$PageCount=2) {
     [void][IO.Directory]::CreateDirectory($Directory)
-    foreach ($page in 1,2) {
+    foreach ($page in 1..$PageCount) {
+        $red = if ($page -eq 3) { 217 } else { 17+80*$page }
         $bmp = [Drawing.Bitmap]::new(320,1536)
         $g = [Drawing.Graphics]::FromImage($bmp)
         $brush = [Drawing.SolidBrush]::new([Drawing.Color]::Black)
         try {
             for ($band=0; $band -lt 192; $band++) {
-                $brush.Color = [Drawing.Color]::FromArgb((17+80*$page),$band,149)
+                $brush.Color = [Drawing.Color]::FromArgb($red,$band,149)
                 $g.FillRectangle($brush,0,($band*8),320,8)
             }
             $bmp.Save((Join-Path $Directory "0$page.bmp"),[Drawing.Imaging.ImageFormat]::Bmp)
@@ -190,12 +192,12 @@ function Get-WheelPosition([Drawing.Bitmap]$Image) {
         $counts = @{}
         for ($x=8; $x -lt $Image.Width; $x+=32) {
             $pixel = $Image.GetPixel($x,$y)
-            if ($pixel.B -ne 149 -or $pixel.G -gt 191 -or $pixel.R -notin 97,177) { continue }
+            if ($pixel.B -ne 149 -or $pixel.G -gt 191 -or $pixel.R -notin 97,177,217) { continue }
             $id = $pixel.ToArgb()
             if (!$counts.ContainsKey($id)) { $counts[$id] = 0 }
             $counts[$id]++
             if ($counts[$id] -eq 4) {
-                $p = if ($pixel.R -eq 97) { 1 } else { 2 }
+                $p = if ($pixel.R -eq 97) { 1 } elseif ($pixel.R -eq 177) { 2 } else { 3 }
                 if (!$pages.ContainsKey($p)) { $pages[$p] = @{} }
                 $pages[$p][[int]$pixel.G] = $true
             }
@@ -234,6 +236,106 @@ function Get-WheelAction($Position, [int]$Still, [bool]$ReversePending) {
     if ($ReversePending -and $Position.Last -eq 191 -and $Still -eq 1) { return 'Up' }
     if ($Still -ge 5) { return 'Stationary' }
     return 'Down'
+}
+
+function Get-TimingCases {
+    foreach ($gap in 1000,5000,15000) {
+        [pscustomobject]@{Name='standard'; Mode="hold-$gap"; Gap=$gap; Count=1}
+    }
+    foreach ($gap in 30,100,250) {
+        foreach ($n in 3,4) {
+            [pscustomobject]@{Name='standard'; Mode="burst-$gap-$n"; Gap=$gap; Count=$n}
+        }
+    }
+}
+
+function Get-TimingPhase($Position,[string]$Phase,[int]$Count) {
+    if (!$Position -or $Position.Page -eq 3) { return 'Review' }
+    if ($Phase -eq 'Back') {
+        if ($Position.Page -eq 1) { return 'Returned' }
+        if ($Count -ge 6) { return 'Limit' }
+        return 'Back'
+    }
+    if ($Position.Page -eq 2) {
+        if ($Phase -in 'Start','Approach') { return 'Review' }
+        return 'Back'
+    }
+    if ($Phase -eq 'Start') {
+        if ($Position.First -ne 0 -or $Position.Last -ne 59) { return 'Review' }
+        return 'Approach'
+    }
+    if ($Position.First -ne 132 -or $Position.Last -ne 191) {
+        if ($Phase -ne 'Approach' -or $Count -ge 14) { return 'Review' }
+        return 'Approach'
+    }
+    if ($Phase -eq 'Approach') { return 'Edge' }
+    if ($Count -ge 5) { return 'Limit' }
+    return 'Probe'
+}
+
+function Invoke-TimingTrial([IntPtr]$Window,[string]$Directory,$Trial,[string]$Report) {
+    if ([OriginalProbe]::GetForegroundWindow() -ne $Window) { throw 'Viewer lost focus' }
+    [OriginalProbe]::Press($Window,67)
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    $phase = 'Start'
+    $count = 0
+    $lastSend = 0
+    for ($step=0; $step -lt 30; $step++) {
+        $times = @()
+        $delta = if ($phase -eq 'Back') { 120 } elseif ($phase -eq 'Start') { 0 } else { -120 }
+        $child = $true
+        if ($delta) {
+            $shots = if ($phase -eq 'Edge') { $Trial.Count } else { 1 }
+            for ($shot=0; $shot -lt $shots; $shot++) {
+                if ($shot -gt 0 -or ($phase -eq 'Probe' -and $Trial.Count -eq 1 -and $count -eq 1)) {
+                    $remaining = $Trial.Gap - ($clock.ElapsedMilliseconds - $lastSend)
+                    if ($remaining -gt 0) { Start-Sleep -Milliseconds $remaining }
+                }
+                $lastSend = $clock.ElapsedMilliseconds
+                $times += $lastSend
+                if (![OriginalProbe]::CenterInput($Window,$false,$delta)) { $child = $false }
+                $count++
+            }
+        }
+        Start-Sleep -Milliseconds 800
+        $file = '{0:D2}.png' -f $step
+        $pos = Save-Frame $Window (Join-Path $Directory $file) -Wheel
+        $next = Get-TimingPhase $pos $phase $count
+        if (!$child) { $next = 'Review' }
+        if (!$pos) { $pos = [pscustomobject]@{Page=$null; First=$null; Last=$null} }
+        [pscustomobject]@{
+            Mode=$Trial.Mode; Step=$step; Phase=$phase; Delta=$delta; SentMs=($times -join '/')
+            Inputs=$count; Page=$pos.Page; First=$pos.First; Last=$pos.Last; Next=$next
+            File=$file; Dpi=[OriginalProbe]::GetDpiForWindow($Window)
+        } | Export-Csv $Report -NoTypeInformation -Append -Encoding UTF8
+        if ($next -in 'Returned','Review','Limit') { break }
+        if ($next -eq 'Edge' -or ($next -eq 'Back' -and $phase -ne 'Back')) { $count = 0 }
+        $phase = $next
+    }
+}
+
+function Test-TimingProbe([string]$Root) {
+    $dir = Join-Path $Root 'timing-test'
+    New-WheelPages $dir 3
+    $image = [Drawing.Bitmap]::new((Join-Path $dir '03.bmp'))
+    try {
+        $third = Get-WheelPosition $image
+        if ($third.Page -ne 3) { throw 'Third page marker' }
+    } finally { $image.Dispose() }
+    $first = @{Page=1; First=0; Last=59}
+    $edge = @{Page=1; First=132; Last=191}
+    $second = @{Page=2; First=0; Last=59}
+    if ((Get-TimingPhase $first Start 0) -ne 'Approach' -or
+        (Get-TimingPhase $edge Approach 9) -ne 'Edge' -or
+        (Get-TimingPhase $edge Edge 1) -ne 'Probe' -or
+        (Get-TimingPhase $edge Probe 5) -ne 'Limit' -or
+        (Get-TimingPhase $second Edge 3) -ne 'Back' -or
+        (Get-TimingPhase $second Back 6) -ne 'Limit' -or
+        (Get-TimingPhase $edge Back 3) -ne 'Returned' -or
+        (Get-TimingPhase $third Edge 4) -ne 'Review' -or
+        (Get-TimingPhase $null Probe 2) -ne 'Review') { throw 'Timing transitions' }
+    $cases = @(Get-TimingCases)
+    if ($cases.Length -ne 9 -or ($cases.Mode | Sort-Object -Unique).Length -ne 9) { throw 'Timing cases' }
 }
 
 function Invoke-WheelTrial([IntPtr]$Window,[string]$Directory,[string]$Mode,[string]$Report) {
@@ -568,6 +670,7 @@ if ($SelfTest) {
             (Get-SweepResult $fwd @('7','2,1')) -ne 'Different' -or
             (Get-SweepResult @('1','7') @('7','1')) -ne 'Review') { throw 'Sweep results' }
         Test-WheelProbe (Join-Path $root 'wheel')
+        Test-TimingProbe $root
         Test-FollowUp $root
         Test-GestureProbe $root
         Write-Host 'PASS'
@@ -583,13 +686,16 @@ if ((Get-FileHash -LiteralPath $zip).Hash -ne $expected) { throw 'Unexpected ori
 
 function Invoke-OriginalStudy([string]$Root,[bool]$LayoutSweep,[bool]$WheelSweep,[bool]$GestureSweep,[bool]$Controls=$false) {
     $pages = Join-Path $Root 'pages'
-    if ($WheelSweep) { New-WheelPages $pages }
+    if ($WheelTiming) { New-WheelPages $pages 3 }
+    elseif ($WheelSweep) { New-WheelPages $pages }
     elseif (!$LayoutSweep) { New-ProbePages $pages }
     $keys = @{Start=0; Right=39; Left=37; Home=36; End=35; Space=32; Down=40; Up=38; PgDn=34; PgUp=33}
     $steps = 'Start','Right','Right','Left','Home','Down','Up','Home','PgDn','PgUp','Home','Space','Right','Right','Right','Left','End','Home'
     $variablePage = if ($FollowUp) { 6 } else { 5 }
     $opening = $StartupLayout -or $FollowUp
-    $cases = if ($Controls) {
+    $cases = if ($WheelTiming) {
+        Get-TimingCases
+    } elseif ($Controls) {
         foreach ($mode in 'hookOn','hookOff') { [pscustomobject]@{Name='standard'; Mode=$mode} }
     } elseif ($GestureSweep) {
         foreach ($mode in 'base','short','ignore') {
@@ -652,6 +758,7 @@ function Invoke-OriginalStudy([string]$Root,[bool]$LayoutSweep,[bool]$WheelSweep
         if ($Controls -or $WheelSweep -or $GestureSweep) {
             if ($Controls) { Set-InputControl $ini $case.Mode }
             elseif ($GestureSweep) { Set-GestureProfile $ini $case.Mode }
+            elseif ($WheelTiming) { Set-WheelProfile $ini 'spool2' }
             else { Set-WheelProfile $ini $case.Mode }
             Copy-Item $ini (Join-Path $out 'trial.ini')
         }
@@ -670,6 +777,8 @@ function Invoke-OriginalStudy([string]$Root,[bool]$LayoutSweep,[bool]$WheelSweep
                 Invoke-InputControl $window $out $case.Mode (Join-Path $root 'controls.csv')
             } elseif ($GestureSweep) {
                 Invoke-GestureTrial $window $out $case.Mode (Join-Path $root 'gesture.csv')
+            } elseif ($WheelTiming) {
+                Invoke-TimingTrial $window $out $case (Join-Path $root 'timing.csv')
             } elseif ($WheelSweep) {
                 Invoke-WheelTrial $window $out $case.Mode (Join-Path $root 'wheel.csv')
             } else {
@@ -719,6 +828,7 @@ function Invoke-OriginalStudy([string]$Root,[bool]$LayoutSweep,[bool]$WheelSweep
     }
     if ($Controls) { Write-Host 'Review controls.csv and PNGs.' }
     elseif ($GestureSweep) { Write-Host 'Review gesture.csv and PNGs.' }
+    elseif ($WheelTiming) { Write-Host 'Review timing.csv and PNGs.' }
     elseif ($WheelSweep) { Write-Host 'Review wheel.csv and PNGs.' }
     elseif ($LayoutSweep) { Write-Host 'Review layout.csv with frames.csv and PNGs.' }
     else { Write-Host 'Captured both profiles. Review frames.csv and PNGs.' }
@@ -737,5 +847,5 @@ if ($FollowUp) {
         if (Test-Path -LiteralPath $root) { New-ObservationReport $root }
     }
 } else {
-    Invoke-OriginalStudy $root ($LayoutSweep.IsPresent -or $StartupLayout.IsPresent) $WheelSweep.IsPresent $GestureSweep.IsPresent
+    Invoke-OriginalStudy $root ($LayoutSweep.IsPresent -or $StartupLayout.IsPresent) ($WheelSweep.IsPresent -or $WheelTiming.IsPresent) $GestureSweep.IsPresent
 }
