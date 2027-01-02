@@ -2,6 +2,7 @@
 param(
     [Parameter(Mandatory,ParameterSetName='Observe')][string]$ZipPath,
     [Parameter(ParameterSetName='Observe')][switch]$LayoutSweep,
+    [Parameter(ParameterSetName='Observe')][switch]$DistanceSweep,
     [Parameter(ParameterSetName='Observe')][switch]$StartupLayout,
     [Parameter(ParameterSetName='Observe')][switch]$WheelSweep,
     [Parameter(ParameterSetName='Observe')][switch]$WheelTiming,
@@ -16,7 +17,7 @@ param(
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
-$selected = @($FollowUp,$SpreadRetry,$ReturnSweep,$SmoothBoundary,$FourthInput,$WheelTiming,$WheelSweep,$LayoutSweep,$StartupLayout,$GestureSweep,$AllStudies) | Where-Object { $_ }
+$selected = @($DistanceSweep,$FollowUp,$SpreadRetry,$ReturnSweep,$SmoothBoundary,$FourthInput,$WheelTiming,$WheelSweep,$LayoutSweep,$StartupLayout,$GestureSweep,$AllStudies) | Where-Object { $_ }
 if (@($selected).Count -gt 1) { throw 'Choose one sweep or AllStudies' }
 if ($SpreadRetry) { $ReturnSweep = $true }
 if ($SmoothBoundary) { $FourthInput = $true }
@@ -141,10 +142,11 @@ function New-ProbePages([string]$Directory, [int]$FifthWidth = 360, [int]$SixthW
     }
 }
 
-function Get-PageHints([Drawing.Bitmap]$Image) {
+function Get-PageHints([Drawing.Bitmap]$Image,[Drawing.Color[]]$Palette) {
+    if (!$Palette) { $Palette = @($colors | ForEach-Object { [Drawing.Color]::FromName($_) }) }
     $lookup = @{}
-    for ($i=0; $i -lt $colors.Count; $i++) {
-        $lookup[[Drawing.Color]::FromName($colors[$i]).ToArgb()] = $i+1
+    for ($i=0; $i -lt $Palette.Count; $i++) {
+        $lookup[$Palette[$i].ToArgb()] = $i+1
     }
     $hits = @{}
     for ($x=5; $x -lt $Image.Width; $x+=12) {
@@ -160,7 +162,7 @@ function Get-PageHints([Drawing.Bitmap]$Image) {
         Sort-Object { $hits[$_].Sum / $hits[$_].Samples }) -join ','
 }
 
-function Save-Frame([IntPtr]$Window,[string]$Path,[switch]$Wheel,[switch]$Multi) {
+function Save-Frame([IntPtr]$Window,[string]$Path,[switch]$Wheel,[switch]$Multi,[switch]$Distance) {
     $rect = New-Object OriginalProbe+Rect
     if ([OriginalProbe]::GetForegroundWindow() -ne $Window -or
         ![OriginalProbe]::GetWindowRect($Window,[ref]$rect)) { throw 'Viewer lost focus' }
@@ -170,8 +172,196 @@ function Save-Frame([IntPtr]$Window,[string]$Path,[switch]$Wheel,[switch]$Multi)
         $canvas.CopyFromScreen($rect.Left,$rect.Top,0,0,$image.Size)
         if ([OriginalProbe]::GetForegroundWindow() -ne $Window) { throw 'Focus changed' }
         $image.Save($Path,[Drawing.Imaging.ImageFormat]::Png)
-        if ($Wheel) { Get-WheelPosition $image -Multi:$Multi } else { Get-PageHints $image }
+        if ($Wheel) { Get-WheelPosition $image -Multi:$Multi }
+        elseif ($Distance) { Get-PageHints $image (Get-DistancePalette) }
+        else { Get-PageHints $image }
     } finally { $canvas.Dispose(); $image.Dispose() }
+}
+
+# Independent synthetic images: 42 exact RGB markers, distinct from ordinary UI backgrounds.
+function Get-DistancePalette {
+    foreach ($index in 0..41) {
+        [Drawing.Color]::FromArgb((32 + ($index % 7)*28),(32 + [int][Math]::Floor($index/7)*28),173)
+    }
+}
+
+function New-DistancePages([string]$Directory,[int]$Count) {
+    if ($Count -notin 41,42) { throw 'Unsupported page count' }
+    [void][IO.Directory]::CreateDirectory($Directory)
+    $palette = @(Get-DistancePalette)
+    foreach ($page in 1..$Count) {
+        $image = [Drawing.Bitmap]::new(300,420)
+        $canvas = [Drawing.Graphics]::FromImage($image)
+        $font = [Drawing.Font]::new('Arial',48)
+        try {
+            $canvas.Clear($palette[$page-1])
+            $canvas.DrawString([string]$page,$font,[Drawing.Brushes]::White,80,100)
+            $image.Save((Join-Path $Directory ('{0:D2}.bmp' -f $page)),[Drawing.Imaging.ImageFormat]::Bmp)
+        } finally { $font.Dispose(); $canvas.Dispose(); $image.Dispose() }
+    }
+}
+
+function Get-DistanceCases {
+    foreach ($count in 41,42) {
+        foreach ($size in 1,2) {
+            foreach ($command in 1,3,5,7,9) {
+                [pscustomobject]@{
+                    Name='standard'; Mode="distance-$count-$size-$command"
+                    Count=$count; Size=$size; Forward=$command; Backward=($command+1)
+                }
+            }
+        }
+    }
+}
+
+function Set-DistanceProfile([string]$Path,$Trial) {
+    # Swap only the two command pairs with the observed vanilla arrow bindings.
+    # No interpretation of the previous modifier-encoded values is needed.
+    $raw = @(0,39,37,296,294,34,33,1063,1061,295,293)
+    $changes = @{}
+    if ($Trial.Size -eq 2) { $changes.PageMode = @(1,2) }
+    if ($Trial.Forward -ne 1) {
+        $changes.CMD1 = @(39,$raw[$Trial.Forward])
+        $changes.CMD2 = @(37,$raw[$Trial.Backward])
+        $changes["CMD$($Trial.Forward)"] = @($raw[$Trial.Forward],39)
+        $changes["CMD$($Trial.Backward)"] = @($raw[$Trial.Backward],37)
+    }
+    if ($changes.Count) { Set-ProbeValues $Path $changes }
+}
+
+function Get-DistanceStatus($Trial,[string]$Phase,[string]$Hint,[string]$Previous) {
+    if ($Hint -notmatch '^\d{1,2}(,\d{1,2})?$') { return 'Review' }
+    $pages = @($Hint.Split(',') | ForEach-Object { [int]$_ } | Sort-Object)
+    if ($pages.Count -gt $Trial.Size -or $pages[0] -lt 1 -or $pages[-1] -gt $Trial.Count -or
+        ($pages.Count -eq 2 -and $pages[1]-$pages[0] -ne 1)) { return 'Review' }
+    if ($Phase -eq 'Start') {
+        if ($pages[0] -eq 1 -and $pages.Count -eq $Trial.Size) { return 'Continue' }
+        return 'Review'
+    }
+    if ($Previous -notmatch '^\d{1,2}(,\d{1,2})?$') { return 'Review' }
+    $before = @($Previous.Split(',') | ForEach-Object { [int]$_ } | Sort-Object)
+    # Stop on unchanged/ambiguous/opposite movement; never infer the movement formula.
+    # At a known endpoint, stop before issuing another input (which could switch folders).
+    if ($Phase -eq 'Forward') {
+        if ($pages[0] -le $before[0]) { return 'Review' }
+        if ($pages[-1] -eq $Trial.Count) { return 'Boundary' }
+    } else {
+        if ($pages[0] -ge $before[0]) { return 'Review' }
+        if ($pages[0] -eq 1) { return 'Boundary' }
+    }
+    return 'Continue'
+}
+
+function Invoke-DistanceTrial([IntPtr]$Window,[string]$Directory,$Trial,[string]$Report) {
+    $previous = ''
+    $step = 0
+    foreach ($phase in 'Start','Forward','Backward') {
+        $limit = if ($phase -eq 'Start') { 1 } else { 5 }
+        foreach ($n in 1..$limit) {
+            if ([OriginalProbe]::GetForegroundWindow() -ne $Window) { throw 'Viewer lost focus' }
+            $key = if ($phase -eq 'Forward') { 39 } elseif ($phase -eq 'Backward') { 37 } else { 0 }
+            $command = if ($phase -eq 'Forward') { $Trial.Forward } elseif ($phase -eq 'Backward') { $Trial.Backward } else { 0 }
+            if ($key) { [OriginalProbe]::Press($Window,$key) }
+            Start-Sleep -Milliseconds 800
+            $file = '{0:D2}-{1}.png' -f $step,$phase
+            $hint = Save-Frame $Window (Join-Path $Directory $file) -Distance
+            $status = Get-DistanceStatus $Trial $phase $hint $previous
+            [pscustomobject]@{
+                Mode=$Trial.Mode; Count=$Trial.Count; Size=$Trial.Size; Step=$step; Phase=$phase
+                Command=$command; Key=$key; Before=$previous; LeftToRight=$hint; Status=$status
+                Dpi=[OriginalProbe]::GetDpiForWindow($Window)
+            } | Export-Csv $Report -NoTypeInformation -Append -Encoding UTF8
+            $previous = $hint
+            $step++
+            if ($status -eq 'Review') { return }
+            if ($status -eq 'Boundary') { break }
+        }
+    }
+}
+
+function Test-DistanceProbe([string]$Directory) {
+    $cases = @(Get-DistanceCases)
+    if ($cases.Count -ne 20 -or @($cases.Mode | Sort-Object -Unique).Count -ne 20) { throw 'Distance cases' }
+    $palette = @(Get-DistancePalette)
+    if ($palette.Count -ne 42 -or @($palette | ForEach-Object { $_.ToArgb() } | Sort-Object -Unique).Count -ne 42) {
+        throw 'Distance palette'
+    }
+    $pages = Join-Path $Directory 'distance-pages'
+    New-DistancePages $pages 42
+    $test = [Drawing.Bitmap]::new(600,420)
+    $g = [Drawing.Graphics]::FromImage($test)
+    try {
+        if ((Get-PageHints $test $palette) -ne '') { throw 'Distance blank' }
+        foreach ($page in 1..42) {
+            $bmp = [Drawing.Bitmap]::new((Join-Path $pages ('{0:D2}.bmp' -f $page)))
+            try {
+                if ($bmp.Width -ne 300 -or $bmp.Height -ne 420 -or (Get-PageHints $bmp $palette) -ne "$page") {
+                    throw "Distance page $page"
+                }
+                if ($page -ge 41) { $g.DrawImageUnscaled($bmp,((42-$page)*300),0) }
+            } finally { $bmp.Dispose() }
+        }
+        if ((Get-PageHints $test $palette) -ne '42,41') { throw 'Distance spread order' }
+    } finally { $g.Dispose(); $test.Dispose() }
+
+    $sample = @'
+[Config]
+PageMode=1
+Distance1=1
+Distance2=5
+Distance3=30
+Distance4=4
+[KeyBoardKeyConfig]
+CMD1=39
+CMD2=37
+CMD3=296
+CMD4=294
+CMD5=34
+CMD6=33
+CMD7=1063
+CMD8=1061
+CMD9=295
+CMD10=293
+CMD11=35
+CMD12=36
+'@
+    $raw = @(0,39,37,296,294,34,33,1063,1061,295,293)
+    $file = Join-Path $Directory 'distance.ini'
+    foreach ($case in $cases) {
+        [IO.File]::WriteAllText($file,$sample,[Text.Encoding]::ASCII)
+        Set-DistanceProfile $file $case
+        $lines = [IO.File]::ReadAllLines($file)
+        if ($lines.Count -ne 19 -or
+            "PageMode=$($case.Size)" -notin $lines -or
+            "CMD$($case.Forward)=39" -notin $lines -or "CMD$($case.Backward)=37" -notin $lines) {
+            throw "Distance profile $($case.Mode)"
+        }
+        foreach ($id in 1..10) {
+            $expected = if ($id -eq $case.Forward) { 39 }
+                elseif ($id -eq $case.Backward) { 37 }
+                elseif ($id -eq 1) { $raw[$case.Forward] }
+                elseif ($id -eq 2) { $raw[$case.Backward] }
+                else { $raw[$id] }
+            if ("CMD$id=$expected" -notin $lines) { throw "Distance binding $id" }
+        }
+        foreach ($line in 'Distance1=1','Distance2=5','Distance3=30','Distance4=4','CMD11=35','CMD12=36') {
+            if ($line -notin $lines) { throw "Distance unrelated $line" }
+        }
+    }
+    $single = $cases | Where-Object { $_.Mode -eq 'distance-41-1-9' }
+    $spread = $cases | Where-Object { $_.Mode -eq 'distance-42-2-3' }
+    if ((Get-DistanceStatus $single Start '1' '') -ne 'Continue' -or
+        (Get-DistanceStatus $single Forward '41' '31') -ne 'Boundary' -or
+        (Get-DistanceStatus $single Backward '1' '11') -ne 'Boundary' -or
+        (Get-DistanceStatus $single Forward '42' '31') -ne 'Review' -or
+        (Get-DistanceStatus $spread Start '2,1' '') -ne 'Continue' -or
+        (Get-DistanceStatus $spread Start '1' '') -ne 'Review' -or
+        (Get-DistanceStatus $spread Forward '3,2' '2,1') -ne 'Continue' -or
+        (Get-DistanceStatus $spread Forward '42,41' '40,39') -ne 'Boundary' -or
+        (Get-DistanceStatus $spread Backward '2,1' '3,2') -ne 'Boundary' -or
+        (Get-DistanceStatus $spread Forward '2,1' '2,1') -ne 'Review' -or
+        (Get-DistanceStatus $spread Forward '4,2' '2,1') -ne 'Review' -or
+        (Get-DistanceStatus $spread Forward '' '2,1') -ne 'Review') { throw 'Distance status' }
 }
 
 # A 320 x 1536 page has 192 eight-pixel bands. Red identifies the page,
@@ -921,6 +1111,7 @@ if ($SelfTest) {
             (Get-SweepResult $fwd @('7','5,6','4','3','2,1')) -ne 'Different' -or
             (Get-SweepResult $fwd @('7','2,1')) -ne 'Different' -or
             (Get-SweepResult @('1','7') @('7','1')) -ne 'Review') { throw 'Sweep results' }
+        Test-DistanceProbe $root
         Test-WheelProbe (Join-Path $root 'wheel')
         Test-ReturnProbe (Join-Path $root 'return')
         Test-TimingProbe $root
@@ -942,12 +1133,14 @@ function Invoke-OriginalStudy([string]$Root,[bool]$LayoutSweep,[bool]$WheelSweep
     if ($ReturnSweep) { New-WheelPages $pages 6 }
     elseif ($WheelTiming) { New-WheelPages $pages 3 }
     elseif ($WheelSweep) { New-WheelPages $pages }
-    elseif (!$LayoutSweep) { New-ProbePages $pages }
+    elseif (!$LayoutSweep -and !$DistanceSweep) { New-ProbePages $pages }
     $keys = @{Start=0; Right=39; Left=37; Home=36; End=35; Space=32; Down=40; Up=38; PgDn=34; PgUp=33}
     $steps = 'Start','Right','Right','Left','Home','Down','Up','Home','PgDn','PgUp','Home','Space','Right','Right','Right','Left','End','Home'
     $variablePage = if ($FollowUp) { 6 } else { 5 }
     $opening = $StartupLayout -or $FollowUp
-    $cases = if ($SpreadRetry) {
+    $cases = if ($DistanceSweep) {
+        Get-DistanceCases
+    } elseif ($SpreadRetry) {
         Get-SpreadRetryCases
     } elseif ($ReturnSweep) {
         Get-ReturnCases
@@ -978,7 +1171,11 @@ function Invoke-OriginalStudy([string]$Root,[bool]$LayoutSweep,[bool]$WheelSweep
     foreach ($case in $cases) {
         $profile = $case.Name
         $out = Join-Path $root $profile
-        if ($Controls -or $WheelSweep -or $GestureSweep) { $out = Join-Path $root $case.Mode }
+        if ($DistanceSweep -or $Controls -or $WheelSweep -or $GestureSweep) { $out = Join-Path $root $case.Mode }
+        if ($DistanceSweep) {
+            $pages = Join-Path $root "distance-pages-$($case.Count)"
+            if (!(Test-Path -LiteralPath $pages)) { New-DistancePages $pages $case.Count }
+        }
         if ($LayoutSweep) {
             $out = Join-Path $out ([string]$case.Width)
             $pages = Join-Path $out 'pages'
@@ -1017,8 +1214,9 @@ function Invoke-OriginalStudy([string]$Root,[bool]$LayoutSweep,[bool]$WheelSweep
             '7526fc184980f412131ad476d1a89a77d1b1384e27c64736631fa8e9ebc1938e'
         }
         if ($iniHash -ne $expectedIni) { throw 'Wrong profile' }
-        if ($Controls -or $WheelSweep -or $GestureSweep) {
-            if ($Controls) { Set-InputControl $ini $case.Mode }
+        if ($DistanceSweep -or $Controls -or $WheelSweep -or $GestureSweep) {
+            if ($DistanceSweep) { Set-DistanceProfile $ini $case }
+            elseif ($Controls) { Set-InputControl $ini $case.Mode }
             elseif ($GestureSweep) { Set-GestureProfile $ini $case.Mode }
             elseif ($ReturnSweep) { Set-ReturnProfile $ini $case.Size }
             elseif ($SmoothBoundary) { Set-BoundaryProfile $ini $case.Smooth }
@@ -1037,7 +1235,9 @@ function Invoke-OriginalStudy([string]$Root,[bool]$LayoutSweep,[bool]$WheelSweep
             $window = $process.MainWindowHandle
             if ($window -eq [IntPtr]::Zero) { throw 'Viewer did not open' }
             Start-Sleep -Milliseconds 1500
-            if ($Controls) {
+            if ($DistanceSweep) {
+                Invoke-DistanceTrial $window $out $case (Join-Path $root 'distance.csv')
+            } elseif ($Controls) {
                 Invoke-InputControl $window $out $case.Mode (Join-Path $root 'controls.csv')
             } elseif ($GestureSweep) {
                 Invoke-GestureTrial $window $out $case.Mode (Join-Path $root 'gesture.csv')
@@ -1094,7 +1294,8 @@ function Invoke-OriginalStudy([string]$Root,[bool]$LayoutSweep,[bool]$WheelSweep
             } | Export-Csv (Join-Path $root 'layout.csv') -NoTypeInformation -Append -Encoding UTF8
         }
     }
-    if ($Controls) { Write-Host 'Review controls.csv and PNGs.' }
+    if ($DistanceSweep) { Write-Host 'Review distance.csv and PNGs.' }
+    elseif ($Controls) { Write-Host 'Review controls.csv and PNGs.' }
     elseif ($GestureSweep) { Write-Host 'Review gesture.csv and PNGs.' }
     elseif ($SpreadRetry) { Write-Host 'Review spread.csv and PNGs.' }
     elseif ($ReturnSweep) { Write-Host 'Review return.csv and PNGs.' }
