@@ -5,6 +5,7 @@ param(
     [Parameter(ParameterSetName='Observe')][switch]$DistanceSweep,
     [Parameter(ParameterSetName='Observe')][switch]$NextBatch,
     [Parameter(ParameterSetName='Observe')][switch]$LayoutBatch,
+    [Parameter(ParameterSetName='Observe')][switch]$LayoutRetry,
     [Parameter(ParameterSetName='Observe')][switch]$StartupLayout,
     [Parameter(ParameterSetName='Observe')][switch]$WheelSweep,
     [Parameter(ParameterSetName='Observe')][switch]$WheelTiming,
@@ -20,7 +21,7 @@ param(
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
-$selected = @($LayoutBatch,$NextBatch,$DistanceSweep,$FollowUp,$SpreadSteps,$SpreadRetry,$ReturnSweep,$SmoothBoundary,$FourthInput,$WheelTiming,$WheelSweep,$LayoutSweep,$StartupLayout,$GestureSweep,$AllStudies) | Where-Object { $_ }
+$selected = @($LayoutRetry,$LayoutBatch,$NextBatch,$DistanceSweep,$FollowUp,$SpreadSteps,$SpreadRetry,$ReturnSweep,$SmoothBoundary,$FourthInput,$WheelTiming,$WheelSweep,$LayoutSweep,$StartupLayout,$GestureSweep,$AllStudies) | Where-Object { $_ }
 if (@($selected).Count -gt 1) { throw 'Choose one sweep or AllStudies' }
 if ($NextBatch) { $DistanceSweep = $true }
 if ($SpreadSteps -or $SpreadRetry) { $ReturnSweep = $true }
@@ -196,7 +197,7 @@ function Get-DistancePalette {
 }
 
 function New-DistancePages([string]$Directory,[int]$Count,[bool]$Mixed=$false) {
-    if ($Count -notin 2,3,4,9,39,40,41,42) { throw 'Unsupported page count' }
+    if ($Count -notin 2,3,4,8,9,39,40,41,42) { throw 'Unsupported page count' }
     [void][IO.Directory]::CreateDirectory($Directory)
     $palette = @(Get-DistancePalette)
     foreach ($page in 1..$Count) {
@@ -210,6 +211,92 @@ function New-DistancePages([string]$Directory,[int]$Count,[bool]$Mixed=$false) {
             $image.Save((Join-Path $Directory ('{0:D2}.bmp' -f $page)),[Drawing.Imaging.ImageFormat]::Bmp)
         } finally { $font.Dispose(); $canvas.Dispose(); $image.Dispose() }
     }
+}
+
+function Get-LayoutRetryCases {
+    # One setting per trial, with the same standard profile and command swaps as 08.
+    foreach ($row in @(
+        'shift1,9,2,3,DoorPage,1','shift2,9,2,3,DoorPage,2',
+        'evenBase,8,2,1,none,0','even1,8,2,1,DoorPage,1','even2,8,2,1,DoorPage,2',
+        'mixedSingle,9,2,1,Auto1Page,1','mixedShift,9,2,3,Auto1Page,1',
+        'mixedRatio,9,2,9,Auto1Page,1',
+        'tiny2,2,1,9,Distance4,2','tiny3,3,1,9,Distance4,3',
+        'tinySpread,3,2,9,Distance4,3','tiny4,4,1,9,Distance4,5'
+    )) {
+        $label,$count,$size,$id,$setting,$value = $row.Split(',')
+        [pscustomobject]@{
+            Name='standard'; Mode="layout09-$label"; Count=[int]$count; Size=[int]$size
+            Forward=[int]$id; Backward=([int]$id+1); Setting=$setting; Value=[int]$value
+            Mixed=($label -like 'mixed*')
+        }
+    }
+}
+
+function Test-RangeShift([string]$Pages,[string]$Before,[string]$After) {
+    $ids = $Pages.Split(',')
+    $old = $Before.Split('/')
+    $new = $After.Split('/')
+    if ($old.Count -ne $ids.Count -or $new.Count -ne $ids.Count) { return $false }
+    $moved = $false
+    for ($i=0; $i -lt $ids.Count; $i++) {
+        $pattern = '^' + [regex]::Escape($ids[$i]) + ':(\d+)-(\d+)$'
+        if ($old[$i] -notmatch $pattern) { return $false }
+        $left = [int]$Matches[1]
+        $right = [int]$Matches[2]
+        if ($new[$i] -notmatch $pattern) { return $false }
+        # Ignore jitter of one sample (12px).
+        if ([Math]::Abs($left - [int]$Matches[1]) -ge 24 -or
+            [Math]::Abs($right - [int]$Matches[2]) -ge 24) { $moved = $true }
+    }
+    return $moved
+}
+
+function Test-LayoutRetry([string]$Directory,[string]$Sample) {
+    $cases = @(Get-LayoutRetryCases)
+    if ($cases.Count -ne 12 -or @($cases.Mode | Sort-Object -Unique).Count -ne 12) { throw 'Retry cases' }
+    $dir = Join-Path $Directory 'layout09'
+    New-DistancePages $dir 8
+    if (@(Get-ChildItem -LiteralPath $dir -Filter '*.bmp').Count -ne 8) { throw 'Even pages' }
+    $ini = Join-Path $dir 'trial.ini'
+    foreach ($case in $cases) {
+        [IO.File]::WriteAllText($ini,($Sample + "`r`nDoorPage=0`r`nAuto1Page=0`r`n"),[Text.Encoding]::ASCII)
+        Set-DistanceProfile $ini $case
+        $lines = [IO.File]::ReadAllLines($ini)
+        foreach ($key in 'DoorPage','Auto1Page','Distance4') {
+            $value = if ($key -eq $case.Setting) { $case.Value } elseif ($key -eq 'Distance4') { 4 } else { 0 }
+            if ("$key=$value" -notin $lines) { throw "Retry profile: $key" }
+        }
+        if ("PageMode=$($case.Size)" -notin $lines -or "CMD$($case.Forward)=39" -notin $lines -or
+            "CMD$($case.Backward)=37" -notin $lines) { throw 'Retry commands' }
+    }
+    $door = $cases[1]
+    $mixed = $cases[5]
+    $a = '4:65-209/3:221-641'
+    $b = '4:209-365/3:377-641'
+    if ((Get-DistanceStatus $door Start '1' '') -ne 'Continue' -or
+        (Get-DistanceStatus $door Forward '2,1' '1') -ne 'Regrouped' -or
+        (Get-DistanceStatus $door Forward '3,2' '2,1') -ne 'Continue' -or
+        (Get-DistanceStatus $door Backward '2,1' '3,2') -ne 'Boundary' -or
+        (Get-DistanceStatus $mixed Forward '4,3' '4,3' $a $b) -ne 'Repositioned' -or
+        (Get-DistanceStatus $mixed Backward '4,3' '4,3' $b $a) -ne 'Repositioned' -or
+        (Get-DistanceStatus $mixed Forward '4,3' '4,3' $a $a) -ne 'Review' -or
+        (Get-DistanceStatus $mixed Forward '4,3' '4,3' $a '4:77-209/3:221-641') -ne 'Review' -or
+        (Get-DistanceStatus $mixed Forward '4,3' '4,3' $a '4:221-641') -ne 'Review' -or
+        (Get-DistanceStatus $mixed Forward '4,3' '6,5' $a $b) -ne 'Review' -or
+        (Get-DistanceStatus $cases[-1] Forward '1' '1') -ne 'NoChange') { throw 'Retry transitions' }
+    @('Mode,Phase,LeftToRight,Status,SampleX','layout09-shift2,Start,1,Continue,1:29-317',
+        'layout09-shift2,Forward,"2,1",Regrouped,2:29-317/1:329-617',
+        'layout09-shift2,Backward,"2,1",Boundary,2:29-317/1:329-617') |
+        Set-Content -LiteralPath (Join-Path $dir 'distance.csv') -Encoding UTF8
+    $path = Join-Path $dir 'test.zip'
+    Save-BatchReport $dir $path -RetryLayout
+    $summary = @(Import-Csv -LiteralPath (Join-Path $dir 'summary.csv'))
+    if ($summary.Count -ne 12 -or $summary[1].Result -ne 'FirstVisible' -or
+        $summary[1].LayoutChanges -ne '1' -or $summary[0].Result -ne 'Missing') { throw 'Retry results' }
+    $archive = [IO.Compression.ZipFile]::OpenRead($path)
+    try {
+        if (($archive.Entries.FullName -join '/') -ne 'summary.csv/distance.csv') { throw 'Retry ZIP' }
+    } finally { $archive.Dispose() }
 }
 
 function Get-LayoutBatchCases {
@@ -316,9 +403,10 @@ function Get-NextBatchCases {
     }
 }
 
-function Save-BatchReport([string]$Directory,[string]$Destination,[switch]$Layout) {
+function Save-BatchReport([string]$Directory,[string]$Destination,[switch]$Layout,[switch]$RetryLayout) {
     $names = @('summary.csv','distance.csv')
     $trials = @(Get-NextBatchCases)
+    if ($RetryLayout) { $trials = @(Get-LayoutRetryCases) }
     if ($Layout) {
         $trials = @(Get-LayoutBatchCases) + @(Get-LeftWheelCases)
         $names += 'spread-steps.csv'
@@ -343,12 +431,23 @@ function Save-BatchReport([string]$Directory,[string]$Destination,[switch]$Layou
             elseif ($rows[0].Phase -eq 'Start' -and $rows[-1].Phase -eq 'Backward' -and
                 $rows[-1].Status -eq 'Boundary' -and $rows[-1].LeftToRight -eq $rows[0].LeftToRight) {
                 $result = 'Returned'
+                if ($RetryLayout -and (Test-RangeShift $rows[0].LeftToRight $rows[0].SampleX $rows[-1].SampleX)) {
+                    $result = 'FirstVisible'
+                }
+            }
+            elseif ($RetryLayout -and $rows[-1].Phase -eq 'Backward' -and $rows[-1].Status -eq 'Boundary') {
+                $result = 'FirstVisible'
             }
         }
-        [pscustomobject]@{
+        $entry = [pscustomobject]@{
             Mode=$trial.Mode; Setting=$trial.Setting; Value=$trial.Value; Rows=$rows.Count
             FirstForward=$first; Result=$result; ScriptSHA256=$hash
         }
+        if ($RetryLayout) {
+            $changes = @($rows | Where-Object { $_.Status -in 'Regrouped','Repositioned' })
+            $entry | Add-Member -NotePropertyName LayoutChanges -NotePropertyValue $changes.Count
+        }
+        $entry
     }
     $summary | Export-Csv -LiteralPath (Join-Path $Directory 'summary.csv') -NoTypeInformation -Encoding UTF8
     $archive = [IO.Compression.ZipFile]::Open($Destination,[IO.Compression.ZipArchiveMode]::Create)
@@ -420,7 +519,10 @@ function Set-DistanceProfile([string]$Path,$Trial) {
     $raw = @(0,39,37,296,294,34,33,1063,1061,295,293)
     $changes = @{}
     if ($Trial.Size -eq 2) { $changes.PageMode = @(1,2) }
-    if ($Trial.Mode -like 'layout08-*' -and $Trial.Setting -in 'DoorPage','FirstHalfInsert','AutoPageChange','Auto1Page') {
+    if ($Trial.Mode -like 'layout09-*' -and $Trial.Setting -eq 'Distance4') {
+        $changes.Distance4 = @(4,$Trial.Value)
+    }
+    if ($Trial.Mode -like 'layout0[89]-*' -and $Trial.Setting -in 'DoorPage','FirstHalfInsert','AutoPageChange','Auto1Page') {
         $changes[$Trial.Setting] = @(0,$Trial.Value)
     }
     if ($Trial.Mode -like 'batch-*' -and $Trial.Value -ne $Trial.Old) {
@@ -435,14 +537,15 @@ function Set-DistanceProfile([string]$Path,$Trial) {
     if ($changes.Count) { Set-ProbeValues $Path $changes }
 }
 
-function Get-DistanceStatus($Trial,[string]$Phase,[string]$Hint,[string]$Previous) {
+function Get-DistanceStatus($Trial,[string]$Phase,[string]$Hint,[string]$Previous,
+    [string]$PreviousX='',[string]$CurrentX='') {
     if ($Hint -notmatch '^\d{1,2}(,\d{1,2})?$') { return 'Review' }
     $pages = @($Hint.Split(',') | ForEach-Object { [int]$_ } | Sort-Object)
     if ($pages.Count -gt $Trial.Size -or $pages[0] -lt 1 -or $pages[-1] -gt $Trial.Count -or
         ($pages.Count -eq 2 -and $pages[1]-$pages[0] -ne 1)) { return 'Review' }
     if ($Phase -eq 'Start') {
         if ($Trial.Mode -like 'layout08-left*' -and ($Previous -ne '2,1' -or $Hint -ne '1,2')) { return 'Review' }
-        if ($Trial.Mode -like 'layout08-*' -and $Trial.Setting -in 'DoorPage','FirstHalfInsert' -and $Hint -eq '1') {
+        if ($Trial.Mode -like 'layout0[89]-*' -and $Trial.Setting -in 'DoorPage','FirstHalfInsert' -and $Hint -eq '1') {
             return 'Continue'
         }
         if ($pages[0] -eq 1 -and $pages.Count -eq $Trial.Size) { return 'Continue' }
@@ -451,7 +554,11 @@ function Get-DistanceStatus($Trial,[string]$Phase,[string]$Hint,[string]$Previou
     if ($Trial.Mode -like 'layout08-left*' -and $pages.Count -eq 2 -and $Hint -ne ($pages -join ',')) { return 'Review' }
     if ($Previous -notmatch '^\d{1,2}(,\d{1,2})?$') { return 'Review' }
     $before = @($Previous.Split(',') | ForEach-Object { [int]$_ } | Sort-Object)
-    if ($Trial.Mode -like 'layout08-tiny*' -and $Hint -eq $Previous) { return 'NoChange' }
+    if ($Trial.Mode -like 'layout09-shift*' -and $Phase -eq 'Forward' -and
+        $Previous -eq '1' -and $Hint -eq '2,1') { return 'Regrouped' }
+    if ($Trial.Mode -like 'layout09-mixed*' -and $Hint -eq $Previous -and
+        (Test-RangeShift $Hint $PreviousX $CurrentX)) { return 'Repositioned' }
+    if ($Trial.Mode -like 'layout0[89]-tiny*' -and $Hint -eq $Previous) { return 'NoChange' }
     # Stop on unchanged/ambiguous/opposite movement; never infer the movement formula.
     # At a known endpoint, stop before issuing another input (which could switch folders).
     if ($Phase -eq 'Forward') {
@@ -466,13 +573,15 @@ function Get-DistanceStatus($Trial,[string]$Phase,[string]$Hint,[string]$Previou
 
 function Invoke-DistanceTrial([IntPtr]$Window,[string]$Directory,$Trial,[string]$Report) {
     $previous = ''
+    $previousX = ''
     $step = 0
     if ($Trial.Mode -like 'layout08-left*') {
         $previous = Save-Frame $Window (Join-Path $Directory 'before-direction.png') -Distance
         if ($previous -eq '2,1') { [OriginalProbe]::Press($Window,220) }
     }
     foreach ($phase in 'Start','Forward','Backward') {
-        $limit = if ($phase -eq 'Start') { 1 } elseif ($Trial.Mode -like 'batch-*' -or $Trial.Mode -like 'layout08-*') { 8 } else { 5 }
+        $limit = if ($phase -eq 'Start') { 1 } elseif ($Trial.Mode -like 'layout09-*') { 16 }
+                 elseif ($Trial.Mode -like 'batch-*' -or $Trial.Mode -like 'layout08-*') { 8 } else { 5 }
         foreach ($n in 1..$limit) {
             if ([OriginalProbe]::GetForegroundWindow() -ne $Window) { throw 'Viewer lost focus' }
             $key = if ($phase -eq 'Forward') { 39 } elseif ($phase -eq 'Backward') { 37 } else { 0 }
@@ -482,7 +591,8 @@ function Invoke-DistanceTrial([IntPtr]$Window,[string]$Directory,$Trial,[string]
             $file = '{0:D2}-{1}.png' -f $step,$phase
             $bounds = @{}
             $hint = Save-Frame $Window (Join-Path $Directory $file) -Distance -Bounds $bounds
-            $status = Get-DistanceStatus $Trial $phase $hint $previous
+            $status = Get-DistanceStatus $Trial $phase $hint $previous $previousX $bounds.Samples
+            $previousX = $bounds.Samples
             [pscustomobject]@{
                 Mode=$Trial.Mode; Count=$Trial.Count; Size=$Trial.Size; Step=$step; Phase=$phase
                 Command=$command; Key=$key; Before=$previous; LeftToRight=$hint; Status=$status
@@ -546,6 +656,7 @@ CMD12=36
     $raw = @(0,39,37,296,294,34,33,1063,1061,295,293)
     Test-NextBatch $Directory $sample
     Test-LayoutBatch $Directory $sample
+    Test-LayoutRetry $Directory $sample
     $file = Join-Path $Directory 'distance.ini'
     foreach ($case in $cases) {
         [IO.File]::WriteAllText($file,$sample,[Text.Encoding]::ASCII)
@@ -1451,7 +1562,9 @@ function Invoke-OriginalStudy([string]$Root,[bool]$LayoutSweep,[bool]$WheelSweep
     $steps = 'Start','Right','Right','Left','Home','Down','Up','Home','PgDn','PgUp','Home','Space','Right','Right','Right','Left','End','Home'
     $variablePage = if ($FollowUp) { 6 } else { 5 }
     $opening = $StartupLayout -or $FollowUp
-    $cases = if ($LayoutBatch -and $DistanceSweep) {
+    $cases = if ($LayoutRetry) {
+        Get-LayoutRetryCases
+    } elseif ($LayoutBatch -and $DistanceSweep) {
         Get-LayoutBatchCases
     } elseif ($LayoutBatch -and $SpreadSteps) {
         Get-LeftWheelCases
@@ -1491,7 +1604,7 @@ function Invoke-OriginalStudy([string]$Root,[bool]$LayoutSweep,[bool]$WheelSweep
     }
     $completed = 0
     foreach ($case in $cases) {
-        if ($NextBatch -or $LayoutBatch) {
+        if ($NextBatch -or $LayoutBatch -or $LayoutRetry) {
             $completed++
             Write-Host "[$completed/$($cases.Count)] $($case.Mode)"
         }
@@ -1503,7 +1616,7 @@ function Invoke-OriginalStudy([string]$Root,[bool]$LayoutSweep,[bool]$WheelSweep
             New-WheelPages $pages 6 $case.Width
         }
         if ($DistanceSweep) {
-            $mixed = $LayoutBatch -and $case.Mixed
+            $mixed = ($LayoutBatch -or $LayoutRetry) -and $case.Mixed
             $pages = Join-Path $root "distance-pages-$($case.Count)"
             if ($mixed) { $pages += '-mixed' }
             if (!(Test-Path -LiteralPath $pages)) { New-DistancePages $pages $case.Count $mixed }
@@ -1626,7 +1739,7 @@ function Invoke-OriginalStudy([string]$Root,[bool]$LayoutSweep,[bool]$WheelSweep
             } | Export-Csv (Join-Path $root 'layout.csv') -NoTypeInformation -Append -Encoding UTF8
         }
     }
-    if ($NextBatch -or $LayoutBatch) { return }
+    if ($NextBatch -or $LayoutBatch -or $LayoutRetry) { return }
     elseif ($DistanceSweep) { Write-Host 'Review distance.csv and PNGs.' }
     elseif ($Controls) { Write-Host 'Review controls.csv and PNGs.' }
     elseif ($GestureSweep) { Write-Host 'Review gesture.csv and PNGs.' }
@@ -1641,7 +1754,7 @@ function Invoke-OriginalStudy([string]$Root,[bool]$LayoutSweep,[bool]$WheelSweep
     else { Write-Host 'Captured both profiles. Review frames.csv and PNGs.' }
 }
 
-if ($NextBatch -or $LayoutBatch) {
+if ($NextBatch -or $LayoutBatch -or $LayoutRetry) {
     $DistanceSweep = $true
     $target = Join-Path $PSScriptRoot ('MMN-results-' + [guid]::NewGuid().ToString('N') + '.zip')
     try {
@@ -1653,7 +1766,7 @@ if ($NextBatch -or $LayoutBatch) {
             Invoke-OriginalStudy $root $false $true $false
         }
     } finally {
-        if (Test-Path -LiteralPath $root) { Save-BatchReport $root $target -Layout:$LayoutBatch }
+        if (Test-Path -LiteralPath $root) { Save-BatchReport $root $target -Layout:$LayoutBatch -RetryLayout:$LayoutRetry }
     }
 } elseif ($FollowUp) {
     Invoke-OriginalStudy $root $true $false $false
