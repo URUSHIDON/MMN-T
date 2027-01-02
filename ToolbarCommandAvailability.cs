@@ -18,8 +18,10 @@ namespace MangaMeeyaNext
                 "ToggleMenuBar" or "ToggleToolBar" or "ToggleFullScreen" or
                     "ToggleSpreadMode" or "ToggleReadingDirection" or "ToggleCoverAlone" or
                     "MinimizeWindow" or "MaximizeWindow" => true,
-                "PreviousPage" => hasImages && currentIndex > 0,
-                "NextPage" => hasImages && currentIndex < imageCount - 1,
+                "PreviousPage" or "ShiftImageBackward" or "PageJumpBackward" or
+                "FixedImageBackward" or "RatioImageBackward" => hasImages && currentIndex > 0,
+                "NextPage" or "ShiftImageForward" or "PageJumpForward" or
+                "FixedImageForward" or "RatioImageForward" => currentIndex >= 0 && currentIndex < imageCount - 1,
                 "FirstPage" => hasImages && currentIndex > 0,
                 "LastPage" => hasImages && currentIndex < imageCount - 1,
                 "GoToPage" or "ShowThumbnails" => hasImages,

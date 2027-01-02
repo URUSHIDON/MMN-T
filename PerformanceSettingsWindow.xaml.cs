@@ -14,7 +14,10 @@ public sealed record PerformanceSettingsValues(
     string DecodeTemporaryDirectory,
     int FixedMoveSmallPages,
     int FixedMoveMediumPages,
-    int FixedMoveLargePages);
+    int FixedMoveLargePages,
+    int PageJumpPages,
+    int FixedImagePages,
+    int RatioDivisions);
 
 public partial class PerformanceSettingsWindow : Window
 {
@@ -31,6 +34,9 @@ public partial class PerformanceSettingsWindow : Window
         FixedMoveSmallTextBox.Text = settings.FixedMoveSmallPages.ToString(CultureInfo.CurrentCulture);
         FixedMoveMediumTextBox.Text = settings.FixedMoveMediumPages.ToString(CultureInfo.CurrentCulture);
         FixedMoveLargeTextBox.Text = settings.FixedMoveLargePages.ToString(CultureInfo.CurrentCulture);
+        PageJumpPagesBox.Text = settings.PageJumpPages.ToString(CultureInfo.CurrentCulture);
+        FixedImagePagesBox.Text = settings.FixedImagePages.ToString(CultureInfo.CurrentCulture);
+        RatioDivisionsBox.Text = settings.RatioDivisions.ToString(CultureInfo.CurrentCulture);
         DoublePrefetchCheckBox.IsChecked = settings.DoublePrefetchInSpreadMode;
         DecodeTemporaryDirectoryTextBox.Text = settings.DecodeTemporaryDirectory;
         UpdateCacheModeInputs();
@@ -80,9 +86,12 @@ public partial class PerformanceSettingsWindow : Window
             return;
         }
 
-        if (!TryReadFixedMoveCount(FixedMoveSmallTextBox.Text, "小", out int fixedSmall) ||
-            !TryReadFixedMoveCount(FixedMoveMediumTextBox.Text, "中", out int fixedMedium) ||
-            !TryReadFixedMoveCount(FixedMoveLargeTextBox.Text, "大", out int fixedLarge))
+        if (!TryReadFixedMoveCount(FixedMoveSmallTextBox.Text, "固定移動・小", out int fixedSmall) ||
+            !TryReadFixedMoveCount(FixedMoveMediumTextBox.Text, "固定移動・中", out int fixedMedium) ||
+            !TryReadFixedMoveCount(FixedMoveLargeTextBox.Text, "固定移動・大", out int fixedLarge) ||
+            !TryReadFixedMoveCount(PageJumpPagesBox.Text, "ページ単位移動", out int pageJumpPages) ||
+            !TryReadFixedMoveCount(FixedImagePagesBox.Text, "固定枚数移動", out int fixedImagePages) ||
+            !TryReadFixedMoveCount(RatioDivisionsBox.Text, "割合移動の分割数", out int ratioDivisions))
             return;
 
         string temporaryDirectory;
@@ -106,7 +115,10 @@ public partial class PerformanceSettingsWindow : Window
             temporaryDirectory,
             fixedSmall,
             fixedMedium,
-            fixedLarge);
+            fixedLarge,
+            pageJumpPages,
+            fixedImagePages,
+            ratioDivisions);
         DialogResult = true;
     }
 
@@ -116,7 +128,7 @@ public partial class PerformanceSettingsWindow : Window
             count >= 1 && count <= 1000)
             return true;
 
-        ShowValidationError($"固定移動・{sizeName}の枚数は1～1000の整数で入力してください。");
+        ShowValidationError($"{sizeName}の値は1～1000の整数で入力してください。");
         return false;
     }
 
