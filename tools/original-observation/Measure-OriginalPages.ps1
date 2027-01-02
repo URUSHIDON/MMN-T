@@ -28,13 +28,17 @@ public static class OriginalProbe {
     [DllImport("user32.dll")] public static extern uint GetDpiForWindow(IntPtr w);
     [DllImport("user32.dll")] public static extern uint MapVirtualKey(uint key, uint type);
     [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr w, uint msg, IntPtr key, IntPtr data);
+    public static IntPtr WheelParam(int delta) {
+        if (delta != -120 && delta != 120) throw new ArgumentOutOfRangeException("delta");
+        return (IntPtr)(delta << 16);
+    }
     public static void Wheel(IntPtr window, int delta) {
         Rect area;
         if (GetForegroundWindow() != window || !GetWindowRect(window, out area))
             throw new InvalidOperationException("Viewer lost focus");
         int x = (area.Left + area.Right) / 2, y = (area.Top + area.Bottom) / 2;
         int point = (x & 65535) | (y << 16);
-        if (!PostMessage(window, 0x020A, (IntPtr)(delta << 16), (IntPtr)point))
+        if (!PostMessage(window, 0x020A, WheelParam(delta), (IntPtr)point))
             throw new InvalidOperationException("Wheel message failed");
     }
     [StructLayout(LayoutKind.Sequential)]
@@ -81,7 +85,7 @@ public static class OriginalProbe {
         }
         return Math.Round(gap, 2);
     }
-    public static bool CenterInput(IntPtr window, bool click) {
+    public static bool CenterInput(IntPtr window, bool click, int delta) {
         Rect rect;
         if (GetForegroundWindow() != window || !GetWindowRect(window, out rect))
             throw new InvalidOperationException("Viewer lost focus");
@@ -94,7 +98,7 @@ public static class OriginalProbe {
                 !PostMessage(target, 0x204, (IntPtr)2, Pack(p)) ||
                 !PostMessage(target, 0x205, IntPtr.Zero, Pack(p)))
                 throw new InvalidOperationException("Click failed");
-        } else if (!PostMessage(target, 0x20A, (IntPtr)(-120 << 16), Pack(p))) {
+        } else if (!PostMessage(target, 0x20A, WheelParam(delta), Pack(p))) {
             throw new InvalidOperationException("Wheel failed");
         }
         return target != window;
@@ -244,7 +248,8 @@ function Invoke-WheelTrial([IntPtr]$Window,[string]$Directory,[string]$Mode,[str
     $delta = 0
     for ($i=0; $i -le 32; $i++) {
         $sent = $clock.ElapsedMilliseconds
-        if ($i) { [OriginalProbe]::Wheel($Window,$delta) }
+        $child = $null
+        if ($i) { $child = [OriginalProbe]::CenterInput($Window,$false,$delta) }
         Start-Sleep -Milliseconds 800
         $file = '{0:D2}.png' -f $i
         $pos = Save-Frame $Window (Join-Path $Directory $file) -Wheel
@@ -259,6 +264,7 @@ function Invoke-WheelTrial([IntPtr]$Window,[string]$Directory,[string]$Mode,[str
         if (!$pos) { $rowPosition = [pscustomobject]@{Page=$null; First=$null; Last=$null} }
         [pscustomobject]@{
             Mode=$Mode; Lines=$lines; Step=$i; SentMs=$sent; Delta=$delta; File=$file
+            CenterIsChild=$child
             Page=$rowPosition.Page; First=$rowPosition.First; Last=$rowPosition.Last
             Still=$still; Next=$next; Dpi=[OriginalProbe]::GetDpiForWindow($Window)
         } | Export-Csv $Report -NoTypeInformation -Append -Encoding UTF8
@@ -270,6 +276,10 @@ function Invoke-WheelTrial([IntPtr]$Window,[string]$Directory,[string]$Mode,[str
 }
 
 function Test-WheelProbe([string]$Directory) {
+    foreach ($delta in -120,120) {
+        $packed = [OriginalProbe]::WheelParam($delta).ToInt32()
+        if (($packed -shr 16) -ne $delta -or ($packed -band 65535) -ne 0) { throw 'Wheel encoding' }
+    }
     New-WheelPages $Directory
     foreach ($page in 1,2) {
         $bmp = [Drawing.Bitmap]::new((Join-Path $Directory "0$page.bmp"))
@@ -337,8 +347,8 @@ function Invoke-InputControl([IntPtr]$Window,[string]$Directory,[string]$Mode,[s
             switch ($action) {
                 'Key' { [OriginalProbe]::Press($Window,39) }
                 'WheelMain' { [OriginalProbe]::Wheel($Window,-120) }
-                'WheelCenter' { $child = [OriginalProbe]::CenterInput($Window,$false) }
-                'Click' { $child = [OriginalProbe]::CenterInput($Window,$true) }
+                'WheelCenter' { $child = [OriginalProbe]::CenterInput($Window,$false,-120) }
+                'Click' { $child = [OriginalProbe]::CenterInput($Window,$true,0) }
                 'Drag' { [void][OriginalProbe]::DragRight($Window,0) }
             }
             Start-Sleep -Milliseconds 800
