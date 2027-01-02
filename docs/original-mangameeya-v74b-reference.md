@@ -315,7 +315,7 @@ AutoDispの式は、変数・演算子・評価順・条件が同時成立した
 | 11 | 読込形式 | 入れ子書庫、PDF、Susie、破損時の実際の対応範囲を確認する。[ローダー監査](original-loader-loupe-background-audit.md) |
 | 12 | 再生・外部連携 | スライドショー、再生リスト、起動オプション、トレイ、外部連携の詳細確認が残る。[再生監査](original-playback-playlist-format-audit.md)・[外部連携監査](original-text-print-external-audit.md)・[トレイ監査](original-window-state-tray-audit.md) |
 
-見開きの往復と標準設定でのページ移動量は採取済み。[スクロール監査](original-scroll-config-audit.md)と[ページ移動監査](original-page-navigation-audit.md)を参照。観察07は12条件すべて先頭表示へ復帰した。
+見開きの往復と標準設定でのページ移動量は採取済み。[スクロール監査](original-scroll-config-audit.md)と[ページ移動監査](original-page-navigation-audit.md)を参照。観察07は12条件すべて先頭表示へ復帰した。次の観察08は少数画像・扉と先頭白紙・横長混在・左右切替の20条件を一括実行する。手順はページ移動監査第8節に記載。
 
 観察記録は次の形式で残す:
 
