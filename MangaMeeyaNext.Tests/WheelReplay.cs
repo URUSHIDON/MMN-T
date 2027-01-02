@@ -1,0 +1,193 @@
+using System.Diagnostics;
+using System.IO;
+using System.Windows;
+using System.Windows.Input;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+using System.Windows.Threading;
+
+namespace MangaMeeyaNext.Tests;
+
+// Run only on a disposable hosted Windows runner. No desktop input, original binary or user images.
+internal static class WheelReplay
+{
+    private readonly record struct Position(int Page, int First, int Last);
+    private static readonly Position Bottom = new(1, 132, 191);
+    private static readonly Position Top = new(2, 0, 59);
+    private static readonly Position Advanced = new(2, 15, 74);
+
+    public static void Run()
+    {
+        string appData = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
+        string config = Path.Combine(appData, "MangaMeeyaNext");
+        if (string.IsNullOrEmpty(appData) || Directory.Exists(config))
+            throw new InvalidOperationException("既存設定を使用せず、空のCI環境でのみ実行してください。");
+
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(90));
+        var dispatcher = Dispatcher.CurrentDispatcher;
+        Exception? failure = null;
+        _ = dispatcher.InvokeAsync(async () =>
+        {
+            try
+            {
+                await ReplayAsync(config, timeout.Token);
+            }
+            catch (Exception ex) { failure = ex; }
+            finally { dispatcher.BeginInvokeShutdown(DispatcherPriority.Background); }
+        });
+        Dispatcher.Run();
+        if (failure != null) System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(failure).Throw();
+    }
+
+    private static async Task ReplayAsync(string config, CancellationToken token)
+    {
+        string folder = Directory.CreateTempSubdirectory("mmn-wheel-").FullName;
+        Directory.CreateDirectory(config);
+        try
+        {
+            new AppSettings { SpreadMode = false, SusieLoaderMode = SusieLoaderMode.StandardOnly }.Save();
+            new KeyConfigSettings { WheelUpAction = "ScrollPrevious", WheelDownAction = "ScrollNext" }.Save();
+            for (int page = 1; page <= 3; page++) WriteBands(folder, page);
+
+            var window = new MainWindow { ShowActivated = false, ShowInTaskbar = false };
+            var closed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            window.Closed += (_, _) => closed.TrySetResult();
+            window.ImageViewport.Width = 640;
+            window.ImageViewport.Height = 480;
+            window.Show();
+            try
+            {
+                window.ExecuteCommand("OriginalSize");
+                // Reuse actual edge input intervals from boundary.csv. Only the fourth interval
+                // is compared across smooth settings. No intermediate capture during the burst.
+                await TrialAsync(window, folder, [116, 100], Top, token);
+                await TrialAsync(window, folder, [116, 108, 180], Top, token);
+                await TrialAsync(window, folder, [115, 108, 219], Advanced, token);
+            }
+            finally
+            {
+                window.Close();
+                await closed.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            }
+        }
+        finally
+        {
+            Directory.Delete(folder, true);
+            Directory.Delete(config, true);
+        }
+    }
+
+    private static async Task TrialAsync(MainWindow window, string folder, int[] intervals,
+        Position reference, CancellationToken token)
+    {
+        window.LoadImagesFromFolder(folder, null);
+        for (int i = 0; Read(window) != new Position(1, 0, 59); i++)
+        {
+            if (i >= 200)
+                throw new TimeoutException($"初期表示を検出できません: {Read(window)}, {window.CurrentImage.Width}x{window.CurrentImage.Height}, {window.ImageViewport.ActualHeight}");
+            await Task.Delay(50, token);
+        }
+
+        for (int i = 1; i <= 9; i++)
+        {
+            Send(window, -120);
+            await Task.Delay(800, token);
+            int first = Math.Min(132, 15 * i);
+            Expect(window, new Position(1, first, first + 59), $"approach {i}");
+        }
+
+        var watch = Stopwatch.StartNew();
+        var sent = new List<double>();
+        for (int i = 0; i <= intervals.Length; i++)
+        {
+            if (i > 0)
+            {
+                double target = sent[^1] + intervals[i - 1];
+                double wait = target - watch.Elapsed.TotalMilliseconds;
+                if (wait > 20) await Task.Delay((int)wait - 20, token);
+                while (watch.Elapsed.TotalMilliseconds < target)
+                {
+                    token.ThrowIfCancellationRequested();
+                    await Dispatcher.Yield(DispatcherPriority.Background);
+                }
+            }
+            sent.Add(watch.Elapsed.TotalMilliseconds);
+            Send(window, -120);
+        }
+        await Task.Delay(800, token);
+        var actual = Read(window);
+        double gap = sent[^1] - sent[^2];
+        bool control = intervals.Length == 2;
+        bool onTime = sent.Zip(sent.Skip(1), (a, b) => b - a)
+            .Zip(intervals, (measured, target) => Math.Abs(measured - target) <= 3).All(x => x);
+        string comparison = !onTime ? "timing-review" : actual == reference ? "match" : "difference";
+        Console.WriteLine(FormattableString.Invariant(
+            $"wheel-replay shots={sent.Count} target={intervals[^1]}ms actual={gap:F2}ms original={reference} next={actual} comparison={comparison}"));
+        if (actual != Top && (control || actual != Advanced))
+            throw new InvalidOperationException($"ページ送り後の表示範囲が不正です: {actual}");
+
+        if (actual == Advanced)
+        {
+            Send(window, 120);
+            Expect(window, Top, "return to top");
+        }
+        for (int i = 1; i <= 3; i++)
+        {
+            Send(window, 120);
+            await Task.Delay(800, token);
+            Expect(window, i == 3 ? Bottom : Top, $"back {i}");
+        }
+    }
+
+    private static void Send(MainWindow window, int delta)
+    {
+        var input = new MouseWheelEventArgs(Mouse.PrimaryDevice, Environment.TickCount, delta)
+        {
+            RoutedEvent = Mouse.MouseWheelEvent
+        };
+        window.ImageViewport.RaiseEvent(input);
+        if (!input.Handled) throw new InvalidOperationException("ホイール未処理");
+    }
+
+    private static void Expect(MainWindow window, Position expected, string step)
+    {
+        var actual = Read(window);
+        if (actual != expected)
+            throw new InvalidOperationException($"{step}: expected {expected}, got {actual}");
+    }
+
+    private static Position? Read(MainWindow window)
+    {
+        var view = window.ImageViewport;
+        view.UpdateLayout();
+        var bitmap = new RenderTargetBitmap(640, 480, 96, 96, PixelFormats.Pbgra32);
+        bitmap.Render(view);
+        byte[] pixels = new byte[480 * 4];
+        bitmap.CopyPixels(new Int32Rect(320, 0, 1, 480), pixels, 4, 0);
+        int page = pixels[2] switch { 97 => 1, 177 => 2, 217 => 3, _ => 0 };
+        if (page == 0) return null;
+        for (int y = 0; y < 480; y++)
+        {
+            int i = y * 4;
+            if (pixels[i] != 149 || pixels[i + 1] != pixels[1] + y / 8 || pixels[i + 2] != pixels[2])
+                return null;
+        }
+        return new Position(page, pixels[1], pixels[^3]);
+    }
+
+    private static void WriteBands(string folder, int page)
+    {
+        byte[] pixels = new byte[320 * 1536 * 3];
+        for (int i = 0; i < pixels.Length; i += 3)
+        {
+            pixels[i] = 149;
+            pixels[i + 1] = (byte)(i / (320 * 3 * 8));
+            pixels[i + 2] = (byte)(page == 3 ? 217 : 17 + 80 * page);
+        }
+        var image = BitmapSource.Create(320, 1536, 96, 96, PixelFormats.Bgr24, null, pixels, 320 * 3);
+        var encoder = new BmpBitmapEncoder();
+        encoder.Frames.Add(BitmapFrame.Create(image));
+        using var stream = File.Create(Path.Combine(folder, $"{page:D2}.bmp"));
+        encoder.Save(stream);
+    }
+}

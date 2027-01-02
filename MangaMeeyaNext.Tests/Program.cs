@@ -19,6 +19,10 @@ internal static class Program
     [STAThread]
     private static async Task Main()
     {
+        if (Environment.GetEnvironmentVariable("GITHUB_ACTIONS") == "true" &&
+            Environment.GetEnvironmentVariable("RUNNER_ENVIRONMENT") == "github-hosted")
+            RunOnSta("原版のホイール時系列をMainWindowで再生し表示位置と往復を確認", WheelReplay.Run);
+
         Run("縦スクロールの割り当ては既定を変えず、通常と兼用を混在できる", () =>
         {
             var keys = new KeyConfigSettings();

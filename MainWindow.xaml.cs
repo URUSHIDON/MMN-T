@@ -933,7 +933,7 @@ namespace MangaMeeyaNext
             RefreshToolBar();
         }
 
-        private async void LoadImagesFromFolder(string folderPath, string? selectedFile)
+        internal async void LoadImagesFromFolder(string folderPath, string? selectedFile)
         {
             if (_closeCleanupStarted) return;
 
@@ -2097,7 +2097,7 @@ namespace MangaMeeyaNext
             }
         }
 
-        private void ExecuteCommand(string? command)
+        internal void ExecuteCommand(string? command)
         {
             if (command != null && VerticalScrollHost.IsScrollCommand(command))
             {
