@@ -86,7 +86,7 @@ internal static class WheelReplay
             if (i >= 200)
             {
                 var diagnostic = new RenderTargetBitmap(640, 480, 96, 96, PixelFormats.Pbgra32);
-                diagnostic.Render(window.ImageViewport);
+                diagnostic.Render(window.ImageViewport.Child);
                 var sample = new byte[64];
                 diagnostic.CopyPixels(new Int32Rect(320, 0, 1, 16), sample, 4, 0);
                 Console.WriteLine($"wheel-probe pixels={Convert.ToHexString(sample)}");
@@ -168,7 +168,10 @@ internal static class WheelReplay
         var view = window.ImageViewport;
         view.UpdateLayout();
         var bitmap = new RenderTargetBitmap(640, 480, 96, 96, PixelFormats.Pbgra32);
-        bitmap.Render(view);
+        // RenderTargetBitmap includes the root visual's parent-relative offset.
+        // The border sits below the menus; its child fills the border at (0,0).
+        // The bitmap bounds provide the same 640 x 480 clip as the border.
+        bitmap.Render(view.Child);
         byte[] pixels = new byte[480 * 4];
         bitmap.CopyPixels(new Int32Rect(320, 0, 1, 480), pixels, 4, 0);
         // BMP stores integer pixels per metre. WPF can interpolate band edges at
