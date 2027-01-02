@@ -413,6 +413,108 @@ internal static class Program
             Equal(1000, PageMovementDelta.Accumulate(999, 10));
             Equal(-1000, PageMovementDelta.Accumulate(-999, -10));
         });
+        Run("原版観察06・07の全32条件を画像番号と表示範囲で照合する", () =>
+        {
+            int frames = 0;
+            void Replay(int count, bool spread, int id, int value, int forwardSteps, string observations)
+            {
+                var settings = new AppSettings();
+                string prefix = id switch
+                {
+                    1 => "Normal", 3 => "ShiftImage", 5 => "PageJump", 7 => "FixedImage", 9 => "RatioImage",
+                    _ => throw new ArgumentOutOfRangeException(nameof(id))
+                };
+                if (id == 5) settings.PageJumpPages = value;
+                if (id == 7) settings.FixedImagePages = value;
+                if (id == 9) settings.RatioDivisions = value;
+                int current = 0;
+                int step = 0;
+                foreach (string expected in observations.Split(' '))
+                {
+                    if (step > 0)
+                    {
+                        bool forward = step <= forwardSteps;
+                        if (id == 1)
+                            current = forward
+                                ? DisplayLayoutPlanner.FindNextStartIndex(count, current, spread, false, _ => false)
+                                : DisplayLayoutPlanner.FindPreviousStartIndex(count, current, spread, false, _ => false);
+                        else
+                            current = ImagePageMove.Target(prefix + (forward ? "Forward" : "Backward"),
+                                current, count, spread, settings) ?? throw new InvalidOperationException(prefix);
+                    }
+                    int end = DisplayLayoutPlanner.GetDisplayEndIndex(count, current, spread, false, _ => false);
+                    Equal(expected, end == current ? $"{current + 1}" : $"{end + 1},{current + 1}");
+                    step++;
+                    frames++;
+                }
+            }
+            // 左から右の画像番号。先頭を含め、実測の往路と復路を順に記録。
+            Replay(41, false, 1, 1, 5, "1 2 3 4 5 6 5 4 3 2 1");
+            Replay(41, false, 3, 1, 5, "1 2 3 4 5 6 5 4 3 2 1");
+            Replay(41, false, 5, 5, 5, "1 6 11 16 21 26 21 16 11 6 1");
+            Replay(41, false, 7, 30, 2, "1 31 41 11 1");
+            Replay(41, false, 9, 4, 4, "1 11 21 31 41 31 21 11 1");
+            Replay(41, true, 1, 1, 5, "2,1 4,3 6,5 8,7 10,9 12,11 10,9 8,7 6,5 4,3 2,1");
+            Replay(41, true, 3, 1, 5, "2,1 3,2 4,3 5,4 6,5 7,6 6,5 5,4 4,3 3,2 2,1");
+            Replay(41, true, 5, 5, 4, "2,1 12,11 22,21 32,31 41 32,31 22,21 12,11 2,1");
+            Replay(41, true, 7, 30, 2, "2,1 32,31 41 12,11 2,1");
+            Replay(41, true, 9, 4, 4, "2,1 12,11 22,21 32,31 41 32,31 22,21 12,11 2,1");
+            Replay(42, false, 1, 1, 5, "1 2 3 4 5 6 5 4 3 2 1");
+            Replay(42, false, 3, 1, 5, "1 2 3 4 5 6 5 4 3 2 1");
+            Replay(42, false, 5, 5, 5, "1 6 11 16 21 26 21 16 11 6 1");
+            Replay(42, false, 7, 30, 2, "1 31 42 12 1");
+            Replay(42, false, 9, 4, 5, "1 11 21 31 41 42 32 22 12 2 1");
+            Replay(42, true, 1, 1, 5, "2,1 4,3 6,5 8,7 10,9 12,11 10,9 8,7 6,5 4,3 2,1");
+            Replay(42, true, 3, 1, 5, "2,1 3,2 4,3 5,4 6,5 7,6 6,5 5,4 4,3 3,2 2,1");
+            Replay(42, true, 5, 5, 4, "2,1 12,11 22,21 32,31 42,41 32,31 22,21 12,11 2,1");
+            Replay(42, true, 7, 30, 2, "2,1 32,31 42 13,12 2,1");
+            Replay(42, true, 9, 4, 4, "2,1 12,11 22,21 32,31 42,41 32,31 22,21 12,11 2,1");
+            Replay(39, false, 9, 4, 5, "1 10 19 28 37 39 30 21 12 3 1");
+            Replay(40, false, 9, 4, 4, "1 11 21 31 40 30 20 10 1");
+            Replay(41, false, 9, 3, 4, "1 14 27 40 41 28 15 2 1");
+            Replay(42, false, 9, 5, 6, "1 9 17 25 33 41 42 34 26 18 10 2 1");
+            Replay(42, false, 5, 7, 6, "1 8 15 22 29 36 42 35 28 21 14 7 1");
+            Replay(42, false, 7, 15, 3, "1 16 31 42 27 12 1");
+            Replay(39, true, 9, 4, 5, "2,1 11,10 20,19 29,28 38,37 39 31,30 22,21 13,12 4,3 2,1");
+            Replay(40, true, 9, 4, 4, "2,1 12,11 22,21 32,31 40 31,30 21,20 11,10 2,1");
+            Replay(41, true, 9, 3, 3, "2,1 15,14 28,27 41,40 28,27 15,14 2,1");
+            Replay(42, true, 9, 5, 5, "2,1 10,9 18,17 26,25 34,33 42,41 34,33 26,25 18,17 10,9 2,1");
+            Replay(42, true, 5, 7, 3, "2,1 16,15 30,29 42 29,28 15,14 2,1");
+            Replay(42, true, 7, 15, 3, "2,1 17,16 32,31 42 28,27 13,12 2,1");
+            Equal(300, frames);
+        });
+
+        Run("画像番号移動の互換設定・割り当て・端の停止", () =>
+        {
+            var settings = System.Text.Json.JsonSerializer.Deserialize<AppSettings>("{}")!;
+            Equal(5, settings.PageJumpPages);
+            Equal(30, settings.FixedImagePages);
+            Equal(4, settings.RatioDivisions);
+            Equal<int?>(1, ImagePageMove.Target("RatioImageForward", 0, 2, true, settings));
+            Equal<int?>(null, ImagePageMove.Target("NextPage", 0, 2, true, settings));
+            Equal<int?>(null, ImagePageMove.Target("FixedImageForward", -1, 0, false, settings));
+            foreach (string prefix in new[] { "ShiftImage", "PageJump", "FixedImage", "RatioImage" })
+            foreach (string direction in new[] { "Forward", "Backward" })
+            {
+                string id = prefix + direction;
+                Equal(true, CommandCatalog.Find(id) is { IsImplemented: true, CanAssignToKeyboard: true,
+                    CanAssignToPointer: true, CanShowInToolbar: true, DefaultKeyGestures: "" });
+                int edge = direction == "Forward" ? 9 : 0;
+                Equal(false, ToolbarCommandAvailability.IsEnabled(id, edge, 10));
+                Equal(true, ToolbarCommandAvailability.IsEnabled(id, 4, 10));
+                Equal<int?>(edge, ImagePageMove.Target(id, edge, 10, true, settings));
+            }
+            settings.PageJumpPages = 0;
+            settings.FixedImagePages = 1234;
+            settings.RatioDivisions = 7;
+            settings.Normalize();
+            var restored = System.Text.Json.JsonSerializer.Deserialize<AppSettings>(
+                System.Text.Json.JsonSerializer.Serialize(settings))!;
+            Equal(1, restored.PageJumpPages);
+            Equal(1000, restored.FixedImagePages);
+            Equal(7, restored.RatioDivisions);
+        });
+
         Run("固定移動・小中大は既定値・範囲正規化・JSON互換性を維持する", () =>
         {
             var defaults = new AppSettings();
@@ -2587,11 +2689,11 @@ internal static class Program
             Equal(true, CommandCatalog.KeyboardCommands.All(x => x.CanAssignToKeyboard && x.IsImplemented));
             Equal(true, CommandCatalog.PointerCommands.All(x => x.CanAssignToPointer && x.IsImplemented));
             Equal(true, CommandCatalog.ToolbarCommands.All(x => x.CanShowInToolbar && x.IsImplemented));
-            Equal(33, CommandCatalog.KeyboardCommands.Count);
-            Equal(33, CommandCatalog.PointerCommands.Count);
-            Equal(29, CommandCatalog.ToolbarCommands.Count);
+            Equal(41, CommandCatalog.KeyboardCommands.Count);
+            Equal(41, CommandCatalog.PointerCommands.Count);
+            Equal(37, CommandCatalog.ToolbarCommands.Count);
             Equal(true, CommandCatalog.All.All(x => CommandCatalog.Find(x.CommandId) == x));
-            Equal(33, CommandCatalog.All.Count);
+            Equal(41, CommandCatalog.All.Count);
             Equal(true, CommandCatalog.All.Where(x => x.CommandId.StartsWith("Toggle", StringComparison.Ordinal))
                 .All(x => x.IsImplemented && x.CanAssignToKeyboard && x.CanAssignToPointer && x.CanShowInToolbar));
             Equal(true, CommandCatalog.Find("GoToPage") is { IsImplemented: true, CanAssignToKeyboard: true, CanAssignToPointer: true, CanShowInToolbar: true });
@@ -2852,10 +2954,10 @@ internal static class Program
             {
                 settings.Normalize();
 
-                Equal(29, settings.Buttons.Count);
+                Equal(37, settings.Buttons.Count);
                 Equal(true, settings.Buttons.Take(6).All(button => button.IsVisible));
                 Equal(true, settings.Buttons.Skip(6).All(button => !button.IsVisible));
-                Equal(29, settings.Buttons.Select(button => button.CommandId).Distinct().Count());
+                Equal(37, settings.Buttons.Select(button => button.CommandId).Distinct().Count());
             }
         });
 
@@ -2874,12 +2976,12 @@ internal static class Program
 
             settings.Normalize();
 
-            Equal(29, settings.Buttons.Count);
+            Equal(37, settings.Buttons.Count);
             Equal("NextPage", settings.Buttons[0].CommandId);
             Equal(true, settings.Buttons[0].IsVisible);
             Equal("PreviousPage", settings.Buttons[1].CommandId);
             Equal("ZoomOut", settings.Buttons[2].CommandId);
-            Equal(29, settings.Buttons.Select(button => button.CommandId).Distinct().Count());
+            Equal(37, settings.Buttons.Select(button => button.CommandId).Distinct().Count());
             for (int index = 0; index < settings.Buttons.Count; index++)
                 Equal(index, settings.Buttons[index].Order);
             Equal(false, settings.Buttons.Single(button => button.CommandId == "ShowThumbnails").IsVisible);
@@ -2889,7 +2991,7 @@ internal static class Program
         {
             var settings = new ToolbarSettings();
             settings.Normalize();
-            Equal(29, settings.Buttons.Count);
+            Equal(37, settings.Buttons.Count);
             Equal(true, settings.Buttons.All(x => CommandCatalog.Find(x.CommandId)?.CanShowInToolbar == true));
             Equal(true, settings.Buttons.Where(x => x.CommandId is "FirstPage" or "LastPage" or "FitHeight" or "OriginalSize")
                 .All(x => !x.IsVisible));

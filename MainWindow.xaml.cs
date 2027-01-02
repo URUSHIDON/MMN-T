@@ -342,7 +342,10 @@ namespace MangaMeeyaNext
                 _settings.DecodeTemporaryDirectory,
                 _settings.FixedMoveSmallPages,
                 _settings.FixedMoveMediumPages,
-                _settings.FixedMoveLargePages);
+                _settings.FixedMoveLargePages,
+                _settings.PageJumpPages,
+                _settings.FixedImagePages,
+                _settings.RatioDivisions);
 
             _settings.UseFixedCacheLimit = result.UseFixedCacheLimit;
             _settings.CacheMemoryPercent = result.CacheMemoryPercent;
@@ -354,6 +357,9 @@ namespace MangaMeeyaNext
             _settings.FixedMoveSmallPages = result.FixedMoveSmallPages;
             _settings.FixedMoveMediumPages = result.FixedMoveMediumPages;
             _settings.FixedMoveLargePages = result.FixedMoveLargePages;
+            _settings.PageJumpPages = result.PageJumpPages;
+            _settings.FixedImagePages = result.FixedImagePages;
+            _settings.RatioDivisions = result.RatioDivisions;
             _settings.Normalize();
 
             try
@@ -375,6 +381,9 @@ namespace MangaMeeyaNext
                 _settings.FixedMoveSmallPages = previous.FixedMoveSmallPages;
                 _settings.FixedMoveMediumPages = previous.FixedMoveMediumPages;
                 _settings.FixedMoveLargePages = previous.FixedMoveLargePages;
+                _settings.PageJumpPages = previous.PageJumpPages;
+                _settings.FixedImagePages = previous.FixedImagePages;
+                _settings.RatioDivisions = previous.RatioDivisions;
                 MessageBox.Show(
                     this,
                     $"ページ移動・先読み・キャッシュ設定を保存できませんでした。\n\n{UserFacingErrorMessage.GetSummary(ex, "ページ移動・先読み・キャッシュ設定の保存")}",
@@ -1682,6 +1691,25 @@ namespace MangaMeeyaNext
             return PageNavigationStepResult.Moved;
         }
 
+        private void ImageMoveMenuItem_Click(object sender, RoutedEventArgs e)
+        {
+            if (sender is MenuItem { Tag: string command }) ExecuteCommand(command);
+        }
+
+        private void MoveToImageIndex(int target)
+        {
+            if (_closeCleanupStarted) return;
+            CancelPendingPageSeek();
+            _pendingScrollTurn?.CancelTurn();
+            _pendingScrollTurn = null;
+            if (target == _currentIndex) return;
+
+            // 1枚ずらした表示や末尾単独を、先頭からの見開き境界に丸めない。
+            _lastNavigationDirection = Math.Sign(target - _currentIndex);
+            _currentIndex = target;
+            ShowCurrentImage();
+        }
+
         private void FixedMoveSmallBackwardMenuItem_Click(object sender, RoutedEventArgs e) => ExecuteCommand("FixedMoveSmallBackward");
         private void FixedMoveSmallForwardMenuItem_Click(object sender, RoutedEventArgs e) => ExecuteCommand("FixedMoveSmallForward");
         private void FixedMoveMediumBackwardMenuItem_Click(object sender, RoutedEventArgs e) => ExecuteCommand("FixedMoveMediumBackward");
@@ -2102,6 +2130,11 @@ namespace MangaMeeyaNext
             if (command != null && VerticalScrollHost.IsScrollCommand(command))
             {
                 ScrollPage(command, wheelTimestamp);
+                return;
+            }
+            if (ImagePageMove.Target(command, _currentIndex, _imageFiles.Count, _spreadMode, _settings) is int imageTarget)
+            {
+                MoveToImageIndex(imageTarget);
                 return;
             }
             switch (command)

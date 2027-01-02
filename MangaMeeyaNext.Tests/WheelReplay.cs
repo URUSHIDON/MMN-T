@@ -46,7 +46,7 @@ internal static class WheelReplay
         Directory.CreateDirectory(config);
         try
         {
-            new AppSettings { SpreadMode = false, SusieLoaderMode = SusieLoaderMode.StandardOnly }.Save();
+            new AppSettings { SpreadMode = false, CoverAlone = false, SusieLoaderMode = SusieLoaderMode.StandardOnly }.Save();
             new KeyConfigSettings { WheelUpAction = "ScrollPrevious", WheelDownAction = "ScrollNext" }.Save();
             for (int page = 1; page <= 3; page++) WriteBands(folder, page);
 
@@ -64,6 +64,24 @@ internal static class WheelReplay
                 await TrialAsync(window, folder, [116, 100], Top, null, Bottom, token);
                 await TrialAsync(window, folder, [116, 108, 180], Top, [115, 108, 187], Bottom, token);
                 await TrialAsync(window, folder, [115, 108, 219], Advanced, [118, 100, 239], Rewound, token);
+
+                // 既存の隔離済みウィンドウで、見開きの開始画像を直接ずらす経路も検証する。
+                async Task CheckMove(string command, string pages)
+                {
+                    window.ExecuteCommand(command);
+                    for (int i = 0; i < 200; i++)
+                    {
+                        if (window.PageStatusText.Text == $"ページ: {pages} / 3") return;
+                        await Task.Delay(25, token);
+                    }
+                    throw new TimeoutException($"{command}: {window.PageStatusText.Text}");
+                }
+                await CheckMove("FirstPage", "1");
+                await CheckMove("ToggleSpreadMode", "1-2");
+                await CheckMove("ShiftImageForward", "2-3");
+                await CheckMove("FixedImageForward", "3");
+                await CheckMove("RatioImageBackward", "2-3");
+                await CheckMove("PageJumpBackward", "1-2");
             }
             finally
             {

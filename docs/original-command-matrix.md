@@ -1,7 +1,7 @@
 # MangaMeeya v7.4b 原版コマンド対応表
 
-- 最終更新: 2027-01-01
-- 基準main: `90c03f6f9f9065e1ce349bd147e09e8582e970c2`（PR #201 Merge後）
+- 最終更新: 2027-01-02
+- 基準main: #226 統合後に画像番号移動を追加
 - 原版根拠: ユーザー提供 `MangaMeeya v7.4b.zip` 内 `コマンド番号.txt`、標準 `MangaMeeya.ini`
 - Next根拠: `CommandCatalog.cs`、`MainWindow.xaml.cs` の `ExecuteCommand`、キー/マウス/ジェスチャー/ツールバー設定、`MangaMeeyaNext.Tests/Program.cs`
 - 目的: 原版コマンド1～175を欠落なく列挙し、Nextの現在の共通コマンドカタログ・実際の実行経路と照合する。
@@ -20,15 +20,17 @@
 
 ## 2. 現行Nextのコマンド実装状況
 
-現行 `CommandCatalog` は29コマンド。定義はすべて `IsImplemented=true` で、`MainWindow.ExecuteCommand` に29種類すべてのディスパッチ分岐がある。共通カタログはキー・ポインター・ツールバーの候補供給に利用される。
+現行 `CommandCatalog` は41コマンド。定義はすべて `IsImplemented=true` で、`MainWindow.ExecuteCommand` に41種類すべてのディスパッチ分岐がある。共通カタログはキー・ポインター・ツールバーの候補供給に利用される。
 
-現行29コマンド:
+現行41コマンド:
+- 画像番号移動: `ShiftImage`, `PageJump`, `FixedImage`, `RatioImage` 各Forward/Backward
+- スクロール: `ScrollUp`, `ScrollDown`, `ScrollPrevious`, `ScrollNext`
 - ファイル: `OpenFile`, `OpenFolder`
 - ページ移動: `PreviousPage`, `NextPage`, `FirstPage`, `LastPage`, `FixedMoveSmallBackward/Forward`, `FixedMoveMediumBackward/Forward`, `FixedMoveLargeBackward/Forward`, `GoToPage`, `ShowThumbnails`
 - 表示倍率: `ZoomIn`, `ZoomOut`, `FitWindow`, `FitWidth`, `FitHeight`, `OriginalSize`, `FitImageToWindow`
 - ウィンドウ/ページ表示: `ToggleMenuBar`, `ToggleToolBar`, `ToggleFullScreen`, `ToggleSpreadMode`, `ToggleReadingDirection`, `ToggleCoverAlone`, `MinimizeWindow`, `MaximizeWindow`
 
-この「29種類」は原版175コマンドのうち29個を単純移植した数ではない。Next独自のID・追加操作を含む。原版機能をどの程度再現したかは以下の行単位の照合で判断する。
+この「41種類」は原版175コマンドのうち41個を単純移植した数ではない。Next独自のID・追加操作を含む。原版機能をどの程度再現したかは以下の行単位の照合で判断する。
 
 ## 3. 原版コマンド1～175 全件照合
 
@@ -36,14 +38,14 @@
 |---:|---|---|---|---|
 | 1 | 次へ進む | NextPage | 同一候補 | 原版コマンド3/5との動作差は未照合。 |
 | 2 | 前に戻る | PreviousPage | 同一候補 | 原版コマンド4/6との動作差は未照合。 |
-| 3 | 1つ進む | — | 未対応／原版挙動確認待ち | Wikiの「1ページだけ進む」との候補対応。見開きでは左画像を右へずらす説明があり、表示単位移動とは別動作の可能性。ID対応・境界条件は原版実機照合待ち。詳細は `original-single-page-step-command-audit.md`。 |
-| 4 | 1つ戻る | — | 未対応／原版挙動確認待ち | Wikiの「1ページだけ戻す」との候補対応。見開きでは右画像を左へずらす説明があり、表示単位移動とは別動作の可能性。ID対応・境界条件は原版実機照合待ち。詳細は `original-single-page-step-command-audit.md`。 |
-| 5 | PAGEDOWN | — | 未対応／設定仕様確認待ち | WikiではPAGEUP/PAGEDOWNの移動量設定が通常ページ送りと別項目で、見開き時は×2。チュートリアルの既定キー割当はPage Down＝5ページ進む。IDと既定値の対応はv7.4b実機照合待ち。詳細は `original-pageup-pagedown-command-audit.md`。 |
-| 6 | PAGEUP | — | 未対応／設定仕様確認待ち | WikiではPAGEUP/PAGEDOWNの移動量設定が通常ページ送りと別項目で、見開き時は×2。チュートリアルの既定キー割当はPage Up＝5ページ戻る。IDと既定値の対応はv7.4b実機照合待ち。詳細は `original-pageup-pagedown-command-audit.md`。 |
-| 7 | 固定ページ進む | FixedMoveSmallForward / FixedMoveMediumForward / FixedMoveLargeForward | 拡張対応 | Nextは小/中/大の3段階。原版の固定枚数値との対応は未照合。 |
-| 8 | 固定ページ戻る | FixedMoveSmallBackward / FixedMoveMediumBackward / FixedMoveLargeBackward | 拡張対応 | Nextは小/中/大の3段階。原版の固定枚数値との対応は未照合。 |
-| 9 | 固定ページ割合進む | — | 未対応／個別調査 | 現行CommandCatalogに直接対応する専用コマンドは確認できない。必要性・仕様・実装可否を個別に調査する。 |
-| 10 | 固定ページ割合戻る | — | 未対応／個別調査 | 現行CommandCatalogに直接対応する専用コマンドは確認できない。必要性・仕様・実装可否を個別に調査する。 |
+| 3 | 1つ進む | ShiftImageForward | 実装・実機確認待ち | 1枚ずらす。縦長画像の観察06・07を参照。 |
+| 4 | 1つ戻る | ShiftImageBackward | 実装・実機確認待ち | 1枚ずらす。縦長画像の観察06・07を参照。 |
+| 5 | PAGEDOWN | PageJumpForward | 実装・実機確認待ち | ページ単位移動。縦長画像の観察06・07を参照。 |
+| 6 | PAGEUP | PageJumpBackward | 実装・実機確認待ち | ページ単位移動。縦長画像の観察06・07を参照。 |
+| 7 | 固定ページ進む | FixedImageForward | 実装・実機確認待ち | 固定枚数移動。縦長画像の観察06・07を参照。 |
+| 8 | 固定ページ戻る | FixedImageBackward | 実装・実機確認待ち | 固定枚数移動。縦長画像の観察06・07を参照。 |
+| 9 | 固定ページ割合進む | RatioImageForward | 実装・実機確認待ち | 割合移動。縦長画像の観察06・07を参照。 |
+| 10 | 固定ページ割合戻る | RatioImageBackward | 実装・実機確認待ち | 割合移動。縦長画像の観察06・07を参照。 |
 | 11 | 最終ページへ | LastPage | 同一候補 | 最終ページへ移動。 |
 | 12 | 先頭ページへ | FirstPage | 同一候補 | 先頭ページへ移動。 |
 | 13 | 指定ページへ | GoToPage | 同一候補 | ページ番号指定ダイアログ。 |
@@ -62,7 +64,7 @@
 | 26 | ウインドウサイズに合わせる | FitWindow | 近似対応 | Nextの `FitWindow` は表示領域内に画像全体が収まる倍率へ変更する。AtWikiのスケールモード説明も同じ意味を示す。ただし原版v7.4b実機での細部・既定割り当ては未確認。Next側でウィンドウ自体のサイズは変更しない。詳細は `original-window-sizing-command-audit.md`。 |
 | 27 | 原寸サイズで表示 | OriginalSize | 同一候補 | 原寸表示。 |
 | 28 | スケール指定 | — | 未対応／個別調査 | 現行CommandCatalogに直接対応する専用コマンドは確認できない。必要性・仕様・実装可否を個別に調査する。 |
-| 29 | ルーペ切り替え | — | 未対応／個別調査 | Nextの29コマンドカタログにルーペ切替はなく、UI/実行経路/設定/専用テストも未実装。Wikiには中央ボタン・Lキーによる切替例があるが、v7.4bのID対応は実機確認待ち。詳細は `original-loader-loupe-background-audit.md`。 |
+| 29 | ルーペ切り替え | — | 未対応／個別調査 | Nextの41コマンドカタログにルーペ切替はなく、UI/実行経路/設定/専用テストも未実装。Wikiには中央ボタン・Lキーによる切替例があるが、v7.4bのID対応は実機確認待ち。詳細は `original-loader-loupe-background-audit.md`。 |
 | 30 | ルーペ半径拡大 | — | 未対応／個別調査 | Nextに半径調整コマンド・設定・UIは未実装。原版INIのRadius=4とWiki画面例の192 pixelの対応、変更刻み/上下限は未確認。詳細は `original-loader-loupe-background-audit.md`。 |
 | 31 | ルーペ半径縮小 | — | 未対応／個別調査 | Nextに半径調整コマンド・設定・UIは未実装。原版INIのRadius=4とWiki画面例の192 pixelの対応、変更刻み/上下限は未確認。詳細は `original-loader-loupe-background-audit.md`。 |
 | 32 | ルーペ倍率拡大 | — | 未対応／個別調査 | Nextにルーペ倍率調整コマンド・設定・UIは未実装。原版INIのScale=2が倍率値か段階番号か、変更刻み/上下限は未確認。詳細は `original-loader-loupe-background-audit.md`。 |
@@ -213,7 +215,7 @@
 ## 4. 現行入力・UI経路で確認できたこと
 
 - `CommandCatalog.KeyboardCommands`、`PointerCommands`、`ToolbarCommands` は、実装済みフラグの付いたカタログ項目から生成される。
-- `MainWindow.ExecuteCommand` は29コマンドを処理し、メニュー、キー割り当て、マウス/ジェスチャー、ツールバーから共通処理へ到達する。
+- `MainWindow.ExecuteCommand` は41コマンドを処理し、メニュー、キー割り当て、マウス/ジェスチャー、ツールバーから共通処理へ到達する。
 - キー設定はコマンドごとにジェスチャー文字列を持ち、既定割当と競合検出を行う。原版の175個のCMDスロットと互換な全件割当ではない。
 - ポインター設定は左右/中/サイドボタン、ホイール上下、Ctrl+ホイールを個別に設定する。原版の7グループ×8枠、ダブルクリック、長押し、ドラッグ閾値などをそのまま再現するものではない。
 - ジェスチャー設定は共通カタログからコマンドを選択するが、原版の入力体系すべてを再現するものではない。
@@ -223,7 +225,7 @@
 
 ## 5. 優先して調査・実装する差分
 
-1. **ページ移動1～13**: 「次へ」「1つ進む」「PageDown」「固定」「割合」「先頭/最終」「指定ページ」の違い、見開き時の移動単位、ページ端の動作を原版実機で確認する。原版7/8の固定移動とNextの小/中/大設定の対応も確認。
+1. **ページ移動1～13**：観察06・07で縦長画像の1～10を照合済み。少数画像、表紙・横長混在、端を越える操作と先頭・最終・指定ページを追試する。
 2. **ページ表示15、22～28、106～107、137～139**: 単/見開き、ウィンドウサイズ変更、スケールモード、AutoDispの自動見開き/上下・左右分割を別機能として確認する。
 3. **スクロール16～19、128、130**: スクロール方向、単位、スクロール兼ページ移動、画像端でページ送りへ移行する条件を確認。
 4. **サムネイル34～41、114～123、134、141**: 通常一覧とプレイリスト/お気に入り/履歴の表紙一覧、レイアウト、選択、決定、キャンセル、再描画を区別。

@@ -97,6 +97,22 @@
             <Grid Margin="0,0,0,6"><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="130"/></Grid.ColumnDefinitions><TextBlock Text="固定移動・小" VerticalAlignment="Center"/><TextBox x:Name="FixedMoveSmallTextBox" AutomationProperties.AutomationId="FixedMoveSmallPages" Grid.Column="1" Height="28" VerticalContentAlignment="Center"/></Grid>
             <Grid Margin="0,0,0,6"><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="130"/></Grid.ColumnDefinitions><TextBlock Text="固定移動・中" VerticalAlignment="Center"/><TextBox x:Name="FixedMoveMediumTextBox" AutomationProperties.AutomationId="FixedMoveMediumPages" Grid.Column="1" Height="28" VerticalContentAlignment="Center"/></Grid>
             <Grid Margin="0,0,0,10"><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="130"/></Grid.ColumnDefinitions><TextBlock Text="固定移動・大" VerticalAlignment="Center"/><TextBox x:Name="FixedMoveLargeTextBox" AutomationProperties.AutomationId="FixedMoveLargePages" Grid.Column="1" Height="28" VerticalContentAlignment="Center"/></Grid>
+            <TextBlock Text="画像番号で移動（各値1～1000）" FontWeight="SemiBold" Margin="0,4,0,8"/>
+            <Grid Margin="0,0,0,6">
+                <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="130"/></Grid.ColumnDefinitions>
+                <TextBlock Text="ページ単位移動（見開き時は2倍）" TextWrapping="Wrap" VerticalAlignment="Center"/>
+                <TextBox x:Name="PageJumpPagesBox" AutomationProperties.AutomationId="PageJumpPages" Grid.Column="1" Height="28" VerticalContentAlignment="Center"/>
+            </Grid>
+            <Grid Margin="0,0,0,6">
+                <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="130"/></Grid.ColumnDefinitions>
+                <TextBlock Text="固定枚数移動（常に画像枚数）" TextWrapping="Wrap" VerticalAlignment="Center"/>
+                <TextBox x:Name="FixedImagePagesBox" AutomationProperties.AutomationId="FixedImagePages" Grid.Column="1" Height="28" VerticalContentAlignment="Center"/>
+            </Grid>
+            <Grid Margin="0,0,0,6">
+                <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="130"/></Grid.ColumnDefinitions>
+                <TextBlock Text="割合移動の分割数（総枚数 ÷ 分割数）" TextWrapping="Wrap" VerticalAlignment="Center"/>
+                <TextBox x:Name="RatioDivisionsBox" AutomationProperties.AutomationId="RatioDivisions" Grid.Column="1" Height="28" VerticalContentAlignment="Center"/>
+            </Grid>
             <Separator Margin="0,12,0,10"/>
             <TextBlock Text="書庫画像の一時ファイル保存先"
                        FontWeight="SemiBold"

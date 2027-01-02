@@ -81,6 +81,23 @@
                 <MenuItem Header="最初のページ" Click="FirstPageMenuItem_Click" AutomationProperties.AutomationId="FirstPageMenuItem"/>
                 <MenuItem Header="最後のページ" Click="LastPageMenuItem_Click" AutomationProperties.AutomationId="LastPageMenuItem"/>
                 <Separator/>
+                <MenuItem Header="1枚ずらす" AutomationProperties.AutomationId="ShiftImageMenuItem">
+                    <MenuItem Header="進む" Tag="ShiftImageForward" Click="ImageMoveMenuItem_Click" AutomationProperties.AutomationId="ShiftImageForwardMenuItem"/>
+                    <MenuItem Header="戻る" Tag="ShiftImageBackward" Click="ImageMoveMenuItem_Click" AutomationProperties.AutomationId="ShiftImageBackwardMenuItem"/>
+                </MenuItem>
+                <MenuItem Header="ページ単位移動" AutomationProperties.AutomationId="PageJumpMenuItem">
+                    <MenuItem Header="進む" Tag="PageJumpForward" Click="ImageMoveMenuItem_Click" AutomationProperties.AutomationId="PageJumpForwardMenuItem"/>
+                    <MenuItem Header="戻る" Tag="PageJumpBackward" Click="ImageMoveMenuItem_Click" AutomationProperties.AutomationId="PageJumpBackwardMenuItem"/>
+                </MenuItem>
+                <MenuItem Header="固定枚数移動" AutomationProperties.AutomationId="FixedImageMenuItem">
+                    <MenuItem Header="進む" Tag="FixedImageForward" Click="ImageMoveMenuItem_Click" AutomationProperties.AutomationId="FixedImageForwardMenuItem"/>
+                    <MenuItem Header="戻る" Tag="FixedImageBackward" Click="ImageMoveMenuItem_Click" AutomationProperties.AutomationId="FixedImageBackwardMenuItem"/>
+                </MenuItem>
+                <MenuItem Header="割合移動" AutomationProperties.AutomationId="RatioImageMenuItem">
+                    <MenuItem Header="進む" Tag="RatioImageForward" Click="ImageMoveMenuItem_Click" AutomationProperties.AutomationId="RatioImageForwardMenuItem"/>
+                    <MenuItem Header="戻る" Tag="RatioImageBackward" Click="ImageMoveMenuItem_Click" AutomationProperties.AutomationId="RatioImageBackwardMenuItem"/>
+                </MenuItem>
+                <Separator/>
                 <MenuItem Header="固定移動・小" AutomationProperties.AutomationId="FixedMoveSmallMenuItem">
                     <MenuItem Header="戻る" Click="FixedMoveSmallBackwardMenuItem_Click" AutomationProperties.AutomationId="FixedMoveSmallBackwardMenuItem"/>
                     <MenuItem Header="進む" Click="FixedMoveSmallForwardMenuItem_Click" AutomationProperties.AutomationId="FixedMoveSmallForwardMenuItem"/>
