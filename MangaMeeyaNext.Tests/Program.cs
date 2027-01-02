@@ -1,3 +1,5 @@
+using static MangaMeeyaNext.VerticalPageScroll.Direction;
+using ScrollResult = MangaMeeyaNext.VerticalPageScroll.Result;
 using MangaMeeyaNext;
 using System.Buffers.Binary;
 using System.IO;
@@ -17,6 +19,76 @@ internal static class Program
     [STAThread]
     private static async Task Main()
     {
+        Run("原版の縦スクロールは下端到達とタメを分離し、前ページの下端へ戻る", () =>
+        {
+            var scroll = new VerticalPageScroll(132 * 8, 0, 2);
+            for (int input = 1; input <= 9; input++)
+            {
+                Equal(ScrollResult.Scrolled, scroll.Step(Down, 120));
+                Near(Math.Min(15 * input, 132) * 8, scroll.Offset);
+            }
+            Equal(ScrollResult.Unchanged, scroll.Step(Down, 120));
+            Equal(ScrollResult.Unchanged, scroll.Step(Down, 120));
+            Equal(ScrollResult.NextPage, scroll.Step(Down, 120));
+            Equal(true, scroll.IsTurning);
+            Equal(ScrollResult.Unchanged, scroll.Step(Down, 120));
+            Near(1056, scroll.Offset);
+            scroll.CompleteTurn(800);
+            Near(0, scroll.Offset);
+            Equal(false, scroll.IsTurning);
+            Equal(ScrollResult.Scrolled, scroll.Step(Down, 120));
+            Near(120, scroll.Offset);
+            Equal(ScrollResult.Scrolled, scroll.Step(Up, 120));
+            Equal(ScrollResult.Unchanged, scroll.Step(Up, 120));
+            Equal(ScrollResult.Unchanged, scroll.Step(Up, 120));
+            Equal(ScrollResult.PreviousPage, scroll.Step(Up, 120));
+            scroll.CompleteTurn(1056);
+            Near(1056, scroll.Offset);
+            Equal(ScrollResult.Unchanged, scroll.Step(Down, 120));
+        });
+
+        Run("下端で1回入力後に1段戻って下端へ戻ると残り2入力で進む", () =>
+        {
+            var scroll = new VerticalPageScroll(1056, 1056, 2);
+            Equal(ScrollResult.Unchanged, scroll.Step(Down, 120));
+            Equal(ScrollResult.Scrolled, scroll.Step(Up, 120));
+            Near(117 * 8, scroll.Offset);
+            Equal(ScrollResult.Scrolled, scroll.Step(Down, 120));
+            Equal(ScrollResult.Unchanged, scroll.Step(Down, 120));
+            Equal(ScrollResult.NextPage, scroll.Step(Down, 120));
+        });
+
+        Run("通常スクロールは端で止まり、タメ0の兼用操作は次の入力で進む", () =>
+        {
+            var plain = new VerticalPageScroll(12.5, 0, null);
+            Equal(ScrollResult.Scrolled, plain.Step(Down, 120));
+            for (int i = 0; i < 5; i++)
+                Equal(ScrollResult.Unchanged, plain.Step(Down, 120));
+            Near(12.5, plain.Offset);
+
+            var combined = new VerticalPageScroll(12.5, 12.5, 0);
+            Equal(ScrollResult.NextPage, combined.Step(Down, 120));
+            combined.CancelTurn();
+            Near(12.5, combined.Offset);
+            Equal(ScrollResult.NextPage, combined.Step(Down, 120));
+            combined.CompleteTurn(0);
+            Equal(ScrollResult.PreviousPage, combined.Step(Up, 120));
+        });
+
+        Run("上下端のタメは独立し、移動中の入力は次のページへ持ち越さない", () =>
+        {
+            var scroll = new VerticalPageScroll(0, 0, 2);
+            Equal(ScrollResult.Unchanged, scroll.Step(Down, 1));
+            Equal(ScrollResult.Unchanged, scroll.Step(Up, 1));
+            Equal(ScrollResult.Unchanged, scroll.Step(Down, 1));
+            Equal(ScrollResult.NextPage, scroll.Step(Down, 1));
+            Equal(ScrollResult.Unchanged, scroll.Step(Up, 1));
+            scroll.CompleteTurn(0);
+            Equal(ScrollResult.Unchanged, scroll.Step(Up, 1));
+            Equal(ScrollResult.Unchanged, scroll.Step(Up, 1));
+            Equal(ScrollResult.PreviousPage, scroll.Step(Up, 1));
+        });
+
         Run("ウィンドウ配置は仮想画面内の表示可能範囲へ正規化する", () =>
         {
             var virtualBounds = new Rect(-1920, 0, 3840, 1080);
