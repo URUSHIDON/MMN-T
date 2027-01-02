@@ -6,6 +6,7 @@ param(
     [Parameter(ParameterSetName='Observe')][switch]$WheelSweep,
     [Parameter(ParameterSetName='Observe')][switch]$WheelTiming,
     [Parameter(ParameterSetName='Observe')][switch]$FourthInput,
+    [Parameter(ParameterSetName='Observe')][switch]$SmoothBoundary,
     [Parameter(ParameterSetName='Observe')][switch]$GestureSweep,
     [Parameter(ParameterSetName='Observe')][switch]$FollowUp,
     [Parameter(ParameterSetName='Observe')][switch]$AllStudies,
@@ -13,8 +14,9 @@ param(
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
-$selected = @($FollowUp,$FourthInput,$WheelTiming,$WheelSweep,$LayoutSweep,$StartupLayout,$GestureSweep,$AllStudies) | Where-Object { $_ }
+$selected = @($FollowUp,$SmoothBoundary,$FourthInput,$WheelTiming,$WheelSweep,$LayoutSweep,$StartupLayout,$GestureSweep,$AllStudies) | Where-Object { $_ }
 if (@($selected).Count -gt 1) { throw 'Choose one sweep or AllStudies' }
+if ($SmoothBoundary) { $FourthInput = $true }
 if ($FourthInput) { $WheelTiming = $true }
 Add-Type -AssemblyName System.Drawing
 Add-Type -AssemblyName System.IO.Compression
@@ -240,6 +242,31 @@ function Get-WheelAction($Position, [int]$Still, [bool]$ReversePending) {
     return 'Down'
 }
 
+function Get-BoundaryCases {
+    $delays = 180,195,205,220,260
+    $settings = 1,0
+    foreach ($pass in 1,2) {
+        if ($pass -eq 2) {
+            [Array]::Reverse($delays)
+            [Array]::Reverse($settings)
+        }
+        foreach ($gap in (@(0) + $delays)) {
+            foreach ($smooth in $settings) {
+                $shots = if ($gap -eq 0) { 3 } else { 4 }
+                [pscustomobject]@{
+                    Name='standard'; Mode="smooth-$smooth-$pass-$gap"; Smooth=$smooth
+                    Count=$shots; Gap=100; Fourth=$gap
+                }
+            }
+        }
+    }
+}
+
+function Set-BoundaryProfile([string]$Path,[int]$Smooth) {
+    Set-WheelProfile $Path 'spool2'
+    Set-ProbeValues $Path @{SmoothScroll=@(1,$Smooth)}
+}
+
 function Get-FourthCases {
     $delays = 100,140,180,220,260,500
     foreach ($pass in 1,2) {
@@ -355,6 +382,25 @@ function Test-TimingProbe([string]$Root) {
         (Get-TimingPhase $edge Back 3) -ne 'Returned' -or
         (Get-TimingPhase $third Edge 4) -ne 'Review' -or
         (Get-TimingPhase $null Probe 2) -ne 'Review') { throw 'Timing transitions' }
+    $paired = @(Get-BoundaryCases)
+    if ($paired.Length -ne 24 -or ($paired.Mode | Sort-Object -Unique).Length -ne 24) { throw 'Boundary cases' }
+    $intervals = 0,180,195,205,220,260,0,260,220,205,195,180
+    foreach ($j in 0..23) {
+        $trial = $paired[$j]
+        $gap = $intervals[($j -shr 1)]
+        $setting = if ($j -lt 12) { 1-($j % 2) } else { $j % 2 }
+        $shots = if ($gap -eq 0) { 3 } else { 4 }
+        if ($trial.Smooth -ne $setting -or $trial.Count -ne $shots -or
+            (Get-ShotGap $trial 3) -ne $gap -or $trial.Gap -ne 100) { throw "Boundary case $j" }
+    }
+    $ini = Join-Path $dir 'boundary.ini'
+    foreach ($setting in 0,1) {
+        [IO.File]::WriteAllText($ini,"SmoothScroll=1`r`nButton_3_1=17`r`nButton_4_1=19`r`nScrollSpool=0")
+        Set-BoundaryProfile $ini $setting
+        if ([IO.File]::ReadAllText($ini) -ne "SmoothScroll=$setting`r`nButton_3_1=130`r`nButton_4_1=128`r`nScrollSpool=2") {
+            throw 'Boundary profile'
+        }
+    }
     $extra = @(Get-FourthCases)
     if ($extra.Length -ne 14 -or ($extra.Mode | Sort-Object -Unique).Length -ne 14) { throw 'Fourth cases' }
     $expected = 0,100,140,180,220,260,500,0,500,260,220,180,140,100
@@ -726,7 +772,9 @@ function Invoke-OriginalStudy([string]$Root,[bool]$LayoutSweep,[bool]$WheelSweep
     $steps = 'Start','Right','Right','Left','Home','Down','Up','Home','PgDn','PgUp','Home','Space','Right','Right','Right','Left','End','Home'
     $variablePage = if ($FollowUp) { 6 } else { 5 }
     $opening = $StartupLayout -or $FollowUp
-    $cases = if ($FourthInput) {
+    $cases = if ($SmoothBoundary) {
+        Get-BoundaryCases
+    } elseif ($FourthInput) {
         Get-FourthCases
     } elseif ($WheelTiming) {
         Get-TimingCases
@@ -793,6 +841,7 @@ function Invoke-OriginalStudy([string]$Root,[bool]$LayoutSweep,[bool]$WheelSweep
         if ($Controls -or $WheelSweep -or $GestureSweep) {
             if ($Controls) { Set-InputControl $ini $case.Mode }
             elseif ($GestureSweep) { Set-GestureProfile $ini $case.Mode }
+            elseif ($SmoothBoundary) { Set-BoundaryProfile $ini $case.Smooth }
             elseif ($WheelTiming) { Set-WheelProfile $ini 'spool2' }
             else { Set-WheelProfile $ini $case.Mode }
             Copy-Item $ini (Join-Path $out 'trial.ini')
@@ -813,7 +862,7 @@ function Invoke-OriginalStudy([string]$Root,[bool]$LayoutSweep,[bool]$WheelSweep
             } elseif ($GestureSweep) {
                 Invoke-GestureTrial $window $out $case.Mode (Join-Path $root 'gesture.csv')
             } elseif ($WheelTiming) {
-                $reportName = if ($FourthInput) { 'fourth.csv' } else { 'timing.csv' }
+                $reportName = if ($SmoothBoundary) { 'boundary.csv' } elseif ($FourthInput) { 'fourth.csv' } else { 'timing.csv' }
                 Invoke-TimingTrial $window $out $case (Join-Path $root $reportName)
             } elseif ($WheelSweep) {
                 Invoke-WheelTrial $window $out $case.Mode (Join-Path $root 'wheel.csv')
@@ -864,6 +913,7 @@ function Invoke-OriginalStudy([string]$Root,[bool]$LayoutSweep,[bool]$WheelSweep
     }
     if ($Controls) { Write-Host 'Review controls.csv and PNGs.' }
     elseif ($GestureSweep) { Write-Host 'Review gesture.csv and PNGs.' }
+    elseif ($SmoothBoundary) { Write-Host 'Review boundary.csv and PNGs.' }
     elseif ($FourthInput) { Write-Host 'Review fourth.csv and PNGs.' }
     elseif ($WheelTiming) { Write-Host 'Review timing.csv and PNGs.' }
     elseif ($WheelSweep) { Write-Host 'Review wheel.csv and PNGs.' }
