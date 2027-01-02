@@ -47,14 +47,15 @@ public sealed class VerticalScrollHost : Decorator
         }
     }
 
-    public VerticalPageScroll.Result Execute(string command)
+    public VerticalPageScroll.Result Execute(string command, int? wheelTimestamp = null)
     {
         if (Session is null || !IsScrollCommand(command))
             return VerticalPageScroll.Result.Unchanged;
 
         var direction = command is "ScrollDown" or "ScrollNext"
             ? VerticalPageScroll.Direction.Down : VerticalPageScroll.Direction.Up;
-        var result = Session.Step(direction, _step, allowTurn: command is "ScrollPrevious" or "ScrollNext");
+        var result = Session.Step(direction, _step,
+            allowTurn: command is "ScrollPrevious" or "ScrollNext", wheelTimestamp: wheelTimestamp);
         if (result == VerticalPageScroll.Result.Scrolled)
             _translation.Y = -Session.Offset;
         return result;

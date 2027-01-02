@@ -130,6 +130,8 @@ internal static class WheelReplay
         string comparison = !onTime ? "timing-review" : actual == reference ? "match" : "difference";
         Console.WriteLine(FormattableString.Invariant(
             $"wheel-replay shots={sent.Count} target={intervals[^1]}ms actual={gap:F2}ms original={reference} next={actual} comparison={comparison}"));
+        if (onTime && actual != reference)
+            throw new InvalidOperationException($"原版との表示差: {gap:F2}ms expected={reference}, got={actual}");
         if (actual != Top && (control || actual != Advanced))
             throw new InvalidOperationException($"ページ送り後の表示範囲が不正です: {actual}");
 
