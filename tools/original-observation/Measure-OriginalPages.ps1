@@ -3,6 +3,7 @@ param(
     [Parameter(Mandatory,ParameterSetName='Observe')][string]$ZipPath,
     [Parameter(ParameterSetName='Observe')][switch]$LayoutSweep,
     [Parameter(ParameterSetName='Observe')][switch]$DistanceSweep,
+    [Parameter(ParameterSetName='Observe')][switch]$NextBatch,
     [Parameter(ParameterSetName='Observe')][switch]$StartupLayout,
     [Parameter(ParameterSetName='Observe')][switch]$WheelSweep,
     [Parameter(ParameterSetName='Observe')][switch]$WheelTiming,
@@ -18,8 +19,9 @@ param(
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
-$selected = @($DistanceSweep,$FollowUp,$SpreadSteps,$SpreadRetry,$ReturnSweep,$SmoothBoundary,$FourthInput,$WheelTiming,$WheelSweep,$LayoutSweep,$StartupLayout,$GestureSweep,$AllStudies) | Where-Object { $_ }
+$selected = @($NextBatch,$DistanceSweep,$FollowUp,$SpreadSteps,$SpreadRetry,$ReturnSweep,$SmoothBoundary,$FourthInput,$WheelTiming,$WheelSweep,$LayoutSweep,$StartupLayout,$GestureSweep,$AllStudies) | Where-Object { $_ }
 if (@($selected).Count -gt 1) { throw 'Choose one sweep or AllStudies' }
+if ($NextBatch) { $DistanceSweep = $true }
 if ($SpreadSteps -or $SpreadRetry) { $ReturnSweep = $true }
 if ($SmoothBoundary) { $FourthInput = $true }
 if ($FourthInput) { $WheelTiming = $true }
@@ -187,7 +189,7 @@ function Get-DistancePalette {
 }
 
 function New-DistancePages([string]$Directory,[int]$Count) {
-    if ($Count -notin 41,42) { throw 'Unsupported page count' }
+    if ($Count -notin 39,40,41,42) { throw 'Unsupported page count' }
     [void][IO.Directory]::CreateDirectory($Directory)
     $palette = @(Get-DistancePalette)
     foreach ($page in 1..$Count) {
@@ -200,6 +202,95 @@ function New-DistancePages([string]$Directory,[int]$Count) {
             $image.Save((Join-Path $Directory ('{0:D2}.bmp' -f $page)),[Drawing.Imaging.ImageFormat]::Bmp)
         } finally { $font.Dispose(); $canvas.Dispose(); $image.Dispose() }
     }
+}
+
+function Get-NextBatchCases {
+    foreach ($size in 1,2) {
+        foreach ($row in @(
+            '39,9,4,4,4','40,9,4,4,4','41,9,4,4,3','42,9,4,4,5',
+            '42,5,2,5,7','42,7,3,30,15'
+        )) {
+            $count,$id,$setting,$old,$value = [int[]]$row.Split(',')
+            [pscustomobject]@{
+                Name='standard'; Mode="batch-$count-$size-$id-$value"; Count=$count; Size=$size
+                Forward=$id; Backward=($id+1); Setting="Distance$setting"; Old=$old; Value=$value
+            }
+        }
+    }
+}
+
+function Save-BatchReport([string]$Directory,[string]$Destination) {
+    $log = Join-Path $Directory 'distance.csv'
+    $records = @()
+    if (Test-Path -LiteralPath $log -PathType Leaf) { $records = @(Import-Csv -LiteralPath $log) }
+    $hash = (Get-FileHash -LiteralPath $PSCommandPath -Algorithm SHA256).Hash
+    $summary = foreach ($trial in (Get-NextBatchCases)) {
+        $rows = @($records | Where-Object { $_.Mode -eq $trial.Mode })
+        $result = 'Missing'
+        $first = ''
+        if ($rows.Count) {
+            $result = 'Incomplete'
+            if ($rows.Count -gt 1) { $first = $rows[1].LeftToRight }
+            if ($rows.Status -contains 'Review') { $result = 'Review' }
+            elseif ($rows[0].Phase -eq 'Start' -and $rows[-1].Phase -eq 'Backward' -and
+                $rows[-1].Status -eq 'Boundary' -and $rows[-1].LeftToRight -eq $rows[0].LeftToRight) {
+                $result = 'Returned'
+            }
+        }
+        [pscustomobject]@{
+            Mode=$trial.Mode; Setting=$trial.Setting; Value=$trial.Value; Rows=$rows.Count
+            FirstForward=$first; Result=$result; ScriptSHA256=$hash
+        }
+    }
+    $summary | Export-Csv -LiteralPath (Join-Path $Directory 'summary.csv') -NoTypeInformation -Encoding UTF8
+    $archive = [IO.Compression.ZipFile]::Open($Destination,[IO.Compression.ZipArchiveMode]::Create)
+    try {
+        foreach ($name in 'summary.csv','distance.csv') {
+            $file = Join-Path $Directory $name
+            if (Test-Path -LiteralPath $file -PathType Leaf) {
+                [void][IO.Compression.ZipFileExtensions]::CreateEntryFromFile($archive,$file,$name)
+            }
+        }
+    } finally { $archive.Dispose() }
+    $summary | Group-Object Result | ForEach-Object { Write-Host "$($_.Name): $($_.Count)" }
+    Write-Host "Share only: $Destination"
+}
+
+function Test-NextBatch([string]$Directory,[string]$Sample) {
+    $cases = @(Get-NextBatchCases)
+    if ($cases.Count -ne 12 -or @($cases.Mode | Sort-Object -Unique).Count -ne 12) { throw 'Batch cases' }
+    $dir = Join-Path $Directory 'batch-test'
+    [void][IO.Directory]::CreateDirectory($dir)
+    $ini = Join-Path $dir 'private.ini'
+    foreach ($trial in $cases) {
+        [IO.File]::WriteAllText($ini,$Sample,[Text.Encoding]::ASCII)
+        Set-DistanceProfile $ini $trial
+        $lines = [IO.File]::ReadAllLines($ini)
+        foreach ($key in 1..4) {
+            $value = if ("Distance$key" -eq $trial.Setting) { $trial.Value } else { @(0,1,5,30,4)[$key] }
+            if ("Distance$key=$value" -notin $lines) { throw 'Unexpected distance change' }
+        }
+        if ("PageMode=$($trial.Size)" -notin $lines -or "CMD$($trial.Forward)=39" -notin $lines -or
+            "CMD$($trial.Backward)=37" -notin $lines) { throw 'Batch binding' }
+    }
+    foreach ($count in 39,40) {
+        $pages = Join-Path $dir "test-$count"
+        New-DistancePages $pages $count
+        if (@(Get-ChildItem -LiteralPath $pages -Filter '*.bmp').Count -ne $count) { throw 'Batch images' }
+    }
+    @('Mode,Phase,LeftToRight,Status',"$($cases[0].Mode),Start,1,Continue",
+        "$($cases[0].Mode),Forward,10,Continue","$($cases[0].Mode),Backward,1,Boundary",
+        "$($cases[1].Mode),Start,1,Review","$($cases[2].Mode),Start,1,Continue") |
+        Set-Content -LiteralPath (Join-Path $dir 'distance.csv') -Encoding UTF8
+    $path = Join-Path $dir 'test.zip'
+    Save-BatchReport $dir $path
+    $summary = @(Import-Csv -LiteralPath (Join-Path $dir 'summary.csv'))
+    if ($summary.Count -ne 12 -or ($summary[0..3].Result -join '/') -ne 'Returned/Review/Incomplete/Missing' -or
+        $summary[0].FirstForward -ne '10') { throw 'Batch summary' }
+    $archive = [IO.Compression.ZipFile]::OpenRead($path)
+    try {
+        if (($archive.Entries.FullName -join '/') -ne 'summary.csv/distance.csv') { throw 'Unexpected report files' }
+    } finally { $archive.Dispose() }
 }
 
 function Get-DistanceCases {
@@ -221,6 +312,9 @@ function Set-DistanceProfile([string]$Path,$Trial) {
     $raw = @(0,39,37,296,294,34,33,1063,1061,295,293)
     $changes = @{}
     if ($Trial.Size -eq 2) { $changes.PageMode = @(1,2) }
+    if ($Trial.Mode -like 'batch-*' -and $Trial.Value -ne $Trial.Old) {
+        $changes[$Trial.Setting] = @($Trial.Old,$Trial.Value)
+    }
     if ($Trial.Forward -ne 1) {
         $changes.CMD1 = @(39,$raw[$Trial.Forward])
         $changes.CMD2 = @(37,$raw[$Trial.Backward])
@@ -257,7 +351,7 @@ function Invoke-DistanceTrial([IntPtr]$Window,[string]$Directory,$Trial,[string]
     $previous = ''
     $step = 0
     foreach ($phase in 'Start','Forward','Backward') {
-        $limit = if ($phase -eq 'Start') { 1 } else { 5 }
+        $limit = if ($phase -eq 'Start') { 1 } elseif ($Trial.Mode -like 'batch-*') { 8 } else { 5 }
         foreach ($n in 1..$limit) {
             if ([OriginalProbe]::GetForegroundWindow() -ne $Window) { throw 'Viewer lost focus' }
             $key = if ($phase -eq 'Forward') { 39 } elseif ($phase -eq 'Backward') { 37 } else { 0 }
@@ -327,6 +421,7 @@ CMD11=35
 CMD12=36
 '@
     $raw = @(0,39,37,296,294,34,33,1063,1061,295,293)
+    Test-NextBatch $Directory $sample
     $file = Join-Path $Directory 'distance.ini'
     foreach ($case in $cases) {
         [IO.File]::WriteAllText($file,$sample,[Text.Encoding]::ASCII)
@@ -1222,7 +1317,9 @@ function Invoke-OriginalStudy([string]$Root,[bool]$LayoutSweep,[bool]$WheelSweep
     $steps = 'Start','Right','Right','Left','Home','Down','Up','Home','PgDn','PgUp','Home','Space','Right','Right','Right','Left','End','Home'
     $variablePage = if ($FollowUp) { 6 } else { 5 }
     $opening = $StartupLayout -or $FollowUp
-    $cases = if ($DistanceSweep) {
+    $cases = if ($NextBatch) {
+        Get-NextBatchCases
+    } elseif ($DistanceSweep) {
         Get-DistanceCases
     } elseif ($SpreadSteps) {
         Get-SpreadStepCases
@@ -1254,7 +1351,12 @@ function Invoke-OriginalStudy([string]$Root,[bool]$LayoutSweep,[bool]$WheelSweep
             } else { [pscustomobject]@{Name=$name; Width=360} }
         }
     }
+    $completed = 0
     foreach ($case in $cases) {
+        if ($NextBatch) {
+            $completed++
+            Write-Host "[$completed/$($cases.Count)] $($case.Mode)"
+        }
         $profile = $case.Name
         $out = Join-Path $root $profile
         if ($DistanceSweep -or $Controls -or $WheelSweep -or $GestureSweep) { $out = Join-Path $root $case.Mode }
@@ -1384,7 +1486,8 @@ function Invoke-OriginalStudy([string]$Root,[bool]$LayoutSweep,[bool]$WheelSweep
             } | Export-Csv (Join-Path $root 'layout.csv') -NoTypeInformation -Append -Encoding UTF8
         }
     }
-    if ($DistanceSweep) { Write-Host 'Review distance.csv and PNGs.' }
+    if ($NextBatch) { return }
+    elseif ($DistanceSweep) { Write-Host 'Review distance.csv and PNGs.' }
     elseif ($Controls) { Write-Host 'Review controls.csv and PNGs.' }
     elseif ($GestureSweep) { Write-Host 'Review gesture.csv and PNGs.' }
     elseif ($SpreadSteps) { Write-Host 'Review spread-steps.csv and PNGs.' }
@@ -1398,7 +1501,14 @@ function Invoke-OriginalStudy([string]$Root,[bool]$LayoutSweep,[bool]$WheelSweep
     else { Write-Host 'Captured both profiles. Review frames.csv and PNGs.' }
 }
 
-if ($FollowUp) {
+if ($NextBatch) {
+    $target = Join-Path $PSScriptRoot ('MMN-results-' + [guid]::NewGuid().ToString('N') + '.zip')
+    try {
+        Invoke-OriginalStudy $root $false $false $false
+    } finally {
+        if (Test-Path -LiteralPath $root) { Save-BatchReport $root $target }
+    }
+} elseif ($FollowUp) {
     Invoke-OriginalStudy $root $true $false $false
     Invoke-OriginalStudy $root $false $false $false $true
 } elseif ($AllStudies) {
