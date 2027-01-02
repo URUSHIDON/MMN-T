@@ -45,7 +45,7 @@ internal static class Program
             }
         });
 
-        Run("縦スクロールは単ページと見開きの両端を実際に描画し、前ページの下端へ戻る", () =>
+        RunOnSta("縦スクロールは単ページと見開きの両端を実際に描画し、前ページの下端へ戻る", () =>
         {
             foreach (int pages in new[] { 1, 2 })
             {
@@ -5662,6 +5662,24 @@ internal static class Program
             }
             base.Dispose(disposing);
         }
+    }
+
+    private static void RunOnSta(string name, Action test)
+    {
+        Run(name, () =>
+        {
+            Exception? failure = null;
+            var thread = new Thread(() =>
+            {
+                try { test(); }
+                catch (Exception ex) { failure = ex; }
+            });
+            thread.SetApartmentState(ApartmentState.STA);
+            thread.Start();
+            thread.Join();
+            if (failure != null)
+                System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(failure).Throw();
+        });
     }
 
     private static void Run(string name, Action test)
