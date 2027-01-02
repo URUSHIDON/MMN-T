@@ -205,7 +205,7 @@ function Get-WheelPosition([Drawing.Bitmap]$Image,[switch]$Multi) {
             $counts[$id]++
             if ($counts[$id] -eq 4) {
                 $p = 1 + [Array]::IndexOf($wheelReds,[int]$pixel.R)
-                if (!$Multi -and $p -gt 3) { continue }
+                if (!$Multi -and $p -gt 3) { return }
                 if (!$firstX.ContainsKey($p)) { $firstX[$p] = $x }
                 if (!$pages.ContainsKey($p)) { $pages[$p] = @{} }
                 $pages[$p][[int]$pixel.G] = $true
