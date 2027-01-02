@@ -4,6 +4,7 @@ param(
     [Parameter(ParameterSetName='Observe')][switch]$LayoutSweep,
     [Parameter(ParameterSetName='Observe')][switch]$DistanceSweep,
     [Parameter(ParameterSetName='Observe')][switch]$NextBatch,
+    [Parameter(ParameterSetName='Observe')][switch]$LayoutBatch,
     [Parameter(ParameterSetName='Observe')][switch]$StartupLayout,
     [Parameter(ParameterSetName='Observe')][switch]$WheelSweep,
     [Parameter(ParameterSetName='Observe')][switch]$WheelTiming,
@@ -19,7 +20,7 @@ param(
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
-$selected = @($NextBatch,$DistanceSweep,$FollowUp,$SpreadSteps,$SpreadRetry,$ReturnSweep,$SmoothBoundary,$FourthInput,$WheelTiming,$WheelSweep,$LayoutSweep,$StartupLayout,$GestureSweep,$AllStudies) | Where-Object { $_ }
+$selected = @($LayoutBatch,$NextBatch,$DistanceSweep,$FollowUp,$SpreadSteps,$SpreadRetry,$ReturnSweep,$SmoothBoundary,$FourthInput,$WheelTiming,$WheelSweep,$LayoutSweep,$StartupLayout,$GestureSweep,$AllStudies) | Where-Object { $_ }
 if (@($selected).Count -gt 1) { throw 'Choose one sweep or AllStudies' }
 if ($NextBatch) { $DistanceSweep = $true }
 if ($SpreadSteps -or $SpreadRetry) { $ReturnSweep = $true }
@@ -145,7 +146,7 @@ function New-ProbePages([string]$Directory, [int]$FifthWidth = 360, [int]$SixthW
     }
 }
 
-function Get-PageHints([Drawing.Bitmap]$Image,[Drawing.Color[]]$Palette) {
+function Get-PageHints([Drawing.Bitmap]$Image,[Drawing.Color[]]$Palette,[hashtable]$Bounds) {
     if (!$Palette) { $Palette = @($colors | ForEach-Object { [Drawing.Color]::FromName($_) }) }
     $lookup = @{}
     for ($i=0; $i -lt $Palette.Count; $i++) {
@@ -156,16 +157,22 @@ function Get-PageHints([Drawing.Bitmap]$Image,[Drawing.Color[]]$Palette) {
         for ($y=5; $y -lt $Image.Height; $y+=12) {
             $page = $lookup[$Image.GetPixel($x,$y).ToArgb()]
             if ($null -eq $page) { continue }
-            if (!$hits.ContainsKey($page)) { $hits[$page] = @{Samples=0; Sum=0} }
+            if (!$hits.ContainsKey($page)) { $hits[$page] = @{Samples=0; Sum=0; Left=$x; Right=$x} }
+            $hits[$page].Right = $x
             $hits[$page].Samples++
             $hits[$page].Sum += $x
         }
     }
-    ($hits.Keys | Where-Object { $hits[$_].Samples -ge 12 } |
-        Sort-Object { $hits[$_].Sum / $hits[$_].Samples }) -join ','
+    $ids = @($hits.Keys | Where-Object { $hits[$_].Samples -ge 12 } |
+        Sort-Object { $hits[$_].Sum / $hits[$_].Samples })
+    if ($null -ne $Bounds) {
+        $Bounds.Width = $Image.Width
+        $Bounds.Samples = @($ids | ForEach-Object { '{0}:{1}-{2}' -f $_,$hits[$_].Left,$hits[$_].Right }) -join '/'
+    }
+    $ids -join ','
 }
 
-function Save-Frame([IntPtr]$Window,[string]$Path,[switch]$Wheel,[switch]$Multi,[switch]$Distance) {
+function Save-Frame([IntPtr]$Window,[string]$Path,[switch]$Wheel,[switch]$Multi,[switch]$Distance,[hashtable]$Bounds) {
     $rect = New-Object OriginalProbe+Rect
     if ([OriginalProbe]::GetForegroundWindow() -ne $Window -or
         ![OriginalProbe]::GetWindowRect($Window,[ref]$rect)) { throw 'Viewer lost focus' }
@@ -176,7 +183,7 @@ function Save-Frame([IntPtr]$Window,[string]$Path,[switch]$Wheel,[switch]$Multi,
         if ([OriginalProbe]::GetForegroundWindow() -ne $Window) { throw 'Focus changed' }
         $image.Save($Path,[Drawing.Imaging.ImageFormat]::Png)
         if ($Wheel) { Get-WheelPosition $image -Multi:$Multi }
-        elseif ($Distance) { Get-PageHints $image (Get-DistancePalette) }
+        elseif ($Distance) { Get-PageHints $image (Get-DistancePalette) $Bounds }
         else { Get-PageHints $image }
     } finally { $canvas.Dispose(); $image.Dispose() }
 }
@@ -188,12 +195,13 @@ function Get-DistancePalette {
     }
 }
 
-function New-DistancePages([string]$Directory,[int]$Count) {
-    if ($Count -notin 39,40,41,42) { throw 'Unsupported page count' }
+function New-DistancePages([string]$Directory,[int]$Count,[bool]$Mixed=$false) {
+    if ($Count -notin 2,3,4,9,39,40,41,42) { throw 'Unsupported page count' }
     [void][IO.Directory]::CreateDirectory($Directory)
     $palette = @(Get-DistancePalette)
     foreach ($page in 1..$Count) {
-        $image = [Drawing.Bitmap]::new(300,420)
+        $image = if ($Mixed -and $page -in 3,6) { [Drawing.Bitmap]::new(480,300) }
+                 else { [Drawing.Bitmap]::new(300,420) }
         $canvas = [Drawing.Graphics]::FromImage($image)
         $font = [Drawing.Font]::new('Arial',48)
         try {
@@ -202,6 +210,95 @@ function New-DistancePages([string]$Directory,[int]$Count) {
             $image.Save((Join-Path $Directory ('{0:D2}.bmp' -f $page)),[Drawing.Imaging.ImageFormat]::Bmp)
         } finally { $font.Dispose(); $canvas.Dispose(); $image.Dispose() }
     }
+}
+
+function Get-LayoutBatchCases {
+    # Keep each change isolated. DoorPage=2 also occurs in the manga profile.
+    foreach ($row in @(
+        'tiny2,2,1,9,none,0','tiny3,3,1,9,none,0','tinySpread,3,2,9,none,0','tiny4,4,1,9,none,0',
+        'base,9,2,1,none,0','door1,9,2,1,DoorPage,1','door2,9,2,1,DoorPage,2',
+        'blank,9,2,1,FirstHalfInsert,1','doorShift,9,2,3,DoorPage,2','doorRatio,9,2,9,DoorPage,2',
+        'mixed,9,2,1,none,0','mixedAuto,9,2,1,AutoPageChange,1',
+        'mixedSingle,9,2,1,Auto1Page,1','mixedShift,9,2,3,none,0','mixedRatio,9,2,9,none,0',
+        'left,9,2,1,CMD83,220','leftShift,9,2,3,CMD83,220','leftRatio,9,2,9,CMD83,220'
+    )) {
+        $label,$count,$size,$id,$setting,$value = $row.Split(',')
+        [pscustomobject]@{
+            Name='standard'; Mode="layout08-$label"; Count=[int]$count; Size=[int]$size
+            Forward=[int]$id; Backward=([int]$id+1); Setting=$setting; Value=[int]$value
+            Mixed=($label -like 'mixed*')
+        }
+    }
+}
+
+function Get-LeftWheelCases {
+    foreach ($width in 320,240) {
+        [pscustomobject]@{ Name='standard'; Mode="steps-left-$width"; Size=2; Width=$width
+            Setting='CMD83'; Value=220 }
+    }
+}
+
+function Test-LayoutBatch([string]$Directory,[string]$Sample) {
+    $cases = @(Get-LayoutBatchCases)
+    $wheel = @(Get-LeftWheelCases)
+    if ($cases.Count -ne 18 -or $wheel.Count -ne 2 -or
+        @(($cases + $wheel) | Select-Object -ExpandProperty Mode -Unique).Count -ne 20) { throw 'Layout cases' }
+    $dir = Join-Path $Directory 'layout08'
+    [void][IO.Directory]::CreateDirectory($dir)
+    $ini = Join-Path $dir 'private.ini'
+    foreach ($case in $cases) {
+        $data = $Sample + "`r`nDoorPage=0`r`nFirstHalfInsert=0`r`nAutoPageChange=0`r`nAuto1Page=0`r`nCMD83=220`r`n"
+        [IO.File]::WriteAllText($ini,$data,[Text.Encoding]::ASCII)
+        Set-DistanceProfile $ini $case
+        $lines = [IO.File]::ReadAllLines($ini)
+        foreach ($key in 'DoorPage','FirstHalfInsert','AutoPageChange','Auto1Page') {
+            $value = if ($case.Setting -eq $key) { $case.Value } else { 0 }
+            if ("$key=$value" -notin $lines) { throw 'Layout profile isolation' }
+        }
+        if ('CMD83=220' -notin $lines -or "CMD$($case.Forward)=39" -notin $lines -or
+            "CMD$($case.Backward)=37" -notin $lines -or "PageMode=$($case.Size)" -notin $lines) {
+            throw 'Layout bindings'
+        }
+    }
+    foreach ($count in 2,3,4,9) {
+        $pages = Join-Path $dir "pages-$count"
+        New-DistancePages $pages $count ($count -eq 9)
+        foreach ($i in 1..$count) {
+            $bmp = [Drawing.Bitmap]::new((Join-Path $pages "0$i.bmp"))
+            try {
+                $bounds = @{}
+                $hint = Get-PageHints $bmp (Get-DistancePalette) $bounds
+                if ($bounds.Width -ne $bmp.Width -or $bounds.Samples -notlike "$i`:5-*" -or
+                    ($bmp.Width -gt $bmp.Height) -ne ($count -eq 9 -and $i -in 3,6) -or
+                    $hint -ne "$i") { throw 'Layout image' }
+            } finally { $bmp.Dispose() }
+        }
+    }
+    $door = $cases | Where-Object Mode -eq 'layout08-door2'
+    $left = $cases | Where-Object Mode -eq 'layout08-left'
+    if ((Get-DistanceStatus $door Start '1' '') -ne 'Continue' -or
+        (Get-DistanceStatus $door Backward '1' '3,2') -ne 'Boundary' -or
+        (Get-DistanceStatus $left Start '2,1' '2,1') -ne 'Review' -or
+        (Get-DistanceStatus $left Start '1,2' '2,1') -ne 'Continue' -or
+        (Get-DistanceStatus $cases[0] Forward '1' '1') -ne 'NoChange' -or
+        (Get-DistanceStatus $cases[0] Forward '2' '1') -ne 'Boundary') { throw 'Layout status' }
+    $plan = @(Get-ReturnPlan $wheel[0])
+    $pos = @([pscustomobject]@{Page=1; First=0; Last=57},[pscustomobject]@{Page=2; First=0; Last=57})
+    if ((Get-ReturnStatus $wheel[0] $plan[0] 0 $pos 58) -ne 'Continue' -or
+        (Get-ReturnStatus $wheel[0] $plan[0] 0 @($pos[1],$pos[0]) 58) -ne 'Review') { throw 'Left order' }
+    @('Mode,Phase,LeftToRight,Status','layout08-tiny2,Start,1,Continue','layout08-tiny2,Forward,1,NoChange') |
+        Set-Content -LiteralPath (Join-Path $dir 'distance.csv') -Encoding UTF8
+    @('Mode,Phase,LeftToRight,Status','steps-left-320,TraceUp,test,Observed') |
+        Set-Content -LiteralPath (Join-Path $dir 'spread-steps.csv') -Encoding UTF8
+    $path = Join-Path $dir 'test.zip'
+    Save-BatchReport $dir $path -Layout
+    $summary = @(Import-Csv -LiteralPath (Join-Path $dir 'summary.csv'))
+    if ($summary.Count -ne 20 -or $summary[0].Result -ne 'NoChange' -or
+        $summary[-2].Result -ne 'Observed' -or $summary[-1].Result -ne 'Missing') { throw 'Layout summary' }
+    $archive = [IO.Compression.ZipFile]::OpenRead($path)
+    try {
+        if (($archive.Entries.FullName -join '/') -ne 'summary.csv/distance.csv/spread-steps.csv') { throw 'Layout ZIP' }
+    } finally { $archive.Dispose() }
 }
 
 function Get-NextBatchCases {
@@ -219,19 +316,30 @@ function Get-NextBatchCases {
     }
 }
 
-function Save-BatchReport([string]$Directory,[string]$Destination) {
+function Save-BatchReport([string]$Directory,[string]$Destination,[switch]$Layout) {
+    $names = @('summary.csv','distance.csv')
+    $trials = @(Get-NextBatchCases)
+    if ($Layout) {
+        $trials = @(Get-LayoutBatchCases) + @(Get-LeftWheelCases)
+        $names += 'spread-steps.csv'
+    }
     $log = Join-Path $Directory 'distance.csv'
     $records = @()
     if (Test-Path -LiteralPath $log -PathType Leaf) { $records = @(Import-Csv -LiteralPath $log) }
     $hash = (Get-FileHash -LiteralPath $PSCommandPath -Algorithm SHA256).Hash
-    $summary = foreach ($trial in (Get-NextBatchCases)) {
+    if ($Layout) {
+        $wheel = Join-Path $Directory 'spread-steps.csv'
+        if (Test-Path -LiteralPath $wheel -PathType Leaf) { $records += @(Import-Csv -LiteralPath $wheel) }
+    }
+    $summary = foreach ($trial in $trials) {
         $rows = @($records | Where-Object { $_.Mode -eq $trial.Mode })
         $result = 'Missing'
         $first = ''
         if ($rows.Count) {
             $result = 'Incomplete'
-            if ($rows.Count -gt 1) { $first = $rows[1].LeftToRight }
+            if ($rows.Count -gt 1 -and $rows[1].Phase -eq 'Forward') { $first = $rows[1].LeftToRight }
             if ($rows.Status -contains 'Review') { $result = 'Review' }
+            elseif ($rows[-1].Status -in 'Observed','NoChange') { $result = $rows[-1].Status }
             elseif ($rows[0].Phase -eq 'Start' -and $rows[-1].Phase -eq 'Backward' -and
                 $rows[-1].Status -eq 'Boundary' -and $rows[-1].LeftToRight -eq $rows[0].LeftToRight) {
                 $result = 'Returned'
@@ -245,7 +353,7 @@ function Save-BatchReport([string]$Directory,[string]$Destination) {
     $summary | Export-Csv -LiteralPath (Join-Path $Directory 'summary.csv') -NoTypeInformation -Encoding UTF8
     $archive = [IO.Compression.ZipFile]::Open($Destination,[IO.Compression.ZipArchiveMode]::Create)
     try {
-        foreach ($name in 'summary.csv','distance.csv') {
+        foreach ($name in $names) {
             $file = Join-Path $Directory $name
             if (Test-Path -LiteralPath $file -PathType Leaf) {
                 [void][IO.Compression.ZipFileExtensions]::CreateEntryFromFile($archive,$file,$name)
@@ -312,6 +420,9 @@ function Set-DistanceProfile([string]$Path,$Trial) {
     $raw = @(0,39,37,296,294,34,33,1063,1061,295,293)
     $changes = @{}
     if ($Trial.Size -eq 2) { $changes.PageMode = @(1,2) }
+    if ($Trial.Mode -like 'layout08-*' -and $Trial.Setting -in 'DoorPage','FirstHalfInsert','AutoPageChange','Auto1Page') {
+        $changes[$Trial.Setting] = @(0,$Trial.Value)
+    }
     if ($Trial.Mode -like 'batch-*' -and $Trial.Value -ne $Trial.Old) {
         $changes[$Trial.Setting] = @($Trial.Old,$Trial.Value)
     }
@@ -330,11 +441,17 @@ function Get-DistanceStatus($Trial,[string]$Phase,[string]$Hint,[string]$Previou
     if ($pages.Count -gt $Trial.Size -or $pages[0] -lt 1 -or $pages[-1] -gt $Trial.Count -or
         ($pages.Count -eq 2 -and $pages[1]-$pages[0] -ne 1)) { return 'Review' }
     if ($Phase -eq 'Start') {
+        if ($Trial.Mode -like 'layout08-left*' -and ($Previous -ne '2,1' -or $Hint -ne '1,2')) { return 'Review' }
+        if ($Trial.Mode -like 'layout08-*' -and $Trial.Setting -in 'DoorPage','FirstHalfInsert' -and $Hint -eq '1') {
+            return 'Continue'
+        }
         if ($pages[0] -eq 1 -and $pages.Count -eq $Trial.Size) { return 'Continue' }
         return 'Review'
     }
+    if ($Trial.Mode -like 'layout08-left*' -and $pages.Count -eq 2 -and $Hint -ne ($pages -join ',')) { return 'Review' }
     if ($Previous -notmatch '^\d{1,2}(,\d{1,2})?$') { return 'Review' }
     $before = @($Previous.Split(',') | ForEach-Object { [int]$_ } | Sort-Object)
+    if ($Trial.Mode -like 'layout08-tiny*' -and $Hint -eq $Previous) { return 'NoChange' }
     # Stop on unchanged/ambiguous/opposite movement; never infer the movement formula.
     # At a known endpoint, stop before issuing another input (which could switch folders).
     if ($Phase -eq 'Forward') {
@@ -350,8 +467,12 @@ function Get-DistanceStatus($Trial,[string]$Phase,[string]$Hint,[string]$Previou
 function Invoke-DistanceTrial([IntPtr]$Window,[string]$Directory,$Trial,[string]$Report) {
     $previous = ''
     $step = 0
+    if ($Trial.Mode -like 'layout08-left*') {
+        $previous = Save-Frame $Window (Join-Path $Directory 'before-direction.png') -Distance
+        if ($previous -eq '2,1') { [OriginalProbe]::Press($Window,220) }
+    }
     foreach ($phase in 'Start','Forward','Backward') {
-        $limit = if ($phase -eq 'Start') { 1 } elseif ($Trial.Mode -like 'batch-*') { 8 } else { 5 }
+        $limit = if ($phase -eq 'Start') { 1 } elseif ($Trial.Mode -like 'batch-*' -or $Trial.Mode -like 'layout08-*') { 8 } else { 5 }
         foreach ($n in 1..$limit) {
             if ([OriginalProbe]::GetForegroundWindow() -ne $Window) { throw 'Viewer lost focus' }
             $key = if ($phase -eq 'Forward') { 39 } elseif ($phase -eq 'Backward') { 37 } else { 0 }
@@ -359,16 +480,18 @@ function Invoke-DistanceTrial([IntPtr]$Window,[string]$Directory,$Trial,[string]
             if ($key) { [OriginalProbe]::Press($Window,$key) }
             Start-Sleep -Milliseconds 800
             $file = '{0:D2}-{1}.png' -f $step,$phase
-            $hint = Save-Frame $Window (Join-Path $Directory $file) -Distance
+            $bounds = @{}
+            $hint = Save-Frame $Window (Join-Path $Directory $file) -Distance -Bounds $bounds
             $status = Get-DistanceStatus $Trial $phase $hint $previous
             [pscustomobject]@{
                 Mode=$Trial.Mode; Count=$Trial.Count; Size=$Trial.Size; Step=$step; Phase=$phase
                 Command=$command; Key=$key; Before=$previous; LeftToRight=$hint; Status=$status
+                WindowWidth=$bounds.Width; SampleX=$bounds.Samples
                 Dpi=[OriginalProbe]::GetDpiForWindow($Window)
             } | Export-Csv $Report -NoTypeInformation -Append -Encoding UTF8
             $previous = $hint
             $step++
-            if ($status -eq 'Review') { return }
+            if ($status -in 'Review','NoChange') { return }
             if ($status -eq 'Boundary') { break }
         }
     }
@@ -422,6 +545,7 @@ CMD12=36
 '@
     $raw = @(0,39,37,296,294,34,33,1063,1061,295,293)
     Test-NextBatch $Directory $sample
+    Test-LayoutBatch $Directory $sample
     $file = Join-Path $Directory 'distance.ini'
     foreach ($case in $cases) {
         [IO.File]::WriteAllText($file,$sample,[Text.Encoding]::ASCII)
@@ -597,6 +721,7 @@ function Get-ReturnPlan($Trial) {
 
 function Get-ReturnStatus($Trial,$Action,[int]$Step,[array]$Positions,[int]$Span=60) {
     if ($Positions.Count -ne $Trial.Size) { return 'Review' }
+    if ($Trial.Mode -like 'steps-left-*' -and $Positions[0].Page -gt $Positions[1].Page) { return 'Review' }
     $forward = $Action.Phase -eq 'Forward'
     $firstPage = if ($forward) { 1 + $Trial.Size } else { 1 }
     $ids = @($Positions | ForEach-Object { $_.Page } | Sort-Object)
@@ -644,6 +769,13 @@ function Get-NextReturnIndex([array]$Plan,[int]$Index,[string]$Status) {
 function Invoke-ReturnTrial([IntPtr]$Window,[string]$Directory,$Trial,[string]$Report) {
     if ([OriginalProbe]::GetForegroundWindow() -ne $Window) { throw 'Viewer lost focus' }
     [OriginalProbe]::Press($Window,67)
+    $beforeDirection = ''
+    if ($Trial.Mode -like 'steps-left-*') {
+        Start-Sleep -Milliseconds 800
+        $before = @(Save-Frame $Window (Join-Path $Directory 'before-direction.png') -Wheel -Multi)
+        $beforeDirection = @($before | ForEach-Object { $_.Page }) -join ','
+        if ($beforeDirection -eq '2,1') { [OriginalProbe]::Press($Window,220) }
+    }
     $clock = [Diagnostics.Stopwatch]::StartNew()
     $step = 0
     $hash = (Get-FileHash -LiteralPath $PSCommandPath -Algorithm SHA256).Hash
@@ -672,12 +804,14 @@ function Invoke-ReturnTrial([IntPtr]$Window,[string]$Directory,$Trial,[string]$R
         $pos = @(Save-Frame $Window (Join-Path $Directory $file) -Wheel -Multi)
         if ($step -eq 0 -and $pos.Count -eq 2) { $span = 1 + $pos[0].Last - $pos[0].First }
         $status = Get-ReturnStatus $Trial $action $step $pos $span
+        if ($Trial.Mode -like 'steps-left-*' -and $beforeDirection -ne '2,1') { $status = 'Review' }
         if (!$child) { $status = 'Review' }
         $bands = @($pos | ForEach-Object { '{0}:{1}-{2}' -f $_.Page,$_.First,$_.Last })
         [pscustomobject]@{
             Mode=$Trial.Mode; Step=$step; Phase=$action.Phase; Delta=$action.Delta
             SentMs=($times -join '/'); LeftToRight=($bands -join '/'); Status=$status
             VisibleX=(@($pos | ForEach-Object { $_.VisibleX }) -join '/'); ScriptSHA256=$hash
+            BeforeDirection=$beforeDirection
             Dpi=[OriginalProbe]::GetDpiForWindow($Window); File=$file
         } | Export-Csv $Report -NoTypeInformation -Append -Encoding UTF8
         $index = Get-NextReturnIndex $plan $index $status
@@ -1317,7 +1451,11 @@ function Invoke-OriginalStudy([string]$Root,[bool]$LayoutSweep,[bool]$WheelSweep
     $steps = 'Start','Right','Right','Left','Home','Down','Up','Home','PgDn','PgUp','Home','Space','Right','Right','Right','Left','End','Home'
     $variablePage = if ($FollowUp) { 6 } else { 5 }
     $opening = $StartupLayout -or $FollowUp
-    $cases = if ($NextBatch) {
+    $cases = if ($LayoutBatch -and $DistanceSweep) {
+        Get-LayoutBatchCases
+    } elseif ($LayoutBatch -and $SpreadSteps) {
+        Get-LeftWheelCases
+    } elseif ($NextBatch) {
         Get-NextBatchCases
     } elseif ($DistanceSweep) {
         Get-DistanceCases
@@ -1353,7 +1491,7 @@ function Invoke-OriginalStudy([string]$Root,[bool]$LayoutSweep,[bool]$WheelSweep
     }
     $completed = 0
     foreach ($case in $cases) {
-        if ($NextBatch) {
+        if ($NextBatch -or $LayoutBatch) {
             $completed++
             Write-Host "[$completed/$($cases.Count)] $($case.Mode)"
         }
@@ -1365,8 +1503,10 @@ function Invoke-OriginalStudy([string]$Root,[bool]$LayoutSweep,[bool]$WheelSweep
             New-WheelPages $pages 6 $case.Width
         }
         if ($DistanceSweep) {
+            $mixed = $LayoutBatch -and $case.Mixed
             $pages = Join-Path $root "distance-pages-$($case.Count)"
-            if (!(Test-Path -LiteralPath $pages)) { New-DistancePages $pages $case.Count }
+            if ($mixed) { $pages += '-mixed' }
+            if (!(Test-Path -LiteralPath $pages)) { New-DistancePages $pages $case.Count $mixed }
         }
         if ($LayoutSweep) {
             $out = Join-Path $out ([string]$case.Width)
@@ -1486,7 +1626,7 @@ function Invoke-OriginalStudy([string]$Root,[bool]$LayoutSweep,[bool]$WheelSweep
             } | Export-Csv (Join-Path $root 'layout.csv') -NoTypeInformation -Append -Encoding UTF8
         }
     }
-    if ($NextBatch) { return }
+    if ($NextBatch -or $LayoutBatch) { return }
     elseif ($DistanceSweep) { Write-Host 'Review distance.csv and PNGs.' }
     elseif ($Controls) { Write-Host 'Review controls.csv and PNGs.' }
     elseif ($GestureSweep) { Write-Host 'Review gesture.csv and PNGs.' }
@@ -1501,12 +1641,19 @@ function Invoke-OriginalStudy([string]$Root,[bool]$LayoutSweep,[bool]$WheelSweep
     else { Write-Host 'Captured both profiles. Review frames.csv and PNGs.' }
 }
 
-if ($NextBatch) {
+if ($NextBatch -or $LayoutBatch) {
+    $DistanceSweep = $true
     $target = Join-Path $PSScriptRoot ('MMN-results-' + [guid]::NewGuid().ToString('N') + '.zip')
     try {
         Invoke-OriginalStudy $root $false $false $false
+        if ($LayoutBatch) {
+            $DistanceSweep = $false
+            $ReturnSweep = $true
+            $SpreadSteps = $true
+            Invoke-OriginalStudy $root $false $true $false
+        }
     } finally {
-        if (Test-Path -LiteralPath $root) { Save-BatchReport $root $target }
+        if (Test-Path -LiteralPath $root) { Save-BatchReport $root $target -Layout:$LayoutBatch }
     }
 } elseif ($FollowUp) {
     Invoke-OriginalStudy $root $true $false $false
