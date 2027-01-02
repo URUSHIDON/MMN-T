@@ -303,9 +303,9 @@ AutoDispの式は、変数・演算子・評価順・条件が同時成立した
 | 優先順 | 分野 | 現在の根拠・残る確認 |
 |---:|---|---|
 | 1 | 初期画面・割当 | 標準・漫画専用のINI比較と基本キーのVM観察済み。複合入力、全割当、画面・メニューの照合は残る。[観察記録](original-runtime-observations.md) |
-| 2 | ページ組み | 漫画専用の起動時、正方形を先頭・2枚目候補にした往復を観察済み。白紙の位置、左綴じ、扉設定単独の効果は未確定。[観察記録](original-runtime-observations.md) |
+| 2 | ページ組み | 漫画専用の起動時、正方形を先頭・2枚目候補にした往復を観察済み。観察08・09で右綴じの扉と末尾位置を確認。DoorPage=1と2の差は未確定。[観察記録](original-runtime-observations.md) |
 | 3 | AutoDisp | 漫画専用のTwoPage境界は観察結果と整合。標準のSpace後とは区別する。分割式、許容幅、優先順位は残る。[自動表示監査](original-auto-display-page-mode-audit.md) |
-| 4 | ページ移動 | 標準20条件と設定比較12条件を観察済み。少数画像・混在時の境界を確認する。[ページ移動監査](original-page-navigation-audit.md) |
+| 4 | ページ移動 | 標準20条件と設定比較12条件を観察済み。少数画像と混在を観察08・09で追試。[ページ移動監査](original-page-navigation-audit.md) |
 | 5 | スクロール・入力 | 単ページの上下端、タメ、連続入力のVM測定済み。Nextの約200msは暫定実装。見開き2幅の往復も測定済み。横移動の閾値、物理ドラッグ、同方向ジェスチャーの停止時間、他のスクロール設定は残る。[スクロール監査](original-scroll-config-audit.md)・[入力調査](original-input-behavior.md) |
 | 6 | サムネイル | 資料監査あり。5プリセット、表紙、選択・保存の実動作は詳細監査を参照。[監査](original-thumbnail-audit.md) |
 | 7 | ライブラリ | 資料監査あり。データ間の独立性、保存先、復元・連携を実測する。[監査](original-library-data-audit.md) |
@@ -315,7 +315,7 @@ AutoDispの式は、変数・演算子・評価順・条件が同時成立した
 | 11 | 読込形式 | 入れ子書庫、PDF、Susie、破損時の実際の対応範囲を確認する。[ローダー監査](original-loader-loupe-background-audit.md) |
 | 12 | 再生・外部連携 | スライドショー、再生リスト、起動オプション、トレイ、外部連携の詳細確認が残る。[再生監査](original-playback-playlist-format-audit.md)・[外部連携監査](original-text-print-external-audit.md)・[トレイ監査](original-window-state-tray-audit.md) |
 
-見開きの往復と標準設定でのページ移動量は採取済み。[スクロール監査](original-scroll-config-audit.md)と[ページ移動監査](original-page-navigation-audit.md)を参照。観察07は12条件すべて先頭表示へ復帰した。次の観察08は少数画像・扉と先頭白紙・横長混在・左右切替の20条件を一括実行する。手順はページ移動監査第8節に記載。
+見開きの往復と標準設定でのページ移動量は採取済み。[スクロール監査](original-scroll-config-audit.md)と[ページ移動監査](original-page-navigation-audit.md)を参照。観察07は12条件すべて先頭表示へ復帰した。観察08・09は採取済み。少数画像、扉の組み直しと同一番号での横位置変化はページ移動監査第8・9節を参照。
 
 観察記録は次の形式で残す:
 

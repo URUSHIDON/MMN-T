@@ -48,7 +48,8 @@ public static class DisplayLayoutPlanner
         if (startIndex < 0 || startIndex >= pageCount)
             return true;
 
-        if (!spreadMode || (coverAlone && startIndex == 0))
+        // 縦長の表紙は画像1枚でも空白側を含む見開きとして配置する。
+        if (!spreadMode || (coverAlone && startIndex == 0 && pageCount == 1))
             return true;
 
         if (isLandscape(startIndex))

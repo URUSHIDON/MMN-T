@@ -554,13 +554,51 @@ internal static class Program
             Equal(300, frames);
         });
 
+        Run("原版観察08・09の少数画像で分割数をまたぐ割合移動", () =>
+        {
+            foreach (var (count, divisions, spread, moved) in new[]
+            {
+                (2, 4, false, false), (3, 4, false, false), (3, 4, true, false), (4, 4, false, true),
+                (2, 2, false, true), (3, 3, false, true), (3, 3, true, true), (4, 5, false, false)
+            })
+            {
+                var settings = new AppSettings { RatioDivisions = divisions };
+                Equal<int?>(moved ? 1 : null, ImagePageMove.Target("RatioImageForward", 0, count, spread, settings));
+                Equal<int?>(moved ? 0 : null, ImagePageMove.Target("RatioImageBackward", 1, count, spread, settings));
+            }
+        });
+
+        Run("原版観察09の表紙と偶数末尾、見開きの組み直し", () =>
+        {
+            var settings = new AppSettings();
+            Equal<int?>(1, ImagePageMove.Target("RatioImageForward", 0, 9, true, settings, true));
+            Equal<int?>(0, ImagePageMove.Target("ShiftImageForward", 0, 9, true, settings, true));
+            int page = 0;
+            foreach (int expected in new[] { 1, 3, 5, 7 })
+            {
+                page = DisplayLayoutPlanner.FindNextStartIndex(8, page, true, true, _ => false);
+                Equal(expected, page);
+            }
+            Equal(7, DisplayLayoutPlanner.GetDisplayEndIndex(8, page, true, true, _ => false));
+            foreach (int expected in new[] { 5, 3, 1, 0 })
+            {
+                page = DisplayLayoutPlanner.FindPreviousStartIndex(8, page, true, true, _ => false);
+                Equal(expected, page);
+            }
+            var legacy = System.Text.Json.JsonSerializer.Deserialize<AppSettings>("{}")!;
+            Equal(true, legacy.LandscapeAlone);
+            legacy.LandscapeAlone = false;
+            Equal(false, System.Text.Json.JsonSerializer.Deserialize<AppSettings>(
+                System.Text.Json.JsonSerializer.Serialize(legacy))!.LandscapeAlone);
+        });
+
         Run("画像番号移動の互換設定・割り当て・端の停止", () =>
         {
             var settings = System.Text.Json.JsonSerializer.Deserialize<AppSettings>("{}")!;
             Equal(5, settings.PageJumpPages);
             Equal(30, settings.FixedImagePages);
             Equal(4, settings.RatioDivisions);
-            Equal<int?>(1, ImagePageMove.Target("RatioImageForward", 0, 2, true, settings));
+            Equal<int?>(null, ImagePageMove.Target("RatioImageForward", 0, 2, true, settings));
             Equal<int?>(null, ImagePageMove.Target("NextPage", 0, 2, true, settings));
             Equal<int?>(null, ImagePageMove.Target("FixedImageForward", -1, 0, false, settings));
             foreach (string prefix in new[] { "ShiftImage", "PageJump", "FixedImage", "RatioImage" })
@@ -3409,9 +3447,10 @@ internal static class Program
             Equal(false, DisplayLayoutPlanner.IsSinglePageDisplay(5, 4, true, false, _ => false));
         });
 
-        Run("表紙・結合見開き画像は単ページレイアウト", () =>
+        Run("縦長の表紙は空白付きの見開き、横長と1枚だけの表紙は単ページ", () =>
         {
-            Equal(true, DisplayLayoutPlanner.IsSinglePageDisplay(5, 0, true, true, _ => false));
+            Equal(false, DisplayLayoutPlanner.IsSinglePageDisplay(5, 0, true, true, _ => false));
+            Equal(true, DisplayLayoutPlanner.IsSinglePageDisplay(1, 0, true, true, _ => false));
             Equal(true, DisplayLayoutPlanner.IsSinglePageDisplay(5, 2, true, false, IsLandscape(2)));
             Equal(false, DisplayLayoutPlanner.IsSinglePageDisplay(5, 1, true, false, IsLandscape(2)));
             Equal(false, DisplayLayoutPlanner.IsSinglePageDisplay(5, 1, true, false, _ => false));
@@ -3484,7 +3523,7 @@ internal static class Program
                             int end = DisplayLayoutPlanner.GetDisplayEndIndex(
                                 count, index, true, coverAlone, IsWide);
                             Equal(true, end >= index && end < count);
-                            Equal(coverAlone && index == 0 || IsWide(index),
+                            Equal(coverAlone && count == 1 || IsWide(index),
                                 DisplayLayoutPlanner.IsSinglePageDisplay(
                                     count, index, true, coverAlone, IsWide));
 
