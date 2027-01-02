@@ -84,7 +84,14 @@ internal static class WheelReplay
         for (int i = 0; Read(window) != new Position(1, 0, 59); i++)
         {
             if (i >= 200)
+            {
+                var diagnostic = new RenderTargetBitmap(640, 480, 96, 96, PixelFormats.Pbgra32);
+                diagnostic.Render(window.ImageViewport);
+                var sample = new byte[64];
+                diagnostic.CopyPixels(new Int32Rect(320, 0, 1, 16), sample, 4, 0);
+                Console.WriteLine($"wheel-probe pixels={Convert.ToHexString(sample)}");
                 throw new TimeoutException($"初期表示を検出できません: {Read(window)}, {window.CurrentImage.Width}x{window.CurrentImage.Height}, {window.ImageViewport.ActualHeight}");
+            }
             await Task.Delay(50, token);
         }
 
@@ -164,15 +171,18 @@ internal static class WheelReplay
         bitmap.Render(view);
         byte[] pixels = new byte[480 * 4];
         bitmap.CopyPixels(new Int32Rect(320, 0, 1, 480), pixels, 4, 0);
-        int page = pixels[2] switch { 97 => 1, 177 => 2, 217 => 3, _ => 0 };
+        // BMP stores integer pixels per metre. WPF can interpolate band edges at
+        // 96.012 DPI, so compare the centre of every band rather than its border.
+        const int middle = 4 * 4;
+        int page = pixels[middle + 2] switch { 97 => 1, 177 => 2, 217 => 3, _ => 0 };
         if (page == 0) return null;
-        for (int y = 0; y < 480; y++)
+        for (int y = 4; y < 480; y += 8)
         {
             int i = y * 4;
-            if (pixels[i] != 149 || pixels[i + 1] != pixels[1] + y / 8 || pixels[i + 2] != pixels[2])
+            if (pixels[i] != 149 || pixels[i + 1] != pixels[middle + 1] + y / 8 || pixels[i + 2] != pixels[middle + 2])
                 return null;
         }
-        return new Position(page, pixels[1], pixels[^3]);
+        return new Position(page, pixels[middle + 1], pixels[476 * 4 + 1]);
     }
 
     private static void WriteBands(string folder, int page)
