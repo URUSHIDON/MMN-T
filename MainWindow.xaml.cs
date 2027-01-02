@@ -1029,7 +1029,7 @@ namespace MangaMeeyaNext
             }
         }
 
-        private async void ShowCurrentImage()
+        private async void ShowCurrentImage(VerticalPageScroll? scrollTurn = null)
         {
             if (_currentIndex < 0 || _currentIndex >= _imageFiles.Count) return;
 
@@ -1176,7 +1176,7 @@ namespace MangaMeeyaNext
                 ImagePlaceholderPanel.Visibility = Visibility.Collapsed;
                 _displayedImagePaths = displayPaths;
                 _imageCache.SetPinnedPaths(_displayedImagePaths);
-                UpdateImageScale();
+                UpdateImageScale(scrollTurn);
                 SchedulePrefetch();
             }
             catch (OperationCanceledException) when (
@@ -1552,7 +1552,7 @@ namespace MangaMeeyaNext
             UpdateImageScale();
         }
 
-        private void UpdateImageScale()
+        private void UpdateImageScale(VerticalPageScroll? scrollTurn = null)
         {
             double vw = ImageViewport.ActualWidth, vh = ImageViewport.ActualHeight;
             if (vw <= 0 || vh <= 0) { ZoomStatusText.Text = "倍率: --"; return; }
@@ -1579,6 +1579,7 @@ namespace MangaMeeyaNext
                 RightPageImage.Width = pageWidth;
                 LeftPageImage.Height = l != null ? l.Height*z : pageHeight;
                 RightPageImage.Height = r != null ? r.Height*z : pageHeight;
+                PageScrollHost.SetPage(pageHeight, vh, VerticalScrollHost.IsAssigned(_keyConfig, _gestureSettings), scrollTurn);
                 ZoomStatusText.Text = $"倍率: {z:P0}";
                 return;
             }
@@ -1587,22 +1588,45 @@ namespace MangaMeeyaNext
                 vw, vh, bmp.Width, bmp.Height, _zoomMode, _customZoom, out double scale))
                 return;
             CurrentImage.Width = bmp.Width*scale; CurrentImage.Height = bmp.Height*scale;
+            PageScrollHost.SetPage(CurrentImage.Height, vh, VerticalScrollHost.IsAssigned(_keyConfig, _gestureSettings), scrollTurn);
             ZoomStatusText.Text = $"倍率: {scale:P0}";
         }
 
         private readonly PageNavigationCoordinator _pageNavigation = new();
 
-        private async void MovePage(int offset)
+        private VerticalPageScroll? _pendingScrollTurn;
+
+        private void ScrollPage(string command)
+        {
+            if (_closeCleanupStarted || _displayLoadCts != null || _pageNavigation.PendingDelta != 0 ||
+                _imageFiles.Count == 0 || _currentIndex < 0 ||
+                (CurrentImage.Visibility != Visibility.Visible && SpreadImagePanel.Visibility != Visibility.Visible))
+                return;
+
+            var result = PageScrollHost.Execute(command);
+            if (result is VerticalPageScroll.Result.NextPage or VerticalPageScroll.Result.PreviousPage)
+                MovePage(result == VerticalPageScroll.Result.NextPage ? 1 : -1, PageScrollHost.Session);
+        }
+
+        private async void MovePage(int offset, VerticalPageScroll? scrollTurn = null)
         {
             if (_imageFiles.Count == 0 || offset == 0 || _closeCleanupStarted) return;
 
             // ページ指定・最終ページ要求を無効化する。ページ送り同士の直列化と反転は調停器に任せる。
             CancelPendingPageSeek(cancelPageNavigation: false);
+            _pendingScrollTurn?.CancelTurn();
+            _pendingScrollTurn = scrollTurn;
             await _pageNavigation.EnqueueAsync(
                 offset,
                 ProcessPageNavigationStepAsync,
                 ShowPageNavigationError,
                 () => !_closeCleanupStarted && _imageFiles.Count > 0);
+            // At a book boundary or on cancellation no display request took ownership.
+            if (scrollTurn != null && ReferenceEquals(_pendingScrollTurn, scrollTurn))
+            {
+                _pendingScrollTurn = null;
+                scrollTurn.CancelTurn();
+            }
         }
 
         private async Task<PageNavigationStepResult> ProcessPageNavigationStepAsync(
@@ -1652,7 +1676,9 @@ namespace MangaMeeyaNext
 
             _lastNavigationDirection = direction;
             _currentIndex = next;
-            ShowCurrentImage();
+            var turn = _pendingScrollTurn;
+            _pendingScrollTurn = null;
+            ShowCurrentImage(turn);
             return PageNavigationStepResult.Moved;
         }
 
@@ -2073,6 +2099,11 @@ namespace MangaMeeyaNext
 
         private void ExecuteCommand(string? command)
         {
+            if (command != null && VerticalScrollHost.IsScrollCommand(command))
+            {
+                ScrollPage(command);
+                return;
+            }
             switch (command)
             {
                 case "OpenFile": OpenFileMenuItem_Click(this, new RoutedEventArgs()); break;
@@ -2278,7 +2309,10 @@ namespace MangaMeeyaNext
         {
             var dialog = new GestureConfigWindow(_gestureSettings) { Owner = this };
             if (dialog.ShowDialog() == true && dialog.ResultSettings != null)
+            {
                 _gestureSettings = dialog.ResultSettings;
+                UpdateImageScale();
+            }
         }
 
         private void KeyConfigMenuItem_Click(object sender, RoutedEventArgs e)
@@ -2287,6 +2321,7 @@ namespace MangaMeeyaNext
             if (dialog.ShowDialog() == true && dialog.ResultSettings != null)
             {
                 _keyConfig = dialog.ResultSettings;
+                UpdateImageScale();
             }
         }
 

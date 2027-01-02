@@ -32,7 +32,7 @@ public sealed class VerticalPageScroll
         _edgeDelayInputs = edgeDelayInputs;
     }
 
-    public Result Step(Direction direction, double distance)
+    public Result Step(Direction direction, double distance, bool allowTurn = true)
     {
         if (direction is not (Direction.Up or Direction.Down))
             throw new ArgumentOutOfRangeException(nameof(direction));
@@ -49,7 +49,7 @@ public sealed class VerticalPageScroll
             return Result.Scrolled;
         }
 
-        if (_edgeDelayInputs is not int delay)
+        if (!allowTurn || _edgeDelayInputs is not int delay)
             return Result.Unchanged;
 
         ref int inputs = ref (down ? ref _bottomInputs : ref _topInputs);

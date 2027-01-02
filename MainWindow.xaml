@@ -1,6 +1,7 @@
 <Window x:Class="MangaMeeyaNext.MainWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:local="clr-namespace:MangaMeeyaNext"
         Title="MangaMeeya Next"
         Width="1200"
         Height="800"
@@ -149,82 +150,86 @@
         <!-- 画像表示領域 -->
         <Border x:Name="ImageViewport" Grid.Row="2" Background="#242424" ClipToBounds="True" SizeChanged="ImageViewport_SizeChanged" MouseWheel="ImageViewport_MouseWheel" PreviewMouseDown="ImageViewport_PreviewMouseDown" PreviewMouseMove="ImageViewport_PreviewMouseMove" PreviewMouseUp="ImageViewport_PreviewMouseUp" LostMouseCapture="ImageViewport_LostMouseCapture">
             <Grid>
-                <Image x:Name="CurrentImage"
-                       Stretch="Uniform"
-                       HorizontalAlignment="Center"
-                       VerticalAlignment="Center"
-                       Visibility="Collapsed"
-                       SnapsToDevicePixels="True"/>
-                <StackPanel x:Name="SpreadImagePanel"
-                            Orientation="Horizontal"
-                            HorizontalAlignment="Center"
-                            VerticalAlignment="Center"
-                            Visibility="Collapsed">
-                    <Grid x:Name="LeftPageCell">
-                        <Image x:Name="LeftPageImage"
+                <local:VerticalScrollHost x:Name="PageScrollHost">
+                    <Grid>
+                        <Image x:Name="CurrentImage"
                                Stretch="Uniform"
+                               HorizontalAlignment="Center"
                                VerticalAlignment="Center"
-                               Visibility="Visible"
+                               Visibility="Collapsed"
                                SnapsToDevicePixels="True"/>
-                        <Border x:Name="LeftPageErrorPanel"
-                                Visibility="Collapsed"
-                                Background="#FF333333"
-                                BorderBrush="#FF777777"
-                                BorderThickness="1"
-                                Padding="12"
-                                MinWidth="140"
-                                MinHeight="180">
-                            <StackPanel VerticalAlignment="Center">
-                                <TextBlock Text="画像を読み込めません"
-                                           Foreground="#FFFFD0D0"
-                                           FontWeight="SemiBold"
-                                           TextAlignment="Center"
-                                           Margin="0,0,0,8"/>
-                                <TextBlock x:Name="LeftPageErrorText"
-                                           Foreground="White"
-                                           TextWrapping="Wrap"
-                                           TextAlignment="Center"/>
-                                <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,8,0,0">
-                                    <Button x:Name="LeftPageErrorDetailsToggle" Content="詳細を表示" Visibility="Collapsed" Margin="0,0,6,0" Click="ErrorDetailsToggle_Click"/>
-                                    <Button x:Name="LeftPageErrorCopyButton" Content="エラーをコピー" Visibility="Collapsed" Tag="{Binding Text, ElementName=LeftPageErrorDetailText}" Click="ErrorDetailsCopy_Click"/>
-                                </StackPanel>
-                                <TextBox x:Name="LeftPageErrorDetailText" Height="140" Foreground="#FFDDDDDD" Background="Transparent" BorderThickness="0" IsReadOnly="True" IsReadOnlyCaretVisible="True" AcceptsReturn="True" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Visibility="Collapsed"/>
-                            </StackPanel>
-                        </Border>
+                        <StackPanel x:Name="SpreadImagePanel"
+                                    Orientation="Horizontal"
+                                    HorizontalAlignment="Center"
+                                    VerticalAlignment="Center"
+                                    Visibility="Collapsed">
+                            <Grid x:Name="LeftPageCell">
+                                <Image x:Name="LeftPageImage"
+                                       Stretch="Uniform"
+                                       VerticalAlignment="Center"
+                                       Visibility="Visible"
+                                       SnapsToDevicePixels="True"/>
+                                <Border x:Name="LeftPageErrorPanel"
+                                        Visibility="Collapsed"
+                                        Background="#FF333333"
+                                        BorderBrush="#FF777777"
+                                        BorderThickness="1"
+                                        Padding="12"
+                                        MinWidth="140"
+                                        MinHeight="180">
+                                    <StackPanel VerticalAlignment="Center">
+                                        <TextBlock Text="画像を読み込めません"
+                                                   Foreground="#FFFFD0D0"
+                                                   FontWeight="SemiBold"
+                                                   TextAlignment="Center"
+                                                   Margin="0,0,0,8"/>
+                                        <TextBlock x:Name="LeftPageErrorText"
+                                                   Foreground="White"
+                                                   TextWrapping="Wrap"
+                                                   TextAlignment="Center"/>
+                                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,8,0,0">
+                                            <Button x:Name="LeftPageErrorDetailsToggle" Content="詳細を表示" Visibility="Collapsed" Margin="0,0,6,0" Click="ErrorDetailsToggle_Click"/>
+                                            <Button x:Name="LeftPageErrorCopyButton" Content="エラーをコピー" Visibility="Collapsed" Tag="{Binding Text, ElementName=LeftPageErrorDetailText}" Click="ErrorDetailsCopy_Click"/>
+                                        </StackPanel>
+                                        <TextBox x:Name="LeftPageErrorDetailText" Height="140" Foreground="#FFDDDDDD" Background="Transparent" BorderThickness="0" IsReadOnly="True" IsReadOnlyCaretVisible="True" AcceptsReturn="True" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Visibility="Collapsed"/>
+                                    </StackPanel>
+                                </Border>
+                            </Grid>
+                            <Grid x:Name="RightPageCell">
+                                <Image x:Name="RightPageImage"
+                                       Stretch="Uniform"
+                                       VerticalAlignment="Center"
+                                       Visibility="Visible"
+                                       SnapsToDevicePixels="True"/>
+                                <Border x:Name="RightPageErrorPanel"
+                                        Visibility="Collapsed"
+                                        Background="#FF333333"
+                                        BorderBrush="#FF777777"
+                                        BorderThickness="1"
+                                        Padding="12"
+                                        MinWidth="140"
+                                        MinHeight="180">
+                                    <StackPanel VerticalAlignment="Center">
+                                        <TextBlock Text="画像を読み込めません"
+                                                   Foreground="#FFFFD0D0"
+                                                   FontWeight="SemiBold"
+                                                   TextAlignment="Center"
+                                                   Margin="0,0,0,8"/>
+                                        <TextBlock x:Name="RightPageErrorText"
+                                                   Foreground="White"
+                                                   TextWrapping="Wrap"
+                                                   TextAlignment="Center"/>
+                                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,8,0,0">
+                                            <Button x:Name="RightPageErrorDetailsToggle" Content="詳細を表示" Visibility="Collapsed" Margin="0,0,6,0" Click="ErrorDetailsToggle_Click"/>
+                                            <Button x:Name="RightPageErrorCopyButton" Content="エラーをコピー" Visibility="Collapsed" Tag="{Binding Text, ElementName=RightPageErrorDetailText}" Click="ErrorDetailsCopy_Click"/>
+                                        </StackPanel>
+                                        <TextBox x:Name="RightPageErrorDetailText" Height="140" Foreground="#FFDDDDDD" Background="Transparent" BorderThickness="0" IsReadOnly="True" IsReadOnlyCaretVisible="True" AcceptsReturn="True" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Visibility="Collapsed"/>
+                                    </StackPanel>
+                                </Border>
+                            </Grid>
+                        </StackPanel>
                     </Grid>
-                    <Grid x:Name="RightPageCell">
-                        <Image x:Name="RightPageImage"
-                               Stretch="Uniform"
-                               VerticalAlignment="Center"
-                               Visibility="Visible"
-                               SnapsToDevicePixels="True"/>
-                        <Border x:Name="RightPageErrorPanel"
-                                Visibility="Collapsed"
-                                Background="#FF333333"
-                                BorderBrush="#FF777777"
-                                BorderThickness="1"
-                                Padding="12"
-                                MinWidth="140"
-                                MinHeight="180">
-                            <StackPanel VerticalAlignment="Center">
-                                <TextBlock Text="画像を読み込めません"
-                                           Foreground="#FFFFD0D0"
-                                           FontWeight="SemiBold"
-                                           TextAlignment="Center"
-                                           Margin="0,0,0,8"/>
-                                <TextBlock x:Name="RightPageErrorText"
-                                           Foreground="White"
-                                           TextWrapping="Wrap"
-                                           TextAlignment="Center"/>
-                                <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,8,0,0">
-                                    <Button x:Name="RightPageErrorDetailsToggle" Content="詳細を表示" Visibility="Collapsed" Margin="0,0,6,0" Click="ErrorDetailsToggle_Click"/>
-                                    <Button x:Name="RightPageErrorCopyButton" Content="エラーをコピー" Visibility="Collapsed" Tag="{Binding Text, ElementName=RightPageErrorDetailText}" Click="ErrorDetailsCopy_Click"/>
-                                </StackPanel>
-                                <TextBox x:Name="RightPageErrorDetailText" Height="140" Foreground="#FFDDDDDD" Background="Transparent" BorderThickness="0" IsReadOnly="True" IsReadOnlyCaretVisible="True" AcceptsReturn="True" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Visibility="Collapsed"/>
-                            </StackPanel>
-                        </Border>
-                    </Grid>
-                </StackPanel>
+                </local:VerticalScrollHost>
                 <Canvas x:Name="GestureOverlay" IsHitTestVisible="False" Visibility="Collapsed">
                     <Polyline x:Name="GestureTrail" Stroke="#FF6CCBFF" StrokeThickness="3" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"/>
                     <Border x:Name="GestureDirectionPanel" Canvas.Left="12" Canvas.Top="12" Background="#CC111111" CornerRadius="5" Padding="9,5">

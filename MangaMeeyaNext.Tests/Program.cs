@@ -19,6 +19,94 @@ internal static class Program
     [STAThread]
     private static async Task Main()
     {
+        Run("縦スクロールの割り当ては既定を変えず、通常と兼用を混在できる", () =>
+        {
+            var keys = new KeyConfigSettings();
+            var gestures = new GestureSettings();
+            Equal(false, VerticalScrollHost.IsAssigned(keys, gestures));
+            Equal("PreviousPage", keys.WheelUpAction);
+            Equal("NextPage", keys.WheelDownAction);
+            keys.WheelUpAction = "ScrollPrevious";
+            keys.WheelDownAction = "ScrollNext";
+            keys.MiddleButtonAction = "ScrollUp";
+            keys.XButton1Action = "ScrollDown";
+            keys.Normalize();
+            Equal(true, VerticalScrollHost.IsAssigned(keys, gestures));
+            Equal("ScrollPrevious", keys.WheelUpAction);
+            Equal("ScrollNext", keys.WheelDownAction);
+            Equal("ScrollUp", keys.MiddleButtonAction);
+            Equal("ScrollDown", keys.XButton1Action);
+            Equal("ZoomIn", keys.CtrlWheelUpAction);
+            foreach (var id in new[] { "ScrollUp", "ScrollDown", "ScrollPrevious", "ScrollNext" })
+            {
+                Equal(false, PointerCommandAvailability.CanDispatch(id, 0));
+                Equal(true, PointerCommandAvailability.CanDispatch(id, 1));
+                Equal("", CommandCatalog.Find(id)!.DefaultKeyGestures);
+            }
+        });
+
+        Run("縦スクロールは単ページと見開きの両端を実際に描画し、前ページの下端へ戻る", () =>
+        {
+            foreach (int pages in new[] { 1, 2 })
+            {
+                var surface = new System.Windows.Controls.Grid();
+                var strip = new System.Windows.Controls.StackPanel
+                {
+                    Orientation = System.Windows.Controls.Orientation.Horizontal,
+                    HorizontalAlignment = HorizontalAlignment.Center,
+                    VerticalAlignment = VerticalAlignment.Center
+                };
+                surface.Children.Add(strip);
+                for (int i = 0; i < pages; i++)
+                {
+                    var bands = new System.Windows.Controls.StackPanel { Width = 40 };
+                    bands.Children.Add(new System.Windows.Controls.Border { Height = 120, Background = Brushes.Red });
+                    bands.Children.Add(new System.Windows.Controls.Border { Height = 936, Background = Brushes.Green });
+                    bands.Children.Add(new System.Windows.Controls.Border { Height = 480, Background = Brushes.Blue });
+                    strip.Children.Add(bands);
+                }
+                var host = new VerticalScrollHost { Child = surface };
+                var viewport = new System.Windows.Controls.Border { Child = host, ClipToBounds = true };
+                int width = 40 * pages;
+                void CheckColor(Color expected)
+                {
+                    viewport.Measure(new Size(width, 480));
+                    viewport.Arrange(new Rect(0, 0, width, 480));
+                    viewport.UpdateLayout();
+                    var bitmap = new RenderTargetBitmap(width, 480, 96, 96, PixelFormats.Pbgra32);
+                    bitmap.Render(viewport);
+                    var pixel = new byte[4];
+                    for (int x = 20; x < width; x += 40)
+                    {
+                        bitmap.CopyPixels(new Int32Rect(x, 1, 1, 1), pixel, 4, 0);
+                        Equal(expected, Color.FromArgb(pixel[3], pixel[2], pixel[1], pixel[0]));
+                    }
+                }
+                host.SetPage(1536, 480, true);
+                CheckColor(Colors.Red);
+                Equal(ScrollResult.Scrolled, host.Execute("ScrollDown"));
+                CheckColor(Colors.Green);
+                for (int i = 0; i < 8; i++) host.Execute("ScrollNext");
+                CheckColor(Colors.Blue);
+                for (int i = 0; i < 5; i++) Equal(ScrollResult.Unchanged, host.Execute("ScrollDown"));
+                Equal(ScrollResult.Unchanged, host.Execute("ScrollNext"));
+                Equal(ScrollResult.Unchanged, host.Execute("ScrollNext"));
+                Equal(ScrollResult.NextPage, host.Execute("ScrollNext"));
+                Equal(ScrollResult.Unchanged, host.Execute("ScrollUp"));
+                host.SetPage(1536, 480, true, host.Session);
+                CheckColor(Colors.Red);
+                host.Execute("ScrollPrevious");
+                host.Execute("ScrollPrevious");
+                Equal(ScrollResult.PreviousPage, host.Execute("ScrollPrevious"));
+                host.SetPage(1536, 480, true, host.Session);
+                CheckColor(Colors.Blue);
+                host.SetPage(1536, 480, false);
+                Equal(true, host.Session == null);
+                Near(0, surface.RenderTransform.Value.OffsetY);
+                Equal(ScrollResult.Unchanged, host.Execute("ScrollNext"));
+            }
+        });
+
         Run("原版の縦スクロールは下端到達とタメを分離し、前ページの下端へ戻る", () =>
         {
             var scroll = new VerticalPageScroll(132 * 8, 0, 2);
@@ -2411,11 +2499,11 @@ internal static class Program
             Equal(true, CommandCatalog.KeyboardCommands.All(x => x.CanAssignToKeyboard && x.IsImplemented));
             Equal(true, CommandCatalog.PointerCommands.All(x => x.CanAssignToPointer && x.IsImplemented));
             Equal(true, CommandCatalog.ToolbarCommands.All(x => x.CanShowInToolbar && x.IsImplemented));
-            Equal(29, CommandCatalog.KeyboardCommands.Count);
-            Equal(29, CommandCatalog.PointerCommands.Count);
+            Equal(33, CommandCatalog.KeyboardCommands.Count);
+            Equal(33, CommandCatalog.PointerCommands.Count);
             Equal(29, CommandCatalog.ToolbarCommands.Count);
             Equal(true, CommandCatalog.All.All(x => CommandCatalog.Find(x.CommandId) == x));
-            Equal(29, CommandCatalog.All.Count);
+            Equal(33, CommandCatalog.All.Count);
             Equal(true, CommandCatalog.All.Where(x => x.CommandId.StartsWith("Toggle", StringComparison.Ordinal))
                 .All(x => x.IsImplemented && x.CanAssignToKeyboard && x.CanAssignToPointer && x.CanShowInToolbar));
             Equal(true, CommandCatalog.Find("GoToPage") is { IsImplemented: true, CanAssignToKeyboard: true, CanAssignToPointer: true, CanShowInToolbar: true });
