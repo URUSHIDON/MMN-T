@@ -296,6 +296,27 @@ AutoDispの式は、変数・演算子・評価順・条件が同時成立した
 11. 入れ子書庫、ZIP/RAR/LZH、PDF、Susie、破損/未対応ファイル。
 12. スライドショー、再生リスト、起動オプション、外部プログラム、タスクトレイ。
 
+### 13.1 実機調査の進捗と次の確認（2027-01-02、#221マージ時点）
+
+基準 main: `d1deb6392b52e1a27f1eb5fbb7c4a7d4101d009d`。以下は原版観察の索引であり、Nextの実装完了率ではない。各監査文書の初期調査時点の記述より、新しい観察記録を優先する。原版のVM測定、NextのCI、NextのWindows実機確認は区別する。
+
+| 優先順 | 分野 | 現在の根拠・残る確認 |
+|---:|---|---|
+| 1 | 初期画面・割当 | 標準・漫画専用のINI比較と基本キーのVM観察済み。複合入力、全割当、画面・メニューの照合は残る。[観察記録](original-runtime-observations.md) |
+| 2 | ページ組み | 漫画専用の起動時、正方形を先頭・2枚目候補にした往復を観察済み。白紙の位置、左綴じ、扉設定単独の効果は未確定。[観察記録](original-runtime-observations.md) |
+| 3 | AutoDisp | 漫画専用のTwoPage境界は観察結果と整合。標準のSpace後とは区別する。分割式、許容幅、優先順位は残る。[自動表示監査](original-auto-display-page-mode-audit.md) |
+| 4 | ページ移動 | 基本キーの観察済み。ID 3/4・5/6の単独割当と十分なページ数での移動量、7/8・9/10の設定値、丸め、境界を追加確認する。[ページ移動監査](original-page-navigation-audit.md) |
+| 5 | スクロール・入力 | 単ページの上下端、タメ、連続入力のVM測定済み。Nextの約200msは暫定実装。見開きの下端後の各入力と逆方向、物理ドラッグ、同方向ジェスチャーの停止時間、他のスクロール設定は残る。[スクロール監査](original-scroll-config-audit.md)・[入力調査](original-input-behavior.md) |
+| 6 | サムネイル | 資料監査あり。5プリセット、表紙、選択・保存の実動作は詳細監査を参照。[監査](original-thumbnail-audit.md) |
+| 7 | ライブラリ | 資料監査あり。データ間の独立性、保存先、復元・連携を実測する。[監査](original-library-data-audit.md) |
+| 8 | 書庫編集・Undo | 資料とコマンド表を根拠とし、使い捨ての合成データで破壊範囲・保存・取消を観察する。[機能対応表](original-feature-matrix.md) |
+| 9 | キャッシュ・先読み | INIと資料だけで実際の保護・解放を断定しない。書庫切替、長時間利用、一時ファイルを観察する。[INI辞書](original-ini-dictionary.md) |
+| 10 | 画像処理 | スケール、Avisynth、4枚表示、保存時の処理範囲の詳細確認が残る。[倍率監査](original-scale-mode-audit.md)・[保存監査](original-save-quicksave-clipboard-audit.md) |
+| 11 | 読込形式 | 入れ子書庫、PDF、Susie、破損時の実際の対応範囲を確認する。[ローダー監査](original-loader-loupe-background-audit.md) |
+| 12 | 再生・外部連携 | スライドショー、再生リスト、起動オプション、トレイ、外部連携の詳細確認が残る。[再生監査](original-playback-playlist-format-audit.md)・[外部連携監査](original-text-print-external-audit.md)・[トレイ監査](original-window-state-tray-audit.md) |
+
+`-SpreadRetry` は7試行の採取済み。左右とも10回目に下端へ到達した。下端から下へ3回または4回入力した後の撮影時にも左02・右01が表示され、全試行が Forward で Review となった。逆方向は未測定。同じ試験の再実行は不要。次回は[スクロール監査](original-scroll-config-audit.md)の入力計画と実行版を照合し、下端前後の各入力を個別に記録する。ページ移動量は別の試験で測定する。
+
 観察記録は次の形式で残す:
 
 - 原版バージョンとEXE/INIのハッシュ
