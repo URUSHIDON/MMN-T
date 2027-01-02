@@ -73,6 +73,11 @@ namespace MangaMeeyaNext
         private bool _spreadMode;
         private bool _rightToLeft = true;
         private bool _coverAlone = true;
+        // 1枚ずらしで表紙を含む組にした場合だけ、現在の移動列の起点を変える。
+        private bool _pairCover;
+        private bool SoloCover => _coverAlone && !_pairCover;
+        private bool AtSoloCover => _spreadMode && SoloCover && _currentIndex == 0 &&
+            _imageFiles.Count > 1 && !IsLandscapeImage(0);
 
         public MainWindow()
         {
@@ -110,6 +115,7 @@ namespace MangaMeeyaNext
             _spreadMode = _settings.SpreadMode;
             _rightToLeft = _settings.RightToLeft;
             _coverAlone = _settings.CoverAlone;
+            LandscapeAloneMenuItem.IsChecked = _settings.LandscapeAlone;
 
             // 表示状態を復元
             MenuBarVisibilityMenuItem.IsChecked = _settings.MenuBarVisible;
@@ -1038,9 +1044,14 @@ namespace MangaMeeyaNext
             }
         }
 
-        private async void ShowCurrentImage(VerticalPageScroll? scrollTurn = null)
+        private async void ShowCurrentImage(VerticalPageScroll? scrollTurn = null, bool pairCover = false)
         {
             if (_currentIndex < 0 || _currentIndex >= _imageFiles.Count) return;
+            if (_pairCover != pairCover)
+            {
+                _pairCover = pairCover;
+                _previousDisplayStartCache.Clear();
+            }
 
             int requestId = ++_displayRequestId;
             var requestCts = new CancellationTokenSource();
@@ -1060,7 +1071,7 @@ namespace MangaMeeyaNext
                 if (requestCts.IsCancellationRequested || requestId != _displayRequestId)
                     return;
 
-                int displayEnd = GetDisplayEndIndex(_currentIndex);
+                int displayEnd = GetDisplayEndIndex(_currentIndex, _pairCover);
                 displayPaths = _imageFiles
                     .Skip(_currentIndex)
                     .Take(displayEnd - _currentIndex + 1)
@@ -1076,7 +1087,7 @@ namespace MangaMeeyaNext
 
                 bool landscapeImage = _spreadMode && IsLandscapeImage(_currentIndex);
                 bool singlePage = DisplayLayoutPlanner.IsSinglePageDisplay(
-                    _imageFiles.Count, _currentIndex, _spreadMode, _coverAlone, IsLandscapeImage);
+                    _imageFiles.Count, _currentIndex, _spreadMode, SoloCover, IsLandscapeImage);
 
                 BitmapSource? first;
                 BitmapSource? second = null;
@@ -1130,12 +1141,13 @@ namespace MangaMeeyaNext
                 }
                 else
                 {
-                    // 最後の奇数ページは片側を空白にして見開きレイアウトを維持する。
+                    // 右綴じでは単独の表紙を左、末尾の余りを右に置く。左綴じは逆。
+                    bool firstOnRight = _rightToLeft != AtSoloCover;
                     CurrentImage.Visibility = Visibility.Collapsed;
                     DisplayImageSourcePresenter.ShowSpread(
                         CurrentImage, LeftPageImage, RightPageImage,
-                        _rightToLeft ? second : first,
-                        _rightToLeft ? first : second);
+                        firstOnRight ? second : first,
+                        firstOnRight ? first : second);
                     // 失敗・空白側に前のページのサイズが残らないよう、いったん自動サイズへ戻す。
                     if (LeftPageImage.Source is null)
                     {
@@ -1148,8 +1160,8 @@ namespace MangaMeeyaNext
                         RightPageImage.Height = double.NaN;
                     }
 
-                    Exception? leftError = _rightToLeft ? secondError : firstError;
-                    Exception? rightError = _rightToLeft ? firstError : secondError;
+                    Exception? leftError = firstOnRight ? secondError : firstError;
+                    Exception? rightError = firstOnRight ? firstError : secondError;
                     LeftPageErrorText.Text = leftError is null
                         ? "" : ImageLoadErrorMessage.GetSummary(leftError);
                     RightPageErrorText.Text = rightError is null
@@ -1253,7 +1265,7 @@ namespace MangaMeeyaNext
             int multiplier = _spreadMode && _settings.DoublePrefetchInSpreadMode ? 2 : 1;
             int forwardCount = _settings.PrefetchForwardPages * multiplier;
             int backwardCount = _settings.PrefetchBackwardPages * multiplier;
-            int displayEnd = GetDisplayEndIndex(_currentIndex);
+            int displayEnd = GetDisplayEndIndex(_currentIndex, _pairCover);
 
             var forward = _imageFiles.Skip(displayEnd + 1).Take(forwardCount);
             var backward = _imageFiles
@@ -1335,7 +1347,7 @@ namespace MangaMeeyaNext
                 return false;
 
             // レイアウト計算はキャッシュ済み情報だけを参照し、UIスレッドでI/Oを行わない。
-            return _landscapeImageCache.TryGet(_imageFiles[index], out bool isLandscape) &&
+            return _settings.LandscapeAlone && _landscapeImageCache.TryGet(_imageFiles[index], out bool isLandscape) &&
                 isLandscape;
         }
 
@@ -1365,7 +1377,7 @@ namespace MangaMeeyaNext
             int lastIndex,
             CancellationToken cancellationToken = default)
         {
-            if (!_spreadMode || _imageFiles.Count == 0)
+            if (!_spreadMode || !_settings.LandscapeAlone || _imageFiles.Count == 0)
                 return;
 
             int first = Math.Clamp(firstIndex, 0, _imageFiles.Count - 1);
@@ -1436,9 +1448,9 @@ namespace MangaMeeyaNext
         /// 現在位置から始まる表示単位の最終インデックスを返す。
         /// 横長画像は単独表示にし、その直前の縦長ページは通常どおり見開きにする。
         /// </summary>
-        private int GetDisplayEndIndex(int startIndex) =>
+        private int GetDisplayEndIndex(int startIndex, bool pairCover = false) =>
             DisplayLayoutPlanner.GetDisplayEndIndex(
-                _imageFiles.Count, startIndex, _spreadMode, _coverAlone, IsLandscapeImage);
+                _imageFiles.Count, startIndex, _spreadMode, _coverAlone && !pairCover, IsLandscapeImage);
 
         private int FindPreviousDisplayStartIndex(int currentIndex)
         {
@@ -1446,7 +1458,7 @@ namespace MangaMeeyaNext
                 return previous;
 
             return DisplayLayoutPlanner.FindPreviousStartIndex(
-                _imageFiles.Count, currentIndex, _spreadMode, _coverAlone, IsLandscapeImage);
+                _imageFiles.Count, currentIndex, _spreadMode, SoloCover, IsLandscapeImage);
         }
 
         private int FindLastDisplayStartIndex()
@@ -1582,10 +1594,9 @@ namespace MangaMeeyaNext
                     vw, vh, w, h, _zoomMode, _customZoom, out double z))
                     return;
                 // 左右どちらかが空白でも、残ったページを見開き時と同じページ幅で配置する。
-                double pageWidth = referenceWidth * z;
                 double pageHeight = referenceHeight * z;
-                LeftPageImage.Width = pageWidth;
-                RightPageImage.Width = pageWidth;
+                LeftPageImage.Width = leftWidth * z;
+                RightPageImage.Width = rightWidth * z;
                 LeftPageImage.Height = l != null ? l.Height*z : pageHeight;
                 RightPageImage.Height = r != null ? r.Height*z : pageHeight;
                 // 実際の2枠の合計幅を使い、空白・エラー側への折り返しは作らない。
@@ -1593,7 +1604,7 @@ namespace MangaMeeyaNext
                     VerticalScrollHost.IsAssigned(_keyConfig, _gestureSettings, turnsOnly: true);
                 PageScrollHost.SetPage(pageHeight, vh,
                     readAcross || VerticalScrollHost.IsAssigned(_keyConfig, _gestureSettings), scrollTurn,
-                    readAcross ? pageWidth * 2 : 0, vw, _rightToLeft);
+                    readAcross ? w * z : 0, vw, _rightToLeft);
                 ZoomStatusText.Text = $"倍率: {z:P0}";
                 return;
             }
@@ -1678,7 +1689,7 @@ namespace MangaMeeyaNext
 
             int next = direction > 0
                 ? DisplayLayoutPlanner.FindNextStartIndex(
-                    _imageFiles.Count, currentIndex, _spreadMode, _coverAlone, IsLandscapeImage)
+                    _imageFiles.Count, currentIndex, _spreadMode, SoloCover, IsLandscapeImage)
                 : FindPreviousDisplayStartIndex(currentIndex);
             if (next < 0 || next >= _imageFiles.Count)
                 return PageNavigationStepResult.Stop;
@@ -1692,7 +1703,7 @@ namespace MangaMeeyaNext
             _currentIndex = next;
             var turn = _pendingScrollTurn;
             _pendingScrollTurn = null;
-            ShowCurrentImage(turn);
+            ShowCurrentImage(turn, _pairCover);
             return PageNavigationStepResult.Moved;
         }
 
@@ -1701,18 +1712,27 @@ namespace MangaMeeyaNext
             if (sender is MenuItem { Tag: string command }) ExecuteCommand(command);
         }
 
-        private void MoveToImageIndex(int target)
+        private void MoveToImageIndex(int target, string? command)
         {
             if (_closeCleanupStarted) return;
             CancelPendingPageSeek();
             _pendingScrollTurn?.CancelTurn();
             _pendingScrollTurn = null;
-            if (target == _currentIndex) return;
+            bool pair = _pairCover;
+            if (_spreadMode && _coverAlone && target == 0 && _imageFiles.Count > 1)
+            {
+                if (command is "ShiftImageForward" or "ShiftImageBackward" or "RatioImageForward")
+                    pair = !IsLandscapeImage(0) && !IsLandscapeImage(1) &&
+                        (_currentIndex > 0 || _pairCover || command != "ShiftImageBackward");
+                else if (_currentIndex > 0)
+                    pair = false;
+            }
+            if (target == _currentIndex && pair == _pairCover) return;
 
             // 1枚ずらした表示や末尾単独を、先頭からの見開き境界に丸めない。
-            _lastNavigationDirection = Math.Sign(target - _currentIndex);
+            _lastNavigationDirection = target < _currentIndex ? -1 : 1;
             _currentIndex = target;
-            ShowCurrentImage();
+            ShowCurrentImage(pairCover: pair);
         }
 
         private void FixedMoveSmallBackwardMenuItem_Click(object sender, RoutedEventArgs e) => ExecuteCommand("FixedMoveSmallBackward");
@@ -1781,7 +1801,7 @@ namespace MangaMeeyaNext
             ThumbnailMenuItem.IsEnabled = _imageFiles.Count > 0;
             if (_currentIndex >= 0 && _imageFiles.Count > 0)
             {
-                int end = GetDisplayEndIndex(_currentIndex);
+                int end = GetDisplayEndIndex(_currentIndex, _pairCover);
                 PageStatusText.Text = end == _currentIndex
                     ? $"ページ: {_currentIndex+1} / {_imageFiles.Count}"
                     : $"ページ: {_currentIndex+1}-{end+1} / {_imageFiles.Count}";
@@ -1836,7 +1856,7 @@ namespace MangaMeeyaNext
                     _closeCleanupStarted)
                     return;
 
-                if (target != _currentIndex)
+                if (target != _currentIndex || _pairCover)
                 {
                     _pageNavigation.Cancel();
                     _currentIndex = target;
@@ -2137,9 +2157,10 @@ namespace MangaMeeyaNext
                 ScrollPage(command, wheelTimestamp);
                 return;
             }
-            if (ImagePageMove.Target(command, _currentIndex, _imageFiles.Count, _spreadMode, _settings) is int imageTarget)
+            if (ImagePageMove.Target(command, _currentIndex, _imageFiles.Count, _spreadMode, _settings,
+                AtSoloCover && !IsLandscapeImage(1)) is int imageTarget)
             {
-                MoveToImageIndex(imageTarget);
+                MoveToImageIndex(imageTarget, command);
                 return;
             }
             switch (command)
@@ -2248,6 +2269,12 @@ namespace MangaMeeyaNext
         private void SpreadPageMenuItem_Click(object sender, RoutedEventArgs e) { _spreadMode = true; ApplyPageSettings(); }
         private void RightToLeftMenuItem_Click(object sender, RoutedEventArgs e) { _rightToLeft = true; ApplyPageSettings(); }
         private void LeftToRightMenuItem_Click(object sender, RoutedEventArgs e) { _rightToLeft = false; ApplyPageSettings(); }
+        private void LandscapeAloneMenuItem_Click(object sender, RoutedEventArgs e)
+        {
+            _settings.LandscapeAlone = LandscapeAloneMenuItem.IsChecked;
+            ApplyPageSettings();
+        }
+
         private void CoverAloneMenuItem_Click(object sender, RoutedEventArgs e) { _coverAlone = CoverAloneMenuItem.IsChecked; ApplyPageSettings(); }
 
         private void ToolbarButton_Click(object sender, RoutedEventArgs e)

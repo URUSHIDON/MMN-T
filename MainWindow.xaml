@@ -57,6 +57,7 @@
                     <MenuItem x:Name="LeftToRightMenuItem" Header="左綴じ" IsCheckable="True" Click="LeftToRightMenuItem_Click" AutomationProperties.AutomationId="LeftToRightMenuItem"/>
                 </MenuItem>
                 <MenuItem x:Name="CoverAloneMenuItem" Header="表紙を単独表示" IsCheckable="True" Click="CoverAloneMenuItem_Click" AutomationProperties.AutomationId="CoverAloneMenuItem"/>
+                <MenuItem x:Name="LandscapeAloneMenuItem" Header="横長画像を単独表示" IsCheckable="True" Click="LandscapeAloneMenuItem_Click" AutomationProperties.AutomationId="LandscapeAloneMenuItem"/>
             </MenuItem>
 
             <MenuItem Header="_拡大縮小" AutomationProperties.AutomationId="ZoomMenuItem">

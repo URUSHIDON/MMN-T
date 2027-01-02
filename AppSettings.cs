@@ -25,6 +25,7 @@ namespace MangaMeeyaNext
         public bool SpreadMode { get; set; } = false;
         public bool RightToLeft { get; set; } = true;
         public bool CoverAlone { get; set; } = true;
+        public bool LandscapeAlone { get; set; } = true;
 
         [JsonConverter(typeof(JsonStringEnumConverter))]
         public SusieLoaderMode SusieLoaderMode { get; set; } = SusieLoaderMode.StandardFirst;

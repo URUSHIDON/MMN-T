@@ -80,10 +80,22 @@ internal static class WheelReplay
                 await CheckMove("ToggleSpreadMode", "1-2");
                 await CheckMove("ShiftImageForward", "2-3");
                 await CheckMove("FixedImageForward", "3");
-                await CheckMove("RatioImageBackward", "2-3");
+                await CheckMove("RatioImageBackward", "3");
                 await CheckMove("PageJumpBackward", "1-2");
+                await CheckMove("ToggleCoverAlone", "1");
+                await WaitForAsync(() => window.LeftPageImage.Source != null &&
+                    window.RightPageImage.Source == null && window.SpreadImagePanel.Visibility == Visibility.Visible,
+                    "表紙が左側に配置されない", token);
+                await CheckMove("ShiftImageForward", "1-2");
+                await CheckMove("ShiftImageForward", "2-3");
+                await CheckMove("ShiftImageBackward", "1-2");
+                await CheckMove("FirstPage", "1");
+                await CheckMove("NextPage", "2-3");
+                await CheckMove("PreviousPage", "1");
+                await CheckMove("ToggleCoverAlone", "1-2");
                 WriteBands(folder, 4);
                 await ReplaySpreadAsync(window, folder, token);
+                await CheckLandscapeAsync(window, folder, token);
             }
             finally
             {
@@ -96,6 +108,41 @@ internal static class WheelReplay
             Directory.Delete(folder, true);
             Directory.Delete(config, true);
         }
+    }
+
+    private static async Task WaitForAsync(Func<bool> ready, string message, CancellationToken token)
+    {
+        for (int i = 0; i < 200; i++)
+        {
+            await Task.Delay(25, token);
+            if (ready()) return;
+        }
+        throw new TimeoutException(message);
+    }
+
+    private static async Task CheckLandscapeAsync(MainWindow window, string folder, CancellationToken token)
+    {
+        string mixed = Directory.CreateDirectory(Path.Combine(folder, "mixed")).FullName;
+        WriteBands(mixed, 1);
+        WriteBands(mixed, 2);
+        var encoder = new BmpBitmapEncoder();
+        encoder.Frames.Add(BitmapFrame.Create(BitmapSource.Create(480, 300, 96, 96,
+            PixelFormats.Bgr24, null, new byte[480 * 300 * 3], 480 * 3)));
+        using (var file = File.Create(Path.Combine(mixed, "03.bmp"))) encoder.Save(file);
+        WriteBands(mixed, 4);
+        window.LoadImagesFromFolder(mixed, Path.Combine(mixed, "03.bmp"));
+        await WaitForAsync(() => window.PageStatusText.Text == "ページ: 3 / 4" &&
+            window.CurrentImage.Visibility == Visibility.Visible, "横長単独表示", token);
+        var item = window.LandscapeAloneMenuItem;
+        item.IsChecked = false;
+        item.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.MenuItem.ClickEvent));
+        await WaitForAsync(() => window.PageStatusText.Text == "ページ: 3-4 / 4" &&
+            window.SpreadImagePanel.Visibility == Visibility.Visible &&
+            window.RightPageImage.Width > window.LeftPageImage.Width, "横長と縦長の見開き", token);
+        item.IsChecked = true;
+        item.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.MenuItem.ClickEvent));
+        await WaitForAsync(() => window.PageStatusText.Text == "ページ: 3 / 4" &&
+            window.CurrentImage.Visibility == Visibility.Visible, "横長単独への復帰", token);
     }
 
     // 原版の観察で左右に見えた幅は計623px。中央の17pxの色で列の切替を確認する。
