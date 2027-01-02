@@ -111,6 +111,76 @@ internal static class Program
             }
         });
 
+        Run("横にはみ出す見開きは同じ組で折り返し、最終端だけでタメを使う", () =>
+        {
+            var scroll = new VerticalPageScroll(1076, 0, 2, lastColumn: 1);
+            for (int i = 0; i < 10; i++) Equal(ScrollResult.Scrolled, scroll.Step(Down, 115));
+            Near(1076, scroll.Offset);
+            Equal(ScrollResult.Unchanged, scroll.Step(Down, 115, allowTurn: false));
+            Equal(0, scroll.Column);
+            Equal(ScrollResult.Scrolled, scroll.Step(Down, 115, wheelTimestamp: 1000));
+            Equal(1, scroll.Column);
+            Near(0, scroll.Offset);
+            Equal(ScrollResult.Scrolled, scroll.Step(Down, 115, wheelTimestamp: 1100));
+            Near(115, scroll.Offset);
+            scroll.Step(Up, 115);
+            Equal(ScrollResult.Scrolled, scroll.Step(Up, 115));
+            Equal(0, scroll.Column);
+            Near(1076, scroll.Offset);
+            scroll.Step(Down, 115);
+            scroll.Step(Down, 1076);
+            Equal(ScrollResult.Unchanged, scroll.Step(Down, 115));
+            Equal(ScrollResult.Unchanged, scroll.Step(Down, 115));
+            Equal(ScrollResult.NextPage, scroll.Step(Down, 115));
+            scroll.CancelTurn();
+            Equal(1, scroll.Column);
+            Near(1076, scroll.Offset);
+            Equal(ScrollResult.NextPage, scroll.Step(Down, 115));
+            scroll.CompleteTurn(1056);
+            Equal(0, scroll.Column);
+            Equal(0, scroll.LastColumn);
+            Near(0, scroll.Offset);
+            for (int i = 0; i < 2; i++) Equal(ScrollResult.Unchanged, scroll.Step(Up, 120));
+            Equal(ScrollResult.PreviousPage, scroll.Step(Up, 120));
+            scroll.CompleteTurn(1076, 1);
+            Equal(1, scroll.Column);
+            Near(1076, scroll.Offset);
+        });
+
+        RunOnSta("見開きの左右端・複数幅の往復・幅合わせと解除時の位置", () =>
+        {
+            var surface = new System.Windows.Controls.Grid();
+            var host = new VerticalScrollHost { Child = surface };
+            double X() => surface.RenderTransform.Value.OffsetX;
+            foreach (bool rtl in new[] { true, false })
+            {
+                host.SetPage(400, 480, true, spreadWidth: 1320, viewportWidth: 600, rightToLeft: rtl);
+                Near(rtl ? -720 : 0, X());
+                host.Execute("ScrollNext");
+                Near(rtl ? -120 : -600, X());
+                host.Execute("ScrollNext");
+                Near(rtl ? 0 : -720, X());
+                host.Execute("ScrollPrevious");
+                Near(rtl ? -120 : -600, X());
+                host.Execute("ScrollPrevious");
+                Near(rtl ? -720 : 0, X());
+            }
+            host.SetPage(1536, 480, true, spreadWidth: 480, viewportWidth: 623);
+            for (int i = 0; i < 9; i++) host.Execute("ScrollNext");
+            Near(1056, host.Session!.Offset);
+            for (int i = 0; i < 2; i++) Equal(ScrollResult.Unchanged, host.Execute("ScrollNext"));
+            Equal(ScrollResult.NextPage, host.Execute("ScrollNext"));
+            host.SetPage(1536, 480, true, host.Session, 640, 623);
+            Near(-17, X());
+            host.SetPage(1536, 480, true, spreadWidth: 623.0000001, viewportWidth: 623);
+            Near(0, X());
+            Equal(0, host.Session!.LastColumn);
+            host.SetPage(1536, 480, true, spreadWidth: 640, viewportWidth: 623);
+            host.SetPage(1536, 480, false);
+            Near(0, X());
+            Equal(true, host.Session == null);
+        });
+
         Run("ページ送りを起こしたホイールからの間隔で冒頭を保護し、連打で延長しない", () =>
         {
             var scroll = new VerticalPageScroll(1056, 1056, 2);

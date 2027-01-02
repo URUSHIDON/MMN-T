@@ -20,10 +20,13 @@ public sealed class VerticalPageScroll
 
     public double Offset { get; private set; }
     public double Maximum { get; private set; }
+    // 読み始めを0とし、綴じ方向と物理座標の変換は表示側に任せる。
+    public int Column { get; private set; }
+    public int LastColumn { get; private set; }
     public bool IsTurning => _pending is Result.PreviousPage or Result.NextPage;
 
     // null = scroll only. Zero requests a turn on the first input beyond the edge.
-    public VerticalPageScroll(double maximum, double offset, int? edgeDelayInputs)
+    public VerticalPageScroll(double maximum, double offset, int? edgeDelayInputs, int lastColumn = 0)
     {
         ValidateMaximum(maximum);
         if (!double.IsFinite(offset) || offset < 0 || offset > maximum)
@@ -31,6 +34,8 @@ public sealed class VerticalPageScroll
         if (edgeDelayInputs is < 0)
             throw new ArgumentOutOfRangeException(nameof(edgeDelayInputs));
 
+        ArgumentOutOfRangeException.ThrowIfNegative(lastColumn);
+        LastColumn = lastColumn;
         Maximum = maximum;
         Offset = offset;
         _edgeDelayInputs = edgeDelayInputs;
@@ -61,6 +66,15 @@ public sealed class VerticalPageScroll
             return Result.Scrolled;
         }
 
+        // 同じ見開き内の折り返しはタメを消費せず、ページ送り時の保護も開始しない。
+        if (allowTurn && (down ? Column < LastColumn : Column > 0))
+        {
+            Column += down ? 1 : -1;
+            Offset = down ? 0 : Maximum;
+            _topInputs = _bottomInputs = 0;
+            return Result.Scrolled;
+        }
+
         if (!allowTurn || _edgeDelayInputs is not int delay)
             return Result.Unchanged;
 
@@ -77,11 +91,14 @@ public sealed class VerticalPageScroll
     }
 
     // Call only when the requested page and its scroll range are available.
-    public void CompleteTurn(double maximum)
+    public void CompleteTurn(double maximum, int lastColumn = 0)
     {
         if (!IsTurning)
             throw new InvalidOperationException("ページ移動要求がありません。");
         ValidateMaximum(maximum);
+        ArgumentOutOfRangeException.ThrowIfNegative(lastColumn);
+        LastColumn = lastColumn;
+        Column = _pending == Result.NextPage ? 0 : lastColumn;
         Maximum = maximum;
         Offset = _pending == Result.NextPage ? 0 : maximum;
         _topInputs = _bottomInputs = 0;

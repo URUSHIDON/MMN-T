@@ -1588,7 +1588,12 @@ namespace MangaMeeyaNext
                 RightPageImage.Width = pageWidth;
                 LeftPageImage.Height = l != null ? l.Height*z : pageHeight;
                 RightPageImage.Height = r != null ? r.Height*z : pageHeight;
-                PageScrollHost.SetPage(pageHeight, vh, VerticalScrollHost.IsAssigned(_keyConfig, _gestureSettings), scrollTurn);
+                // 実際の2枠の合計幅を使い、空白・エラー側への折り返しは作らない。
+                bool readAcross = l != null && r != null &&
+                    VerticalScrollHost.IsAssigned(_keyConfig, _gestureSettings, turnsOnly: true);
+                PageScrollHost.SetPage(pageHeight, vh,
+                    readAcross || VerticalScrollHost.IsAssigned(_keyConfig, _gestureSettings), scrollTurn,
+                    readAcross ? pageWidth * 2 : 0, vw, _rightToLeft);
                 ZoomStatusText.Text = $"倍率: {z:P0}";
                 return;
             }
