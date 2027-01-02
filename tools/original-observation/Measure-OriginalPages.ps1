@@ -5,6 +5,7 @@ param(
     [Parameter(ParameterSetName='Observe')][switch]$StartupLayout,
     [Parameter(ParameterSetName='Observe')][switch]$WheelSweep,
     [Parameter(ParameterSetName='Observe')][switch]$WheelTiming,
+    [Parameter(ParameterSetName='Observe')][switch]$FourthInput,
     [Parameter(ParameterSetName='Observe')][switch]$GestureSweep,
     [Parameter(ParameterSetName='Observe')][switch]$FollowUp,
     [Parameter(ParameterSetName='Observe')][switch]$AllStudies,
@@ -12,8 +13,9 @@ param(
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
-$selected = @($FollowUp,$WheelTiming,$WheelSweep,$LayoutSweep,$StartupLayout,$GestureSweep,$AllStudies) | Where-Object { $_ }
+$selected = @($FollowUp,$FourthInput,$WheelTiming,$WheelSweep,$LayoutSweep,$StartupLayout,$GestureSweep,$AllStudies) | Where-Object { $_ }
 if (@($selected).Count -gt 1) { throw 'Choose one sweep or AllStudies' }
+if ($FourthInput) { $WheelTiming = $true }
 Add-Type -AssemblyName System.Drawing
 Add-Type -AssemblyName System.IO.Compression
 Add-Type -AssemblyName System.IO.Compression.FileSystem
@@ -238,6 +240,22 @@ function Get-WheelAction($Position, [int]$Still, [bool]$ReversePending) {
     return 'Down'
 }
 
+function Get-FourthCases {
+    $delays = 100,140,180,220,260,500
+    foreach ($pass in 1,2) {
+        if ($pass -eq 2) { [Array]::Reverse($delays) }
+        [pscustomobject]@{Name='standard'; Mode="control-$pass"; Gap=100; Count=3; Fourth=0}
+        foreach ($delay in $delays) {
+            [pscustomobject]@{Name='standard'; Mode="fourth-$pass-$delay"; Gap=100; Count=4; Fourth=$delay}
+        }
+    }
+}
+
+function Get-ShotGap($Trial,[int]$Index) {
+    if ($Index -eq 3 -and $Trial.PSObject.Properties['Fourth']) { return $Trial.Fourth }
+    return $Trial.Gap
+}
+
 function Get-TimingCases {
     foreach ($gap in 1000,5000,15000) {
         [pscustomobject]@{Name='standard'; Mode="hold-$gap"; Gap=$gap; Count=1}
@@ -288,7 +306,7 @@ function Invoke-TimingTrial([IntPtr]$Window,[string]$Directory,$Trial,[string]$R
             $shots = if ($phase -eq 'Edge') { $Trial.Count } else { 1 }
             for ($shot=0; $shot -lt $shots; $shot++) {
                 if ($shot -gt 0 -or ($phase -eq 'Probe' -and $Trial.Count -eq 1 -and $count -eq 1)) {
-                    $remaining = $Trial.Gap - ($clock.ElapsedMilliseconds - $lastSend)
+                    $remaining = (Get-ShotGap $Trial $shot) - ($clock.ElapsedMilliseconds - $lastSend)
                     if ($remaining -gt 0) { Start-Sleep -Milliseconds $remaining }
                 }
                 $lastSend = $clock.ElapsedMilliseconds
@@ -302,13 +320,16 @@ function Invoke-TimingTrial([IntPtr]$Window,[string]$Directory,$Trial,[string]$R
         $pos = Save-Frame $Window (Join-Path $Directory $file) -Wheel
         $next = Get-TimingPhase $pos $phase $count
         if (!$child) { $next = 'Review' }
+        if ($FourthInput -and $phase -eq 'Edge' -and $next -ne 'Review') {
+            $next = if ($next -eq 'Back') { 'Observed' } else { 'Review' }
+        }
         if (!$pos) { $pos = [pscustomobject]@{Page=$null; First=$null; Last=$null} }
         [pscustomobject]@{
             Mode=$Trial.Mode; Step=$step; Phase=$phase; Delta=$delta; SentMs=($times -join '/')
             Inputs=$count; Page=$pos.Page; First=$pos.First; Last=$pos.Last; Next=$next
             File=$file; Dpi=[OriginalProbe]::GetDpiForWindow($Window)
         } | Export-Csv $Report -NoTypeInformation -Append -Encoding UTF8
-        if ($next -in 'Returned','Review','Limit') { break }
+        if ($next -in 'Returned','Review','Limit','Observed') { break }
         if ($next -eq 'Edge' -or ($next -eq 'Back' -and $phase -ne 'Back')) { $count = 0 }
         $phase = $next
     }
@@ -334,7 +355,19 @@ function Test-TimingProbe([string]$Root) {
         (Get-TimingPhase $edge Back 3) -ne 'Returned' -or
         (Get-TimingPhase $third Edge 4) -ne 'Review' -or
         (Get-TimingPhase $null Probe 2) -ne 'Review') { throw 'Timing transitions' }
+    $extra = @(Get-FourthCases)
+    if ($extra.Length -ne 14 -or ($extra.Mode | Sort-Object -Unique).Length -ne 14) { throw 'Fourth cases' }
+    $expected = 0,100,140,180,220,260,500,0,500,260,220,180,140,100
+    for ($j=0; $j -lt $extra.Length; $j++) {
+        $trial = $extra[$j]
+        $shots = if ($expected[$j] -eq 0) { 3 } else { 4 }
+        if ($trial.Count -ne $shots -or (Get-ShotGap $trial 1) -ne 100 -or
+            (Get-ShotGap $trial 2) -ne 100 -or (Get-ShotGap $trial 3) -ne $expected[$j]) {
+            throw "Fourth input schedule $j"
+        }
+    }
     $cases = @(Get-TimingCases)
+    if ((Get-ShotGap $cases[-1] 3) -ne 250) { throw 'Original burst interval' }
     if ($cases.Length -ne 9 -or ($cases.Mode | Sort-Object -Unique).Length -ne 9) { throw 'Timing cases' }
 }
 
@@ -693,7 +726,9 @@ function Invoke-OriginalStudy([string]$Root,[bool]$LayoutSweep,[bool]$WheelSweep
     $steps = 'Start','Right','Right','Left','Home','Down','Up','Home','PgDn','PgUp','Home','Space','Right','Right','Right','Left','End','Home'
     $variablePage = if ($FollowUp) { 6 } else { 5 }
     $opening = $StartupLayout -or $FollowUp
-    $cases = if ($WheelTiming) {
+    $cases = if ($FourthInput) {
+        Get-FourthCases
+    } elseif ($WheelTiming) {
         Get-TimingCases
     } elseif ($Controls) {
         foreach ($mode in 'hookOn','hookOff') { [pscustomobject]@{Name='standard'; Mode=$mode} }
@@ -778,7 +813,8 @@ function Invoke-OriginalStudy([string]$Root,[bool]$LayoutSweep,[bool]$WheelSweep
             } elseif ($GestureSweep) {
                 Invoke-GestureTrial $window $out $case.Mode (Join-Path $root 'gesture.csv')
             } elseif ($WheelTiming) {
-                Invoke-TimingTrial $window $out $case (Join-Path $root 'timing.csv')
+                $reportName = if ($FourthInput) { 'fourth.csv' } else { 'timing.csv' }
+                Invoke-TimingTrial $window $out $case (Join-Path $root $reportName)
             } elseif ($WheelSweep) {
                 Invoke-WheelTrial $window $out $case.Mode (Join-Path $root 'wheel.csv')
             } else {
@@ -828,6 +864,7 @@ function Invoke-OriginalStudy([string]$Root,[bool]$LayoutSweep,[bool]$WheelSweep
     }
     if ($Controls) { Write-Host 'Review controls.csv and PNGs.' }
     elseif ($GestureSweep) { Write-Host 'Review gesture.csv and PNGs.' }
+    elseif ($FourthInput) { Write-Host 'Review fourth.csv and PNGs.' }
     elseif ($WheelTiming) { Write-Host 'Review timing.csv and PNGs.' }
     elseif ($WheelSweep) { Write-Host 'Review wheel.csv and PNGs.' }
     elseif ($LayoutSweep) { Write-Host 'Review layout.csv with frames.csv and PNGs.' }
