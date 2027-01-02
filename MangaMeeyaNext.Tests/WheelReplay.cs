@@ -14,6 +14,7 @@ internal static class WheelReplay
     private readonly record struct Position(int Page, int First, int Last);
     private static readonly Position Bottom = new(1, 132, 191);
     private static readonly Position Top = new(2, 0, 59);
+    private static readonly Position Rewound = new(1, 117, 176);
     private static readonly Position Advanced = new(2, 15, 74);
 
     public static void Run()
@@ -60,9 +61,9 @@ internal static class WheelReplay
                 window.ExecuteCommand("OriginalSize");
                 // Reuse actual edge input intervals from boundary.csv. Only the fourth interval
                 // is compared across smooth settings. No intermediate capture during the burst.
-                await TrialAsync(window, folder, [116, 100], Top, token);
-                await TrialAsync(window, folder, [116, 108, 180], Top, token);
-                await TrialAsync(window, folder, [115, 108, 219], Advanced, token);
+                await TrialAsync(window, folder, [116, 100], Top, null, Bottom, token);
+                await TrialAsync(window, folder, [116, 108, 180], Top, [115, 108, 187], Bottom, token);
+                await TrialAsync(window, folder, [115, 108, 219], Advanced, [118, 100, 239], Rewound, token);
             }
             finally
             {
@@ -78,7 +79,7 @@ internal static class WheelReplay
     }
 
     private static async Task TrialAsync(MainWindow window, string folder, int[] intervals,
-        Position reference, CancellationToken token)
+        Position reference, int[]? backIntervals, Position backReference, CancellationToken token)
     {
         window.LoadImagesFromFolder(folder, null);
         for (int i = 0; Read(window) != new Position(1, 0, 59); i++)
@@ -103,6 +104,28 @@ internal static class WheelReplay
             Expect(window, new Position(1, first, first + 59), $"approach {i}");
         }
 
+        var actual = await BurstAsync(window, -120, intervals, reference, Top, Advanced, token);
+        if (actual == Advanced)
+        {
+            Send(window, 120);
+            Expect(window, Top, "return to top");
+        }
+        if (backIntervals != null)
+        {
+            await BurstAsync(window, 120, backIntervals, backReference, Bottom, Rewound, token);
+            return;
+        }
+        for (int i = 1; i <= 3; i++)
+        {
+            Send(window, 120);
+            await Task.Delay(800, token);
+            Expect(window, i == 3 ? Bottom : Top, $"back {i}");
+        }
+    }
+
+    private static async Task<Position?> BurstAsync(MainWindow window, int delta, int[] intervals,
+        Position reference, Position edge, Position shifted, CancellationToken token)
+    {
         var watch = Stopwatch.StartNew();
         var sent = new List<double>();
         for (int i = 0; i <= intervals.Length; i++)
@@ -119,7 +142,7 @@ internal static class WheelReplay
                 }
             }
             sent.Add(watch.Elapsed.TotalMilliseconds);
-            Send(window, -120);
+            Send(window, delta);
         }
         await Task.Delay(800, token);
         var actual = Read(window);
@@ -129,23 +152,13 @@ internal static class WheelReplay
             .Zip(intervals, (measured, target) => Math.Abs(measured - target) <= 3).All(x => x);
         string comparison = !onTime ? "timing-review" : actual == reference ? "match" : "difference";
         Console.WriteLine(FormattableString.Invariant(
-            $"wheel-replay shots={sent.Count} target={intervals[^1]}ms actual={gap:F2}ms original={reference} next={actual} comparison={comparison}"));
+            $"wheel-replay delta={delta} shots={sent.Count} target={intervals[^1]}ms actual={gap:F2}ms original={reference} next={actual} comparison={comparison}"));
         if (onTime && actual != reference)
             throw new InvalidOperationException($"原版との表示差: {gap:F2}ms expected={reference}, got={actual}");
-        if (actual != Top && (control || actual != Advanced))
+        if (actual != edge && (control || actual != shifted))
             throw new InvalidOperationException($"ページ送り後の表示範囲が不正です: {actual}");
 
-        if (actual == Advanced)
-        {
-            Send(window, 120);
-            Expect(window, Top, "return to top");
-        }
-        for (int i = 1; i <= 3; i++)
-        {
-            Send(window, 120);
-            await Task.Delay(800, token);
-            Expect(window, i == 3 ? Bottom : Top, $"back {i}");
-        }
+        return actual;
     }
 
     private static void Send(MainWindow window, int delta)

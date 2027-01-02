@@ -129,6 +129,39 @@ internal static class Program
             Equal(ScrollResult.Scrolled, scroll.Step(Down, 120, wheelTimestamp: 1201));
         });
 
+        Run("前ページへ戻った直後の上ホイールは原版の4条件と一致する", () =>
+        {
+            foreach (int gap in new[] { 116, 187, 239, 260 })
+            {
+                var scroll = new VerticalPageScroll(720, 0, 2);
+                Equal(ScrollResult.Unchanged, scroll.Step(Up, 120, wheelTimestamp: 780));
+                Equal(ScrollResult.Unchanged, scroll.Step(Up, 120, wheelTimestamp: 890));
+                Equal(ScrollResult.PreviousPage, scroll.Step(Up, 120, wheelTimestamp: 1000));
+                scroll.CompleteTurn(1056);
+                Near(1056, scroll.Offset);
+                var result = scroll.Step(Up, 120, wheelTimestamp: 1000 + gap);
+                Equal(gap <= 187 ? ScrollResult.Unchanged : ScrollResult.Scrolled, result);
+                Near(gap <= 187 ? 1056 : 936, scroll.Offset);
+            }
+        });
+
+        Run("下端の保護は同方向の兼用ホイールだけに適用し、連打で延長しない", () =>
+        {
+            VerticalPageScroll Back()
+            {
+                var scroll = new VerticalPageScroll(500, 0, 0);
+                Equal(ScrollResult.PreviousPage, scroll.Step(Up, 120, wheelTimestamp: 100));
+                scroll.CompleteTurn(1056);
+                return scroll;
+            }
+            var scroll = Back();
+            Equal(ScrollResult.Unchanged, scroll.Step(Up, 120, wheelTimestamp: 299));
+            Equal(ScrollResult.Scrolled, scroll.Step(Up, 120, wheelTimestamp: 300));
+            Equal(ScrollResult.NextPage, Back().Step(Down, 120, wheelTimestamp: 101));
+            Equal(ScrollResult.Scrolled, Back().Step(Up, 120));
+            Equal(ScrollResult.Scrolled, Back().Step(Up, 120, allowTurn: false, wheelTimestamp: 101));
+        });
+
         Run("原版の実測間隔を時刻の折り返しをまたいで照合する", () =>
         {
             foreach (int gap in new[] { 180, 197, 203, 219 })
