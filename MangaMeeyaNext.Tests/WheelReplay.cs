@@ -46,7 +46,7 @@ internal static class WheelReplay
         Directory.CreateDirectory(config);
         try
         {
-            new AppSettings { SpreadMode = false, CoverAlone = false, SusieLoaderMode = SusieLoaderMode.StandardOnly }.Save();
+            new AppSettings { SpreadMode = false, CoverAlone = false, RightToLeft = true, SusieLoaderMode = SusieLoaderMode.StandardOnly }.Save();
             new KeyConfigSettings { WheelUpAction = "ScrollPrevious", WheelDownAction = "ScrollNext" }.Save();
             for (int page = 1; page <= 3; page++) WriteBands(folder, page);
 
@@ -82,6 +82,8 @@ internal static class WheelReplay
                 await CheckMove("FixedImageForward", "3");
                 await CheckMove("RatioImageBackward", "2-3");
                 await CheckMove("PageJumpBackward", "1-2");
+                WriteBands(folder, 4);
+                await ReplaySpreadAsync(window, folder, token);
             }
             finally
             {
@@ -94,6 +96,48 @@ internal static class WheelReplay
             Directory.Delete(folder, true);
             Directory.Delete(config, true);
         }
+    }
+
+    // 原版の観察で左右に見えた幅は計623px。中央の17pxの色で列の切替を確認する。
+    private static async Task ReplaySpreadAsync(MainWindow window, string folder, CancellationToken token)
+    {
+        var view = window.ImageViewport;
+        view.Width = 623;
+        view.Height = 460;
+        view.UpdateLayout();
+        window.LoadImagesFromFolder(folder, null);
+
+        async Task CheckAsync(string pages, int red, int band)
+        {
+            string actual = "";
+            for (int i = 0; i < 100; i++)
+            {
+                await Task.Delay(40, token);
+                view.UpdateLayout();
+                var bitmap = new RenderTargetBitmap(623, 460, 96, 96, PixelFormats.Pbgra32);
+                bitmap.Render(view.Child);
+                var pixel = new byte[4];
+                bitmap.CopyPixels(new Int32Rect(311, 6, 1, 1), pixel, 4, 0);
+                actual = $"{window.PageStatusText.Text}, R={pixel[2]}, band={pixel[1]}";
+                if (window.PageStatusText.Text == $"ページ: {pages} / 4" &&
+                    pixel[2] == red && pixel[1] == band && pixel[0] == 149) return;
+            }
+            throw new TimeoutException($"見開き {pages} R={red} band={band}: {actual}");
+        }
+
+        await CheckAsync("1-2", 97, 0);
+        for (int i = 0; i < 10; i++) Send(window, -120);
+        await CheckAsync("1-2", 97, 135);
+        Send(window, -120);
+        await CheckAsync("1-2", 177, 0);
+        for (int i = 0; i < 10; i++) Send(window, -120);
+        await CheckAsync("1-2", 177, 135);
+        for (int i = 0; i < 2; i++) Send(window, -120);
+        await CheckAsync("1-2", 177, 135);
+        Send(window, -120);
+        await CheckAsync("3-4", 217, 0);
+        for (int i = 0; i < 3; i++) Send(window, 120);
+        await CheckAsync("1-2", 177, 135);
     }
 
     private static async Task TrialAsync(MainWindow window, string folder, int[] intervals,
@@ -228,7 +272,7 @@ internal static class WheelReplay
         {
             pixels[i] = 149;
             pixels[i + 1] = (byte)(i / (320 * 3 * 8));
-            pixels[i + 2] = (byte)(page == 3 ? 217 : 17 + 80 * page);
+            pixels[i + 2] = (byte)(page switch { 3 => 217, 4 => 57, _ => 17 + 80 * page });
         }
         var image = BitmapSource.Create(320, 1536, 96, 96, PixelFormats.Bgr24, null, pixels, 320 * 3);
         var encoder = new BmpBitmapEncoder();
