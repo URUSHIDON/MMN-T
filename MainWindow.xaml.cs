@@ -1698,6 +1698,7 @@ namespace MangaMeeyaNext
 
         private void MoveToImageIndex(int target)
         {
+            if (_closeCleanupStarted) return;
             CancelPendingPageSeek();
             _pendingScrollTurn?.CancelTurn();
             _pendingScrollTurn = null;
