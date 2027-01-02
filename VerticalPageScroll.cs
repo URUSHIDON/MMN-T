@@ -14,6 +14,10 @@ public sealed class VerticalPageScroll
     private int _bottomInputs;
     private Result _pending;
 
+    // 原版の197msで停止、203msで移動という観測から選んだNextの境界値。
+    private const uint ForwardWheelGuardMs = 200;
+    private int? _forwardWheelTimestamp;
+
     public double Offset { get; private set; }
     public double Maximum { get; private set; }
     public bool IsTurning => _pending is Result.PreviousPage or Result.NextPage;
@@ -32,7 +36,7 @@ public sealed class VerticalPageScroll
         _edgeDelayInputs = edgeDelayInputs;
     }
 
-    public Result Step(Direction direction, double distance, bool allowTurn = true)
+    public Result Step(Direction direction, double distance, bool allowTurn = true, int? wheelTimestamp = null)
     {
         if (direction is not (Direction.Up or Direction.Down))
             throw new ArgumentOutOfRangeException(nameof(direction));
@@ -42,6 +46,14 @@ public sealed class VerticalPageScroll
             return Result.Unchanged;
 
         bool down = direction == Direction.Down;
+        // ページを送った入力が起点。読込時間を加算せず、連打でも期限を延ばさない。
+        // WPFの符号付きミリ秒時刻が一周する場合も差分で扱う。
+        if (down && allowTurn && Maximum > 0 &&
+            _forwardWheelTimestamp is int start && wheelTimestamp is int now &&
+            unchecked((uint)(now - start)) < ForwardWheelGuardMs)
+            return Result.Unchanged;
+        _forwardWheelTimestamp = null;
+
         if (down ? Offset < Maximum : Offset > 0)
         {
             Offset = Math.Clamp(Offset + (down ? distance : -distance), 0, Maximum);
@@ -59,6 +71,7 @@ public sealed class VerticalPageScroll
             return Result.Unchanged;
         }
 
+        _forwardWheelTimestamp = down ? wheelTimestamp : null;
         _pending = down ? Result.NextPage : Result.PreviousPage;
         return _pending;
     }
@@ -76,7 +89,11 @@ public sealed class VerticalPageScroll
     }
 
     // No destination or cancelled navigation: keep the current position ready to retry.
-    public void CancelTurn() => _pending = Result.Unchanged;
+    public void CancelTurn()
+    {
+        _pending = Result.Unchanged;
+        _forwardWheelTimestamp = null;
+    }
 
     private static void ValidateMaximum(double maximum)
     {

@@ -1596,14 +1596,14 @@ namespace MangaMeeyaNext
 
         private VerticalPageScroll? _pendingScrollTurn;
 
-        private void ScrollPage(string command)
+        private void ScrollPage(string command, int? wheelTimestamp)
         {
             if (_closeCleanupStarted || _displayLoadCts != null || _pageNavigation.PendingDelta != 0 ||
                 _imageFiles.Count == 0 || _currentIndex < 0 ||
                 (CurrentImage.Visibility != Visibility.Visible && SpreadImagePanel.Visibility != Visibility.Visible))
                 return;
 
-            var result = PageScrollHost.Execute(command);
+            var result = PageScrollHost.Execute(command, wheelTimestamp);
             if (result is VerticalPageScroll.Result.NextPage or VerticalPageScroll.Result.PreviousPage)
                 MovePage(result == VerticalPageScroll.Result.NextPage ? 1 : -1, PageScrollHost.Session);
         }
@@ -1914,7 +1914,7 @@ namespace MangaMeeyaNext
                 ? (e.Delta > 0 ? _keyConfig.CtrlWheelUpAction : _keyConfig.CtrlWheelDownAction)
                 : (e.Delta > 0 ? _keyConfig.WheelUpAction : _keyConfig.WheelDownAction);
 
-            if (ExecutePointerCommand(command))
+            if (ExecutePointerCommand(command, e.Timestamp))
                 e.Handled = true;
         }
 
@@ -2059,12 +2059,12 @@ namespace MangaMeeyaNext
                 e.Handled = true;
         }
 
-        private bool ExecutePointerCommand(string? command)
+        private bool ExecutePointerCommand(string? command, int? wheelTimestamp = null)
         {
             if (!PointerCommandAvailability.CanDispatch(command, _imageFiles.Count))
                 return false;
 
-            ExecuteCommand(command);
+            ExecuteCommand(command, wheelTimestamp);
             return true;
         }
 
@@ -2097,11 +2097,11 @@ namespace MangaMeeyaNext
             }
         }
 
-        internal void ExecuteCommand(string? command)
+        internal void ExecuteCommand(string? command, int? wheelTimestamp = null)
         {
             if (command != null && VerticalScrollHost.IsScrollCommand(command))
             {
-                ScrollPage(command);
+                ScrollPage(command, wheelTimestamp);
                 return;
             }
             switch (command)

@@ -111,6 +111,57 @@ internal static class Program
             }
         });
 
+        Run("ページ送りを起こしたホイールからの間隔で冒頭を保護し、連打で延長しない", () =>
+        {
+            var scroll = new VerticalPageScroll(1056, 1056, 2);
+            Equal(ScrollResult.Unchanged, scroll.Step(Down, 120, wheelTimestamp: 780));
+            Equal(ScrollResult.Unchanged, scroll.Step(Down, 120, wheelTimestamp: 890));
+            Equal(ScrollResult.NextPage, scroll.Step(Down, 120, wheelTimestamp: 1000));
+            Equal(ScrollResult.Unchanged, scroll.Step(Down, 120, wheelTimestamp: 1100));
+            scroll.CompleteTurn(1056);
+            foreach (int gap in new[] { 180, 197, 199 })
+            {
+                Equal(ScrollResult.Unchanged, scroll.Step(Down, 120, wheelTimestamp: 1000 + gap));
+                Near(0, scroll.Offset);
+            }
+            Equal(ScrollResult.Scrolled, scroll.Step(Down, 120, wheelTimestamp: 1200));
+            Near(120, scroll.Offset);
+            Equal(ScrollResult.Scrolled, scroll.Step(Down, 120, wheelTimestamp: 1201));
+        });
+
+        Run("原版の実測間隔を時刻の折り返しをまたいで照合する", () =>
+        {
+            foreach (int gap in new[] { 180, 197, 203, 219 })
+            {
+                int start = int.MaxValue - 50;
+                var scroll = new VerticalPageScroll(100, 100, 0);
+                Equal(ScrollResult.NextPage, scroll.Step(Down, 120, wheelTimestamp: start));
+                scroll.CompleteTurn(1056);
+                scroll.Step(Down, 120, wheelTimestamp: unchecked(start + gap));
+                Near(gap <= 197 ? 0 : 120, scroll.Offset);
+            }
+        });
+
+        Run("逆方向、通常スクロール、キー、収まるページ、取消には冒頭保護を持ち越さない", () =>
+        {
+            VerticalPageScroll Turn(int? timestamp = 100, double maximum = 1056)
+            {
+                var scroll = new VerticalPageScroll(100, 100, 0);
+                Equal(ScrollResult.NextPage, scroll.Step(Down, 120, wheelTimestamp: timestamp));
+                scroll.CompleteTurn(maximum);
+                return scroll;
+            }
+            Equal(ScrollResult.PreviousPage, Turn().Step(Up, 120, wheelTimestamp: 101));
+            Equal(ScrollResult.Scrolled, Turn().Step(Down, 120, allowTurn: false, wheelTimestamp: 101));
+            Equal(ScrollResult.Scrolled, Turn().Step(Down, 120));
+            Equal(ScrollResult.Scrolled, Turn(null).Step(Down, 120, wheelTimestamp: 101));
+            Equal(ScrollResult.NextPage, Turn(maximum: 0).Step(Down, 120, wheelTimestamp: 101));
+            var cancelled = new VerticalPageScroll(100, 100, 0);
+            Equal(ScrollResult.NextPage, cancelled.Step(Down, 120, wheelTimestamp: 100));
+            cancelled.CancelTurn();
+            Equal(ScrollResult.NextPage, cancelled.Step(Down, 120, wheelTimestamp: 101));
+        });
+
         Run("原版の縦スクロールは下端到達とタメを分離し、前ページの下端へ戻る", () =>
         {
             var scroll = new VerticalPageScroll(132 * 8, 0, 2);
