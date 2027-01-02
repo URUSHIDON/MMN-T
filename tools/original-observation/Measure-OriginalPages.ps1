@@ -8,6 +8,7 @@ param(
     [Parameter(ParameterSetName='Observe')][switch]$FourthInput,
     [Parameter(ParameterSetName='Observe')][switch]$SmoothBoundary,
     [Parameter(ParameterSetName='Observe')][switch]$ReturnSweep,
+    [Parameter(ParameterSetName='Observe')][switch]$SpreadRetry,
     [Parameter(ParameterSetName='Observe')][switch]$GestureSweep,
     [Parameter(ParameterSetName='Observe')][switch]$FollowUp,
     [Parameter(ParameterSetName='Observe')][switch]$AllStudies,
@@ -15,8 +16,9 @@ param(
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
-$selected = @($FollowUp,$ReturnSweep,$SmoothBoundary,$FourthInput,$WheelTiming,$WheelSweep,$LayoutSweep,$StartupLayout,$GestureSweep,$AllStudies) | Where-Object { $_ }
+$selected = @($FollowUp,$SpreadRetry,$ReturnSweep,$SmoothBoundary,$FourthInput,$WheelTiming,$WheelSweep,$LayoutSweep,$StartupLayout,$GestureSweep,$AllStudies) | Where-Object { $_ }
 if (@($selected).Count -gt 1) { throw 'Choose one sweep or AllStudies' }
+if ($SpreadRetry) { $ReturnSweep = $true }
 if ($SmoothBoundary) { $FourthInput = $true }
 if ($FourthInput) { $WheelTiming = $true }
 Add-Type -AssemblyName System.Drawing
@@ -259,6 +261,10 @@ function Get-ReturnCases {
     }
 }
 
+function Get-SpreadRetryCases {
+    Get-ReturnCases | Where-Object { $_.Size -eq 2 }
+}
+
 function Set-ReturnProfile([string]$Path,[int]$Size) {
     Set-WheelProfile $Path 'spool2'
     if ($Size -eq 2) { Set-ProbeValues $Path @{PageMode=@(1,2)} }
@@ -278,7 +284,7 @@ function Get-ReturnPlan($Trial) {
     }
 }
 
-function Get-ReturnStatus($Trial,$Action,[int]$Step,[array]$Positions) {
+function Get-ReturnStatus($Trial,$Action,[int]$Step,[array]$Positions,[int]$Span=60) {
     if ($Positions.Count -ne $Trial.Size) { return 'Review' }
     $forward = $Action.Phase -eq 'Forward'
     $firstPage = if ($forward) { 1 + $Trial.Size } else { 1 }
@@ -287,10 +293,20 @@ function Get-ReturnStatus($Trial,$Action,[int]$Step,[array]$Positions) {
         if ($ids[$i] -ne ($firstPage + $i)) { return 'Review' }
     }
     foreach ($p in $Positions) {
-        if (($p.Last - $p.First) -ne 59) { return 'Review' }
+        $height = 1 + $p.Last - $p.First
+        if ($Trial.Size -eq 1) {
+            if ($height -ne 60 -or ($Step -eq 9 -and $p.First -ne 132)) { return 'Review' }
+        } else {
+            # A partial band may become visible when scrolling between band boundaries.
+            if ($Span -lt 56 -or $Span -gt 60 -or [Math]::Abs($height - $Span) -gt 1) { return 'Review' }
+            if ($Step -eq 0 -and $height -ne $Span) { return 'Review' }
+        }
         if ($Step -eq 0 -and $p.First -ne 0) { return 'Review' }
-        if ($Step -eq 9 -and $p.First -ne 132) { return 'Review' }
         if ($forward -and $Trial.Back -and $p.First -ne 0) { return 'Review' }
+    }
+    if ($Trial.Size -eq 2 -and $Action.Phase -eq 'Approach') {
+        if ($Positions[0].Last -eq 191 -and $Positions[1].Last -eq 191) { return 'AtBottom' }
+        if ($Step -ge 14) { return 'Review' }
     }
     if ($Action.Phase -eq 'Back' -or ($forward -and !$Trial.Back)) { return 'Observed' }
     return 'Continue'
@@ -301,7 +317,11 @@ function Invoke-ReturnTrial([IntPtr]$Window,[string]$Directory,$Trial,[string]$R
     [OriginalProbe]::Press($Window,67)
     $clock = [Diagnostics.Stopwatch]::StartNew()
     $step = 0
-    foreach ($action in (Get-ReturnPlan $Trial)) {
+    $plan = @(Get-ReturnPlan $Trial)
+    $index = 0
+    $span = 60
+    while ($index -lt $plan.Count) {
+        $action = $plan[$index]
         $times = @()
         $child = $true
         if ($action.Delta) {
@@ -320,7 +340,8 @@ function Invoke-ReturnTrial([IntPtr]$Window,[string]$Directory,$Trial,[string]$R
         Start-Sleep -Milliseconds 800
         $file = '{0:D2}.png' -f $step
         $pos = @(Save-Frame $Window (Join-Path $Directory $file) -Wheel -Multi)
-        $status = Get-ReturnStatus $Trial $action $step $pos
+        if ($step -eq 0 -and $pos.Count -eq 2) { $span = 1 + $pos[0].Last - $pos[0].First }
+        $status = Get-ReturnStatus $Trial $action $step $pos $span
         if (!$child) { $status = 'Review' }
         $bands = @($pos | ForEach-Object { '{0}:{1}-{2}' -f $_.Page,$_.First,$_.Last })
         [pscustomobject]@{
@@ -328,7 +349,13 @@ function Invoke-ReturnTrial([IntPtr]$Window,[string]$Directory,$Trial,[string]$R
             SentMs=($times -join '/'); LeftToRight=($bands -join '/'); Status=$status
             Dpi=[OriginalProbe]::GetDpiForWindow($Window); File=$file
         } | Export-Csv $Report -NoTypeInformation -Append -Encoding UTF8
-        if ($status -ne 'Continue') { break }
+        if ($status -eq 'AtBottom') {
+            while ($plan[$index].Phase -eq 'Approach') { $index++ }
+        } elseif ($status -ne 'Continue') {
+            break
+        } elseif ($Trial.Size -eq 1 -or $action.Phase -ne 'Approach') {
+            $index++
+        }
         $step++
     }
 }
@@ -356,6 +383,18 @@ function Test-ReturnProbe([string]$Directory) {
     }
     $trial = $trials[1]
     $steps = @(Get-ReturnPlan $trial)
+    $retry = @(Get-SpreadRetryCases)
+    if ($retry.Count -ne 7 -or ($retry.Size -contains 1)) { throw 'Spread retry cases' }
+    $pair58 = @([pscustomobject]@{Page=2; First=0; Last=57},[pscustomobject]@{Page=1; First=0; Last=57})
+    if ((Get-ReturnStatus $trial $steps[0] 0 $pair58 58) -ne 'Continue') { throw '58-band start' }
+    foreach ($p in $pair58) { $p.First=130; $p.Last=188 }
+    if ((Get-ReturnStatus $trial $steps[1] 9 $pair58 58) -ne 'Continue' -or
+        (Get-ReturnStatus $trial $steps[1] 14 $pair58 58) -ne 'Review') { throw 'Partial bands or limit' }
+    $pair58[0].First=134; $pair58[0].Last=191
+    if ((Get-ReturnStatus $trial $steps[1] 10 $pair58 58) -ne 'Continue') { throw 'One side only' }
+    $pair58[1].First=134; $pair58[1].Last=191
+    if ((Get-ReturnStatus $trial $steps[1] 10 $pair58 58) -ne 'AtBottom') { throw 'Spread bottom' }
+    if ((Get-ReturnStatus $trial $steps[11] 12 $pair58 58) -ne 'Observed') { throw 'Spread back' }
     $frame = [Drawing.Bitmap]::new(640,480)
     $g = [Drawing.Graphics]::FromImage($frame)
     try {
@@ -371,7 +410,7 @@ function Test-ReturnProbe([string]$Directory) {
             if (Get-WheelPosition $frame) { throw 'Mixed pages accepted as single' }
             $expected = if ($pair -eq 1) { 'Observed' } else { 'Review' }
             if ((Get-ReturnStatus $trial $steps[11] 11 $pos) -ne $expected -or
-                (Get-ReturnStatus $trial $steps[9] 9 $pos) -ne 'Review') { throw 'Return status' }
+                (Get-ReturnStatus $trial $steps[9] 9 $pos) -ne $(if ($pair -eq 1) { 'Continue' } else { 'Review' })) { throw 'Return status' }
         }
     } finally { $g.Dispose(); $frame.Dispose() }
 }
@@ -908,7 +947,9 @@ function Invoke-OriginalStudy([string]$Root,[bool]$LayoutSweep,[bool]$WheelSweep
     $steps = 'Start','Right','Right','Left','Home','Down','Up','Home','PgDn','PgUp','Home','Space','Right','Right','Right','Left','End','Home'
     $variablePage = if ($FollowUp) { 6 } else { 5 }
     $opening = $StartupLayout -or $FollowUp
-    $cases = if ($ReturnSweep) {
+    $cases = if ($SpreadRetry) {
+        Get-SpreadRetryCases
+    } elseif ($ReturnSweep) {
         Get-ReturnCases
     } elseif ($SmoothBoundary) {
         Get-BoundaryCases
@@ -1001,7 +1042,8 @@ function Invoke-OriginalStudy([string]$Root,[bool]$LayoutSweep,[bool]$WheelSweep
             } elseif ($GestureSweep) {
                 Invoke-GestureTrial $window $out $case.Mode (Join-Path $root 'gesture.csv')
             } elseif ($ReturnSweep) {
-                Invoke-ReturnTrial $window $out $case (Join-Path $root 'return.csv')
+                $reportName = if ($SpreadRetry) { 'spread.csv' } else { 'return.csv' }
+                Invoke-ReturnTrial $window $out $case (Join-Path $root $reportName)
             } elseif ($WheelTiming) {
                 $reportName = if ($SmoothBoundary) { 'boundary.csv' } elseif ($FourthInput) { 'fourth.csv' } else { 'timing.csv' }
                 Invoke-TimingTrial $window $out $case (Join-Path $root $reportName)
@@ -1054,6 +1096,7 @@ function Invoke-OriginalStudy([string]$Root,[bool]$LayoutSweep,[bool]$WheelSweep
     }
     if ($Controls) { Write-Host 'Review controls.csv and PNGs.' }
     elseif ($GestureSweep) { Write-Host 'Review gesture.csv and PNGs.' }
+    elseif ($SpreadRetry) { Write-Host 'Review spread.csv and PNGs.' }
     elseif ($ReturnSweep) { Write-Host 'Review return.csv and PNGs.' }
     elseif ($SmoothBoundary) { Write-Host 'Review boundary.csv and PNGs.' }
     elseif ($FourthInput) { Write-Host 'Review fourth.csv and PNGs.' }
@@ -1076,5 +1119,5 @@ if ($FollowUp) {
         if (Test-Path -LiteralPath $root) { New-ObservationReport $root }
     }
 } else {
-    Invoke-OriginalStudy $root ($LayoutSweep.IsPresent -or $StartupLayout.IsPresent) ($ReturnSweep.IsPresent -or $WheelSweep.IsPresent -or $WheelTiming.IsPresent) $GestureSweep.IsPresent
+    Invoke-OriginalStudy $root ($LayoutSweep.IsPresent -or $StartupLayout.IsPresent) ($SpreadRetry.IsPresent -or $ReturnSweep.IsPresent -or $WheelSweep.IsPresent -or $WheelTiming.IsPresent) $GestureSweep.IsPresent
 }

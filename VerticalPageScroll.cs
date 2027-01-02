@@ -14,9 +14,9 @@ public sealed class VerticalPageScroll
     private int _bottomInputs;
     private Result _pending;
 
-    // 原版の197msで停止、203msで移動という観測から選んだNextの境界値。
-    private const uint ForwardWheelGuardMs = 200;
-    private int? _forwardWheelTimestamp;
+    // 原版の進み197/203ms、戻り187/239msの観測に合わせたNextの暫定値。
+    private const uint WheelGuardMs = 200;
+    private (Direction Direction, int Timestamp)? _wheelTurn;
 
     public double Offset { get; private set; }
     public double Maximum { get; private set; }
@@ -48,11 +48,11 @@ public sealed class VerticalPageScroll
         bool down = direction == Direction.Down;
         // ページを送った入力が起点。読込時間を加算せず、連打でも期限を延ばさない。
         // WPFの符号付きミリ秒時刻が一周する場合も差分で扱う。
-        if (down && allowTurn && Maximum > 0 &&
-            _forwardWheelTimestamp is int start && wheelTimestamp is int now &&
-            unchecked((uint)(now - start)) < ForwardWheelGuardMs)
+        if (allowTurn && Maximum > 0 && _wheelTurn is { } turn &&
+            turn.Direction == direction && wheelTimestamp is int now &&
+            unchecked((uint)(now - turn.Timestamp)) < WheelGuardMs)
             return Result.Unchanged;
-        _forwardWheelTimestamp = null;
+        _wheelTurn = null;
 
         if (down ? Offset < Maximum : Offset > 0)
         {
@@ -71,7 +71,7 @@ public sealed class VerticalPageScroll
             return Result.Unchanged;
         }
 
-        _forwardWheelTimestamp = down ? wheelTimestamp : null;
+        _wheelTurn = wheelTimestamp is int timestamp ? (direction, timestamp) : null;
         _pending = down ? Result.NextPage : Result.PreviousPage;
         return _pending;
     }
@@ -92,7 +92,7 @@ public sealed class VerticalPageScroll
     public void CancelTurn()
     {
         _pending = Result.Unchanged;
-        _forwardWheelTimestamp = null;
+        _wheelTurn = null;
     }
 
     private static void ValidateMaximum(double maximum)
